@@ -91,7 +91,7 @@ Only this script changes the primary tree, so never `git pull` or `git merge` th
 
 ### 3b. Pre-commit review loop (opposite-family peer — gate-of-record; see the homelab `AGENTS.md`)
 
-Review is **pre-commit**, not pre-push. The homelab `AGENTS.md` "Pre-commit review loop" defines the review procedure; follow it. The round table in `~/.codex/AGENTS.md` (heading "Round table") decides when to commit. Resolve the peer via `peer-reviewed-implementation/scripts/reviewer-peer`.
+Review is **pre-commit**, not pre-push. The homelab `AGENTS.md` "Pre-commit review loop" defines the review procedure; follow it. The round table in `~/.codex/AGENTS.md` (heading "Round table") decides when to commit. Resolve the peer via `peer-reviewed-implementation/scripts/reviewer-peer`. Dispatch the review with the command that `peer-reviewed-implementation/reference-review-dispatch.md` gives for your family.
 
 | Constraint | Value |
 |---|---|

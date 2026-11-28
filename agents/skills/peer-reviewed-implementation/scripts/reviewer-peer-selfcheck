@@ -1,0 +1,1286 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Checks reviewer-peer against stub codex, claude and hygiene executables, so
+# the suite dispatches no real review.
+#
+# This script feeds the wrapper a pipe that never reaches EOF, matching the
+# socket an agent harness supplies. If the wrapper passes that stdin on, the
+# codex stub reads an open stream and the stdin case fails.
+
+# An inherited family, sandbox override or stub setting would change which path
+# a case takes.
+unset CURRENT_AGENT REVIEWER_PEER_CODEX_SANDBOX KUBERNETES_SERVICE_HOST
+unset STUB_REPLY STUB_REPLY_FILE STUB_RC STUB_SLEEP STUB_ERR SHIM_BUSYBOX BUN_OPTIONS
+
+here="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+target="$here/reviewer-peer"
+[[ -f "$target" ]] || {
+  echo "no reviewer-peer next to this script" >&2
+  exit 2
+}
+
+# GNU mktemp needs the X's, and macOS `mktemp -t` ignores TMPDIR.
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/reviewer-peer-selfcheck.XXXXXX")"
+# TMPDIR can end in a slash; the wrapper normalises the paths it prints.
+tmp="$(CDPATH='' cd -P -- "$tmp" && pwd -P)"
+# The wrapper keeps default --out and --log files, so give it a TMPDIR that the
+# cleanup trap removes; cases that test TMPDIR set their own.
+mkdir -p "$tmp/tmpd"
+export TMPDIR="$tmp/tmpd"
+blocker=""
+cleanup() {
+  [[ -n "$blocker" ]] && kill "$blocker" 2>/dev/null
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+# The wrapper finds the hygiene sweep at <scripts>/../../_shared, so the temp
+# tree mirrors ~/.agents/skills.
+mkdir -p "$tmp/bin" "$tmp/skills/peer-reviewed-implementation/scripts" "$tmp/skills/_shared"
+run="$tmp/skills/peer-reviewed-implementation/scripts/reviewer-peer"
+cp "$target" "$run"
+chmod 755 "$run"
+hyg="$tmp/skills/_shared/codex-hygiene.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$hyg"
+chmod 755 "$hyg"
+printf 'diff content\n' >"$tmp/diff.txt"
+printf 'review instructions\n' >"$tmp/prompt.txt"
+: >"$tmp/empty.txt"
+# Untouched references, so an alias case can prove the input is byte-identical.
+printf 'diff content\n' >"$tmp/ref-diff.txt"
+printf 'review instructions\n' >"$tmp/ref-prompt.txt"
+
+# A writer holding this FIFO open gives the wrapper a stdin that never ends.
+mkfifo "$tmp/never-eof"
+# The writer must outlive the whole run, which can exceed 10 minutes under a
+# mutant; if it exits, every later open of the FIFO blocks with no writer.
+sleep 86400 >"$tmp/never-eof" &
+blocker=$!
+
+export PATH="$tmp/bin:$PATH"
+# Codex cases read no user config unless a case sets CODEX_HOME.
+mkdir -p "$tmp/codexhome-empty"
+export CODEX_HOME="$tmp/codexhome-empty"
+
+# Every wrapper call runs under this outer limit, so a hang in the wrapper fails
+# the case instead of stalling the suite. KILL gives 137, which the wrapper
+# itself never returns.
+tmo="$(command -v timeout || command -v gtimeout)"
+# The wrapper finds this shim first on PATH, so a case can read the deadline it
+# was given.
+cat >"$tmp/bin/timeout" <<EOF
+#!/usr/bin/env bash
+printf '%s\\0' "\$@" >> "$tmp/timeout-args"
+printf '%s\\0' "\$@" > "$tmp/timeout-call.\$\$"
+# BusyBox timeout exits 143 where GNU timeout exits 124.
+if [ "\${SHIM_BUSYBOX:-}" = 1 ]; then
+  "$tmo" "\$@" && rc=0 || rc=\$?
+  [ "\$rc" -eq 124 ] && rc=143
+  exit "\$rc"
+fi
+exec "$tmo" "\$@"
+EOF
+chmod 755 "$tmp/bin/timeout"
+T() { "$tmo" -s KILL 300 "$@"; }
+# The FIFO open happens inside the timed process. If no writer holds the FIFO,
+# the open waits for one, and the limit must cover that wait too.
+# shellcheck disable=SC2016  # the inner bash expands these, not this one
+TF() { "$tmo" -s KILL 300 bash -c 'exec "${@:2}" <"$1"' _ "$tmp/never-eof" "$@"; }
+
+# Argument checks read a NUL-separated record, so a newline inside an argument
+# cannot pass for a boundary, and they compare literally.
+cat >"$tmp/argq.py" <<'PY'
+import json, sys
+mode, path = sys.argv[1], sys.argv[2]
+if mode == "tdur":
+    import glob
+    durs = []
+    for f in sorted(glob.glob(glob.escape(path) + ".*")):
+        a = [x.decode() for x in open(f, "rb").read().split(b"\0")[:-1]]
+        if len(a) >= 4 and a[0] == "-k" and a[3] == sys.argv[3]:
+            durs.append(a[1] + ":" + a[2])
+    print(json.dumps(durs))
+    sys.exit()
+data = open(path, "rb").read()
+if mode == "contains":
+    print("yes" if sys.argv[3] in data.decode() else "no")
+    sys.exit()
+if mode == "order":
+    text, pos = data.decode(), 0
+    for needle in sys.argv[3:]:
+        i = text.find(needle, pos)
+        if i < 0:
+            print("no")
+            sys.exit()
+        pos = i + len(needle)
+    print("yes")
+    sys.exit()
+args = [a.decode() for a in data.split(b"\0")[:-1]]
+if mode == "count":
+    print(sum(a == sys.argv[3] for a in args))
+elif mode == "pairend":
+    # The value follows the option and nothing but another option or the end
+    # follows the value, because --tools takes several values.
+    opt, want = sys.argv[3], sys.argv[4]
+    idx = [i for i, a in enumerate(args) if a == opt]
+    ok = (len(idx) == 1 and idx[0] + 1 < len(args) and args[idx[0] + 1] == want
+          and (idx[0] + 2 == len(args) or args[idx[0] + 2].startswith("--")))
+    print("yes" if ok else "no")
+elif mode == "cvals":
+    # Every value given to -c for key argv[3], as a JSON list, so a later
+    # override and an empty value both appear.
+    key = sys.argv[3] + "="
+    print(json.dumps([args[i + 1][len(key):] for i in range(len(args) - 1)
+                      if args[i] == "-c" and args[i + 1].startswith(key)]))
+elif mode == "between":
+    # Each marker must occur once, so an extra copy cannot hide text.
+    text, a, b = args[-1], sys.argv[3], sys.argv[4]
+    if text.count(a) != 1 or text.count(b) != 1 or text.find(b) < text.find(a):
+        sys.stdout.write("<markers not unique>")
+    else:
+        sys.stdout.write(text[text.find(a) + len(a):text.find(b)])
+elif mode == "beforelast":
+    print("yes" if len(args) >= 2 and args[-2] == sys.argv[3] else "no")
+elif mode == "pairany":
+    hit = any(args[i] == sys.argv[3] and args[i + 1] == sys.argv[4] for i in range(len(args) - 1))
+    print("yes" if hit else "no")
+elif mode == "last":
+    sys.stdout.write(args[-1] if args else "")
+else:
+    opt, want = sys.argv[3], sys.argv[4]
+    idx = [i for i, a in enumerate(args) if a == opt]
+    ok = len(idx) == 1 and idx[0] + 1 < len(args)
+    if ok and mode == "jsonpair":
+        # Canonical dumps, because Python compares True equal to 1.
+        try:
+            canon = lambda t: json.dumps(json.loads(t), sort_keys=True)
+            ok = canon(args[idx[0] + 1]) == canon(want)
+        except ValueError:
+            ok = False
+    elif ok:
+        ok = args[idx[0] + 1] == want
+    print("yes" if ok else "no")
+PY
+
+# The Claude stub reads its behaviour from STUB_* variables, so the wrapper's
+# own arguments cannot collide with it. It exists before section 1, so no case
+# can reach an installed claude.
+cat >"$tmp/bin/claude" <<EOF
+#!/usr/bin/env bash
+echo called >> "$tmp/calls-claude"
+echo claude >> "$tmp/events"
+printf '%s\0' "\$@" > "$tmp/argv-claude0"
+if [ -f /dev/stdin ]; then echo regular > "$tmp/stdin-kind"; else echo other > "$tmp/stdin-kind"; fi
+cat > "$tmp/stdin-claude"
+pwd -P > "$tmp/cwd-claude"
+prev=""
+for a in "\$@"; do
+  if [ "\$prev" = "--append-system-prompt-file" ]; then
+    printf '%s' "\$a" > "$tmp/sys-path"
+    python3 -I -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "\$a" > "$tmp/sys-id"
+    cat "\$a" > "$tmp/sys-claude"
+  fi
+  prev="\$a"
+done
+echo \$\$ > "$tmp/claude-pid"
+echo started > "$tmp/claude-started"
+# macOS reports the devfs device for fd 0, so only the inode matches; inside
+# one TMPDIR that is enough.
+python3 -I -c 'import os; print(os.stat(0).st_ino)' > "$tmp/stdin-id" 2>/dev/null
+if [ -n "\${TMPDIR:-}" ]; then
+  ls -A "\$TMPDIR" > "$tmp/tmpdir-during"
+  echo \$? > "$tmp/tmpdir-ls-rc"
+  for f in "\$TMPDIR"/reviewer-peer.*; do python3 -I -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "\$f"; done > "$tmp/tmpdir-ids" 2>/dev/null
+fi
+if [ -n "\${STUB_SLEEP:-}" ]; then sleep "\$STUB_SLEEP"; fi
+echo done > "$tmp/claude-done"
+if [ -n "\${STUB_ERR:-}" ]; then printf '%s\n' "\$STUB_ERR" >&2; fi
+if [ -n "\${STUB_REPLY_FILE:-}" ]; then cat "\$STUB_REPLY_FILE"
+elif [ -n "\${STUB_REPLY:-}" ]; then printf '%s\n' "\$STUB_REPLY"; fi
+exit "\${STUB_RC:-0}"
+EOF
+chmod 755 "$tmp/bin/claude"
+: >"$tmp/calls-claude"
+
+pass=0
+fail=0
+check() {
+  local name="$1" want="$2" got="$3"
+  if [[ "$want" == "$got" ]]; then
+    printf 'ok   %-40s %s\n' "$name" "$got"
+    pass=$((pass + 1))
+  else
+    printf 'FAIL %-40s want=%s got=%s\n' "$name" "$want" "$got"
+    fail=$((fail + 1))
+  fi
+}
+
+mkstub() {
+  cat >"$tmp/bin/codex" <<EOF
+#!/usr/bin/env bash
+echo called >> "$tmp/calls"
+echo codex >> "$tmp/events"
+printf '%s\0' "\$@" > "$tmp/argv0"
+pwd -P > "$tmp/cwd-codex"
+# select tells a silent open stream (blocked) from EOF; bash 3.2's read -t can
+# report both as status 1.
+python3 -I -c 'import os, select; r = select.select([0], [], [], 2)[0]; print("blocked" if not r else ("open" if os.read(0, 1) else "eof"))' > "$tmp/stdin-state"
+printf '%s\n' "\$@" > "$tmp/argv"
+out=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -o) [ \$# -ge 2 ] || exit 2; out="\$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$2" ] && printf '%s\n' "$2" > "\$out"
+exit $1
+EOF
+  chmod 755 "$tmp/bin/codex"
+  : >"$tmp/calls"
+  : >"$tmp/argv"
+  : >"$tmp/argv0"
+  : >"$tmp/stdin-state"
+  : >"$tmp/calls-claude"
+}
+calls() { grep -c . "$tmp/$1" 2>/dev/null || true; }
+nocalls() { [[ "$(calls calls)" == 0 && "$(calls calls-claude)" == 0 ]] && echo yes || echo no; }
+# Run this check as soon as the wrapper returns. If it runs later, a surviving
+# child can exit before ps sees it. A zombie has exited and only waits for its
+# parent to reap it, so it counts as gone.
+gone() {
+  local pid st
+  pid="$(cat "$1" 2>/dev/null)"
+  if [[ -z "$pid" ]]; then
+    echo nopid
+    return
+  fi
+  # If ps cannot report this shell, an empty answer below proves nothing.
+  if [[ -z "$(ps -o stat= -p $$ 2>/dev/null)" ]]; then
+    echo ps-broken
+    return
+  fi
+  st="$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')"
+  if [[ -z "$st" || "$st" == Z* ]]; then echo gone; else echo alive; fi
+}
+
+argpair() { python3 -I "$tmp/argq.py" pair "$tmp/argv0" "$1" "$2"; }
+
+invoke() { TF "$run" review --reviewer codex "$@"; }
+
+# 1. Dispatch succeeds and stdin is closed.
+mkstub 0 "VERDICT: APPROVE"
+rm -f "$tmp"/timeout-call.*
+out=$(invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/out.txt" 2>/dev/null) && rc=0 || rc=$?
+check "dispatch rc" 0 "$rc"
+check "dispatch codex calls" 1 "$(calls calls)"
+check "dispatch claude calls" 0 "$(calls calls-claude)"
+check "verdict returned" "VERDICT: APPROVE" "$out"
+check "wrapper closed stdin" "eof" "$(cat "$tmp/stdin-state" 2>/dev/null)"
+check "the prompt follows --" yes "$(python3 -I "$tmp/argq.py" beforelast "$tmp/argv0" --)"
+# A second, earlier -- would turn the options after it into prompt text.
+check "codex gets -- once" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --)"
+check "the sweep gets 60 seconds and 10 of grace" '["10:60"]' "$(python3 -I "$tmp/argq.py" tdur "$tmp/timeout-call" "$hyg")"
+
+# 2. The flags that keep the reply parseable must reach codex, paired correctly.
+check "argv --sandbox read-only" yes "$(argpair --sandbox read-only)"
+check "argv --color never" yes "$(argpair --color never)"
+check "argv -o names the out file" yes "$(argpair -o "$tmp/out.txt")"
+python3 -I "$tmp/argq.py" last "$tmp/argv0" >"$tmp/prompt-arg"
+want="ALLOWED and required: exactly ONE command — \`cat $tmp/diff.txt\`
+If a command result reports truncation, answer REQUEST-CHANGES and name the
+file or the byte range in the first finding.
+FORBIDDEN: every other command. No git, grep, ls, further file reads, no
+builds, tests, linters, installs or network fetches."
+check "prompt permits exactly the one cat" yes "$(python3 -I "$tmp/argq.py" contains "$tmp/prompt-arg" "$want")"
+grep -qF 'review instructions' "$tmp/prompt-arg" && r=yes || r=no
+check "prompt carries caller text" yes "$r"
+
+# 2b. Codex cuts the middle out of a long command result, so the wrapper lists
+# 16000-byte ranges for a longer review file. The whole read clause must match,
+# so an extra command fails too. The path holds a space, so the list must quote
+# it.
+forbid="If a command result reports truncation, answer REQUEST-CHANGES and name the
+file or the byte range in the first finding.
+FORBIDDEN: every other command. No git, grep, ls, further file reads, no
+builds, tests, linters, installs or network fetches."
+big="$tmp/big file.txt"
+qbig="$tmp/big\ file.txt"
+for spec in "16000:" "16001:1 16001" "32000:1 16001" "40000:1 16001 32001"; do
+  size="${spec%%:*}" starts="${spec#*:}"
+  head -c "$size" /dev/zero | tr '\0' x >"$big"
+  invoke --diff "$big" --prompt "$tmp/prompt.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+  if [[ -z "$starts" ]]; then
+    want="ALLOWED and required: exactly ONE command — \`cat $qbig\`"
+  else
+    want="The review file is $size bytes. Codex can cut out the middle of a command
+result over 16000 bytes before you see it, so read the file in these ranges.
+ALLOWED and required: exactly these commands, each once, in this order:"
+    for start in $starts; do
+      want+=$'\n'"\`tail -c +$start $qbig | head -c 16000\`"
+    done
+  fi
+  want+=$'\n'"$forbid"
+  check "ranges $size rc" 0 "$rc"
+  check "ranges $size: the whole read clause" "$want" "$(python3 -I "$tmp/argq.py" between "$tmp/argv0" $'review instructions\n' $'\nAnswer in ONE message.')"
+done
+# 50 ranges is the most the wrapper lists.
+head -c 800000 /dev/zero | tr '\0' x >"$big"
+invoke --diff "$big" --prompt "$tmp/prompt.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "ranges 800000 rc" 0 "$rc"
+python3 -I "$tmp/argq.py" last "$tmp/argv0" >"$tmp/prompt-arg"
+check "ranges 800000: 50 ranges" 50 "$(grep -c '^`tail -c +' "$tmp/prompt-arg")"
+check "ranges 800000: the last range starts at 784001" yes "$(python3 -I "$tmp/argq.py" contains "$tmp/prompt-arg" "\`tail -c +784001 $qbig | head -c 16000\`"$'\n'"If a command result")"
+printf 'x' >>"$big"
+: >"$tmp/calls"
+printf 'keep\n' >"$tmp/b.out"
+cp "$tmp/b.out" "$tmp/b.keep"
+rm -f "$tmp/b.log"
+invoke --diff "$big" --prompt "$tmp/prompt.txt" --out "$tmp/b.out" --log "$tmp/b.log" >/dev/null 2>&1 && rc=0 || rc=$?
+check "ranges 800001 rc" 2 "$rc"
+check "ranges 800001 calls no codex" 0 "$(calls calls)"
+check "ranges 800001 leaves --out alone" yes "$(cmp -s "$tmp/b.out" "$tmp/b.keep" && echo yes || echo no)"
+check "ranges 800001 creates no --log" no "$([[ -e "$tmp/b.log" ]] && echo yes || echo no)"
+rm -f "$big"
+# Each range repeats the quoted path, and %q doubles a space, so a long spaced
+# path pushes the read rule over the wrapper's 32768-byte limit.
+sp250="$(printf '%250s' '')"
+lp="$tmp/$sp250/${sp250:0:100}"
+mkdir -p "$lp"
+head -c 800000 /dev/zero | tr '\0' x >"$lp/d"
+: >"$tmp/calls"
+printf 'keep\n' >"$tmp/b.out"
+cp "$tmp/b.out" "$tmp/b.keep"
+invoke --diff "$lp/d" --prompt "$tmp/prompt.txt" --out "$tmp/b.out" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "long read list rc" 2 "$rc"
+grep -qF 'shorter path' "$tmp/err" && r=yes || r=no
+check "long read list names the cause" yes "$r"
+check "long read list calls no codex" 0 "$(calls calls)"
+check "long read list leaves --out alone" yes "$(cmp -s "$tmp/b.out" "$tmp/b.keep" && echo yes || echo no)"
+head -c 16000 /dev/zero | tr '\0' x >"$lp/d"
+invoke --diff "$lp/d" --prompt "$tmp/prompt.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "long path, one cat rc" 0 "$rc"
+rm -rf "${tmp:?}/$sp250"
+# The reply check accepts one closed set of verdict tokens, so the prompt must
+# name that set.
+grep -qF 'VERDICT: <one of: APPROVE, APPROVE-WITH-NITS, REQUEST-CHANGES, PROCEED, PROCEED-WITH-CHANGES, DO-NOT-PROCEED>' "$tmp/prompt-arg" && r=yes || r=no
+check "prompt states the accepted verdicts" yes "$r"
+
+# 3. Replies that are not a usable verdict.
+mkstub 0 "VERDICT: BANANA"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/out.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "off-enum verdict rc" 3 "$rc"
+check "off-enum verdict dispatched once" 1 "$(calls calls)"
+check "off-enum verdict calls no claude" 0 "$(calls calls-claude)"
+
+mkstub 0 "I could not review this."
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/out.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "refusal rc" 3 "$rc"
+check "refusal dispatched once" 1 "$(calls calls)"
+check "refusal calls no claude" 0 "$(calls calls-claude)"
+
+# 3b. A verdict line may end in spaces, tabs and one final carriage return.
+for suffix in ' ' $'\t' $'\r' $' \t \r' '   '; do
+  mkstub 0 "VERDICT: APPROVE$suffix"
+  invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/out.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+  check "verdict with suffix $(printf '%q' "$suffix") rc" 0 "$rc"
+  check "verdict with suffix $(printf '%q' "$suffix") dispatched once" 1 "$(calls calls)"
+  check "verdict with suffix $(printf '%q' "$suffix") calls no claude" 0 "$(calls calls-claude)"
+done
+for bad in 'VERDICT: APPROVE extra' $'VERDICT: APPROVE\r\r' $'VERDICT: APPROVE\r ' $'VERDICT: APPROVE\xe2\x80\x83' 'VERDICT: BANANA ' 'VERDICT:APPROVE' 'VERDICT: APPROVE-WITH-NITS-X' $'Review follows.\nVERDICT: APPROVE'; do
+  mkstub 0 "$bad"
+  invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/out.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+  check "not a verdict $(printf '%q' "$bad") rc" 3 "$rc"
+  check "not a verdict $(printf '%q' "$bad") dispatched once" 1 "$(calls calls)"
+  check "not a verdict $(printf '%q' "$bad") calls no claude" 0 "$(calls calls-claude)"
+done
+
+# A failed run can still flush a good first line. Process status decides.
+mkstub 1 "VERDICT: APPROVE"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/out.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "codex failure with verdict rc" 3 "$rc"
+check "codex failure dispatched once" 1 "$(calls calls)"
+check "codex failure calls no claude" 0 "$(calls calls-claude)"
+
+# 4. A reply left by an earlier run must not count.
+mkstub 0 ""
+printf 'VERDICT: APPROVE\n' >"$tmp/stale.txt"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/stale.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "stale reply file rc" 3 "$rc"
+check "stale reply dispatched once" 1 "$(calls calls)"
+check "stale reply calls no claude" 0 "$(calls calls-claude)"
+
+# 5. Input guards. Each must reject before codex is called.
+guard() {
+  local name="$1" want="$2"
+  shift 2
+  mkstub 0 "VERDICT: APPROVE"
+  # Restore the inputs, so a case that wrongly empties one cannot make later
+  # cases pass for the wrong reason.
+  printf 'diff content\n' >"$tmp/diff.txt"
+  printf 'review instructions\n' >"$tmp/prompt.txt"
+  invoke "$@" >/dev/null 2>&1 && rc=0 || rc=$?
+  check "$name rc" "$want" "$rc"
+  check "$name calls no codex" 0 "$(calls calls)"
+  check "$name calls no claude" 0 "$(calls calls-claude)"
+}
+guard "missing --diff" 2 --prompt "$tmp/prompt.txt"
+guard "empty --diff" 2 --diff "$tmp/empty.txt" --prompt "$tmp/prompt.txt"
+guard "empty --prompt" 2 --diff "$tmp/diff.txt" --prompt "$tmp/empty.txt"
+guard "bad --cd" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --cd "$tmp/nope"
+guard "non-numeric --deadline" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --deadline abc
+# GNU timeout reads 0 as no limit, so it must not be accepted.
+guard "zero --deadline" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --deadline 0
+guard "valued option with no value" 2 --diff "$tmp/diff.txt" --prompt
+# If an output names an input, the run must stop AND leave the input intact.
+# If the wrapper truncates before it rejects, the caller loses the file.
+# -s alone passes for any non-empty overwrite. Command substitution strips
+# trailing newlines, so it cannot compare bytes either.
+alive() { cmp -s -- "$1" "$2" && echo yes || echo no; }
+guard "--out aliases --diff" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/diff.txt"
+check "aliased --diff survives" yes "$(alive "$tmp/diff.txt" "$tmp/ref-diff.txt")"
+guard "--log aliases --prompt" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --log "$tmp/prompt.txt"
+check "aliased --prompt survives" yes "$(alive "$tmp/prompt.txt" "$tmp/ref-prompt.txt")"
+ln -s "$tmp/diff.txt" "$tmp/diff-link.txt"
+guard "--out symlinks --diff" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/diff-link.txt"
+check "symlinked --diff survives" yes "$(alive "$tmp/diff.txt" "$tmp/ref-diff.txt")"
+ln "$tmp/diff.txt" "$tmp/diff-hard.txt"
+guard "--out hard-links --diff" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/diff-hard.txt"
+check "hard-linked --diff survives" yes "$(alive "$tmp/diff.txt" "$tmp/ref-diff.txt")"
+mkfifo "$tmp/fifo.out"
+guard "--out is a fifo" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/fifo.out"
+
+# 6. If the hygiene sweep is missing, stop before dispatching.
+mkstub 0 "VERDICT: APPROVE"
+mv "$hyg" "$tmp/hygiene.hidden"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+check "missing hygiene sweep rc" 2 "$rc"
+check "missing hygiene calls no codex" 0 "$(calls calls)"
+check "missing hygiene calls no claude" 0 "$(calls calls-claude)"
+mv "$tmp/hygiene.hidden" "$hyg"
+# Without the directory, the path lookup itself fails, before the -x test.
+mv "$tmp/skills/_shared" "$tmp/shared.hidden"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+mv "$tmp/shared.hidden" "$tmp/skills/_shared"
+check "missing _shared directory rc" 2 "$rc"
+grep -qF '_shared directory' "$tmp/err" && r=yes || r=no
+check "missing _shared directory is named" yes "$r"
+check "missing _shared directory calls no codex" 0 "$(calls calls)"
+
+# 7. The deadline stops a process that ignores TERM.
+cat >"$tmp/bin/codex" <<EOF
+#!/usr/bin/env bash
+echo called >> "$tmp/calls"
+echo \$\$ > "$tmp/codex-pid"
+trap '' TERM
+sleep 60 &
+echo \$! > "$tmp/codex-sleep-pid"
+wait
+EOF
+chmod 755 "$tmp/bin/codex"
+: >"$tmp/calls"
+printf 'diff content\n' >"$tmp/diff.txt"
+printf 'review instructions\n' >"$tmp/prompt.txt"
+# The timeout record shows what the wrapper asked for. The elapsed time and the
+# process checks show that the KILL took effect.
+rm -f "$tmp"/timeout-call.*
+started=$(date +%s)
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --deadline 2 >/dev/null 2>&1 && rc=0 || rc=$?
+g7="$(gone "$tmp/codex-pid")"
+g7s="$(gone "$tmp/codex-sleep-pid")"
+elapsed=$(($(date +%s) - started))
+check "deadline rc against a TERM-proof run" 124 "$rc"
+check "deadline dispatched once" 1 "$(calls calls)"
+check "deadline: the codex call gets 2 seconds and 10 of grace" '["10:2"]' "$(python3 -I "$tmp/argq.py" tdur "$tmp/timeout-call" "$tmp/bin/codex")"
+check "deadline: codex has exited when the wrapper returns" gone "$g7"
+check "deadline: codex's child has exited too" gone "$g7s"
+# If the wrapper errors early, it never dispatches. The lower bound rejects
+# that path. If timeout signals and then waits for the child, the upper bound
+# rejects that path.
+check "deadline kills between 2s and 20s" yes "$([[ $elapsed -ge 2 && $elapsed -le 20 ]] && echo yes || echo no)"
+
+# If SELFCHECK_SKIP_SLOW is 1, the suite skips this case, which takes over 60 s,
+# for mutant runs that do not target the sweep bound. The full run includes it.
+if [[ "${SELFCHECK_SKIP_SLOW:-}" != 1 ]]; then
+  # 8. If the hygiene sweep ignores TERM, the wrapper must stop within the bound
+  # and dispatch nothing.
+  # Sleep past the sweep's 60s limit plus its 10s grace. If the sleep is shorter
+  # than that sum, both variants finish together. The case then passes either
+  # way.
+  printf '#!/usr/bin/env bash\necho $$ >"%s"\ntrap "" TERM\nsleep 300 &\necho $! >"%s"\nwait\n' "$tmp/hyg-pid" "$tmp/hyg-sleep-pid" >"$hyg"
+  : >"$tmp/hyg-pid"
+  chmod 755 "$hyg"
+  mkstub 0 "VERDICT: APPROVE"
+  rm -f "$tmp"/timeout-call.*
+  started=$(date +%s)
+  invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" >/dev/null 2>&1 && rc=0 || rc=$?
+  g8="$(gone "$tmp/hyg-pid")"
+  g8s="$(gone "$tmp/hyg-sleep-pid")"
+  elapsed=$(($(date +%s) - started))
+  check "TERM-proof sweep gets 60 seconds and 10 of grace" '["10:60"]' "$(python3 -I "$tmp/argq.py" tdur "$tmp/timeout-call" "$hyg")"
+  check "TERM-proof sweep is bounded" yes "$([[ $elapsed -ge 60 && $elapsed -le 120 ]] && echo yes || echo no)"
+  check "TERM-proof sweep stops the run" 2 "$rc"
+  check "TERM-proof sweep calls no codex" 0 "$(calls calls)"
+  check "TERM-proof sweep started" yes "$([[ -s "$tmp/hyg-pid" ]] && echo yes || echo no)"
+  check "TERM-proof sweep has exited when the wrapper returns" gone "$g8"
+  check "TERM-proof sweep's child has exited too" gone "$g8s"
+  check "TERM-proof sweep calls no claude" 0 "$(calls calls-claude)"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$hyg"
+  chmod 755 "$hyg"
+fi
+
+# 9. GNU stat reads -f as --file-system and reports the volume, so every file on
+# one disk would carry the same identity. Emulate GNU stat and require the
+# wrapper to keep telling two files apart.
+cat >"$tmp/bin/stat" <<'STATEOF'
+#!/usr/bin/env bash
+mode=""
+follow=0
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+  -L)
+    follow=1
+    shift
+    ;;
+  -c)
+    [ $# -ge 2 ] || exit 2
+    mode=c
+    fmt="$2"
+    shift 2
+    ;;
+  -f)
+    [ $# -ge 2 ] || exit 2
+    mode=f
+    shift 2
+    ;;
+  --) shift ;;
+  *)
+    args+=("$1")
+    shift
+    ;;
+  esac
+done
+if [ "$mode" = c ]; then
+  # A wrong format string must not still yield file identities.
+  [ "$fmt" = '%d:%i' ] || {
+    printf 'BADFORMAT\n'
+    exit 0
+  }
+  # If -L is absent, GNU stat describes a symlink itself, so the wrapper must
+  # pass -L.
+  python3 -I -c 'import os, sys; st = (os.stat if sys.argv[2] == "1" else os.lstat)(sys.argv[1]); print(f"{st.st_dev}:{st.st_ino}")' "${args[0]}" "$follow" || exit 1
+else
+  printf 'ONE-FILESYSTEM\n'
+fi
+STATEOF
+chmod 755 "$tmp/bin/stat"
+mkstub 0 "VERDICT: APPROVE"
+printf 'diff content\n' >"$tmp/diff.txt"
+printf 'review instructions\n' >"$tmp/prompt.txt"
+# An existing, distinct output, so the identity comparison really runs.
+printf 'old\n' >"$tmp/gnu.out"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/gnu.out" >/dev/null 2>&1 && rc=0 || rc=$?
+check "GNU stat: distinct files still run" 0 "$rc"
+guard "GNU stat: alias still rejected" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/diff.txt"
+check "GNU stat: aliased --diff survives" yes "$(alive "$tmp/diff.txt" "$tmp/ref-diff.txt")"
+guard "GNU stat: hard-link alias still rejected" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/diff-hard.txt"
+check "GNU stat: hard-linked --diff survives" yes "$(alive "$tmp/diff.txt" "$tmp/ref-diff.txt")"
+guard "GNU stat: symlink alias still rejected" 2 --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/diff-link.txt"
+check "GNU stat: symlinked --diff survives" yes "$(alive "$tmp/diff.txt" "$tmp/ref-diff.txt")"
+rm -f "$tmp/bin/stat"
+
+# The review ignores the user config. If the user sets project_doc_max_bytes, the
+# wrapper passes it with -c. If it omits this setting, Codex reads at most 32 KiB
+# across the project's AGENTS.md files.
+# Codex takes several -c pairs, so this checks for any adjacent matching pair.
+anypair() { python3 -I "$tmp/argq.py" pairany "$tmp/argv0" "$1" "$2"; }
+with_config() {
+  mkdir -p "$tmp/codexhome"
+  printf '%s\n' "$1" >"$tmp/codexhome/config.toml"
+  mkstub 0 "VERDICT: APPROVE"
+  : >"$tmp/argv"
+  CODEX_HOME="$tmp/codexhome" invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1 && echo 0 || echo $?
+}
+check "doc limit set: rc" 0 "$(with_config 'project_doc_max_bytes = 262144')"
+check "doc limit set: passed to codex" yes "$(anypair -c project_doc_max_bytes=262144)"
+check "doc limit 262144: the only value" '["262144"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
+check "doc limit unset: rc" 0 "$(with_config 'model = "m1"')"
+check "doc limit unset: no -c value" '[]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
+check "doc limit unset: model still passed" yes "$(argpair --model m1)"
+check "doc limit in profile: rc" 0 "$(with_config $'profile = "p"\nproject_doc_max_bytes = 1\n[profiles.p]\nproject_doc_max_bytes = 4096')"
+check "doc limit in profile: profile wins" yes "$(anypair -c project_doc_max_bytes=4096)"
+check "doc limit in profile: the only value" '["4096"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
+check "doc limit in profile: top-level value not passed" no "$(anypair -c project_doc_max_bytes=1)"
+check "doc limit zero: rc" 0 "$(with_config 'project_doc_max_bytes = 0')"
+check "doc limit zero: passed to codex" yes "$(anypair -c project_doc_max_bytes=0)"
+check "doc limit 0: the only value" '["0"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
+check "doc limit max: rc" 0 "$(with_config 'project_doc_max_bytes = 9007199254740991')"
+check "doc limit max: passed unchanged" yes "$(anypair -c project_doc_max_bytes=9007199254740991)"
+check "doc limit 9007199254740991: the only value" '["9007199254740991"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
+check "model_provider openai: rc" 0 "$(with_config $'model_provider = "openai"\nmodel = "m1"')"
+# Bun reads a whole float as an integer, so 2.0 passes as 2.
+check "doc limit 2.0: rc" 0 "$(with_config 'project_doc_max_bytes = 2.0')"
+check "doc limit 2.0: the only value" '["2"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
+for bad in 'project_doc_max_bytes = "big"' 'project_doc_max_bytes = -1' 'project_doc_max_bytes = true' 'project_doc_max_bytes = 1.5' 'project_doc_max_bytes = inf' 'project_doc_max_bytes = 1e300' 'profiles = 1' $'\xef\xbb\xbfmodel = "x"' 'model = false' $'profile = 5\n[profiles.5]\nmodel = "x"' $'model = "\xff"' 'project_doc_max_bytes = 9007199254740992' 'project_doc_max_bytes = 9223372036854775808' 'model = 5' 'model = ' 'profile = "q"' $'profile = "p"\nprofiles.p = 1' 'model_provider = "azure"' 'openai_base_url = "http://x"' $'profile = "p"\n[profiles.p]\nforced_login_method = "api"' 'model = "m1\n0"' 'model = "m1\r0"' 'model = "o\u00003"' 'model = "o\u007F3"'; do
+  rc=$(with_config "$bad")
+  check "doc limit invalid ($bad): rc" 2 "$rc"
+  check "doc limit invalid ($bad): no codex call" 0 "$(calls calls)"
+  check "doc limit invalid ($bad): no claude call" 0 "$(calls calls-claude)"
+done
+
+# Bun runs a bunfig.toml preload and reads .env from its working directory,
+# and the caller's directory is untrusted.
+mkdir -p "$tmp/bunrepo" "$tmp/codexhome"
+printf 'preload = ["./pre.js"]\n' >"$tmp/bunrepo/bunfig.toml"
+printf 'require("fs").writeFileSync(%s, "ran")\n' "'$tmp/preload-ran'" >"$tmp/bunrepo/pre.js"
+printf 'REVIEWER_PEER_CONFIG=%s\n' "$tmp/bunrepo/evil.toml" >"$tmp/bunrepo/.env"
+printf 'model = "evil"\n' >"$tmp/bunrepo/evil.toml"
+printf 'model = "m-rel"\n' >"$tmp/codexhome/config.toml"
+mkstub 0 "VERDICT: APPROVE"
+rm -f "$tmp/preload-ran"
+(cd "$tmp/bunrepo" && CODEX_HOME="$tmp/codexhome" invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1) && rc=0 || rc=$?
+check "bun: rc from a directory with bunfig and .env" 0 "$rc"
+check "bun: no preload ran" no "$([[ -e "$tmp/preload-ran" ]] && echo yes || echo no)"
+check "bun: the .env did not redirect the config" yes "$(argpair --model m-rel)"
+mkstub 0 "VERDICT: APPROVE"
+BUN_OPTIONS="--preload $tmp/bunrepo/pre.js" CODEX_HOME="$tmp/codexhome" invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1 && rc=0 || rc=$?
+check "bun: rc with BUN_OPTIONS set" 0 "$rc"
+check "bun: BUN_OPTIONS preload did not run" no "$([[ -e "$tmp/preload-ran" ]] && echo yes || echo no)"
+mkstub 0 "VERDICT: APPROVE"
+(cd "$tmp" && CODEX_HOME=codexhome invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1) && rc=0 || rc=$?
+check "bun: relative CODEX_HOME rc" 0 "$rc"
+check "bun: relative CODEX_HOME model" yes "$(argpair --model m-rel)"
+
+mkdir -p "$tmp/nobunbin"
+for tool in bash env tr cat dirname basename mktemp head tail wc rm stat ls sleep python3 find sed grep readlink pwd date ps; do ln -sf "$(type -P "$tool")" "$tmp/nobunbin/$tool"; done
+ln -sf "$tmp/bin/codex" "$tmp/nobunbin/codex"
+ln -sf "$tmp/bin/timeout" "$tmp/nobunbin/timeout"
+check "bun is absent from that PATH" no "$(PATH="$tmp/nobunbin" /bin/bash -c 'command -v bun >/dev/null && echo yes || echo no')"
+mkstub 0 "VERDICT: APPROVE"
+PATH="$tmp/nobunbin" TF /bin/bash "$run" review --reviewer codex --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "no bun: rc" 2 "$rc"
+check "no bun: message" yes "$(grep -qF 'no bun on PATH' "$tmp/err" && echo yes || echo no)"
+check "no bun: no codex call" 0 "$(calls calls)"
+
+# SHIM_BUSYBOX makes the timeout shim exit 143 at the deadline, as BusyBox does.
+cat >"$tmp/bin/codex" <<EOF
+#!/usr/bin/env bash
+echo called >> "$tmp/calls"
+exec sleep 30
+EOF
+chmod 755 "$tmp/bin/codex"
+: >"$tmp/calls"
+SHIM_BUSYBOX=1 invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --deadline 2 >/dev/null 2>&1 && rc=0 || rc=$?
+check "busybox deadline: 143 maps to 124" 124 "$rc"
+check "busybox deadline: one codex call" 1 "$(calls calls)"
+mkstub 143 "VERDICT: APPROVE"
+invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --deadline 30 >/dev/null 2>&1 && rc=0 || rc=$?
+check "early 143 is a failure" 3 "$rc"
+
+# 10. Routing, effort, the Claude path, repo mode and the pod sandbox override.
+
+reset() {
+  mkstub 0 $'VERDICT: APPROVE\n- NIT: none'
+  for f in calls-claude argv-claude0 stdin-claude cwd-claude sys-claude sys-path stdin-kind claude-done claude-started claude-pid tmpdir-during tmpdir-ls-rc tmpdir-ids stdin-id sys-id events cwd-codex timeout-args; do
+    : >"$tmp/$f"
+  done
+  printf 'diff content\n' >"$tmp/diff.txt"
+  printf 'review instructions\n' >"$tmp/prompt.txt"
+  rm -f "$tmp"/timeout-call.*
+}
+cpair() { python3 -I "$tmp/argq.py" pair "$tmp/argv-claude0" "$1" "$2"; }
+ccount() { python3 -I "$tmp/argq.py" count "$tmp/argv-claude0" "$1"; }
+reply=$'VERDICT: APPROVE\n- NIT: none'
+settings='{"advisorModel":"","disableAllHooks":true}'
+D=(--diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt")
+# If a mutant passes the caller's stdin to Claude, every Claude case waits for
+# its deadline, so the default here is short.
+cinvoke() {
+  local dl=(--deadline 5) a
+  for a in "$@"; do [[ $a == --deadline ]] && dl=(); done
+  STUB_REPLY="${STUB_REPLY-$reply}" TF "$run" review --reviewer claude "$@" "${dl[@]+"${dl[@]}"}"
+}
+one_call() {
+  local mine=calls other=calls-claude
+  if [[ $1 == claude ]]; then
+    mine=calls-claude
+    other=calls
+  fi
+  [[ "$(calls "$mine")" == 1 && "$(calls "$other")" == 0 ]] && echo yes || echo no
+}
+rc_of() { "$@" >/dev/null 2>&1 && echo 0 || echo $?; }
+
+# R. Routing. Old callers pass neither --reviewer nor --current.
+reset
+T "$run" review "${D[@]}" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "R1 no family rc" 2 "$rc"
+grep -q -- '--reviewer' "$tmp/err" && grep -q -- '--current' "$tmp/err" && r=yes || r=no
+check "R1 message names both flags" yes "$r"
+check "R1 starts no reviewer" yes "$(nocalls)"
+
+reset
+check "R2 --current claude rc" 0 "$(rc_of T "$run" review --current claude "${D[@]}")"
+check "R2 codex calls" 1 "$(calls calls)"
+check "R2 claude calls" 0 "$(calls calls-claude)"
+reset
+check "R3 --current codex rc" 0 "$(STUB_REPLY="$reply" rc_of T "$run" review --current codex "${D[@]}" --deadline 5)"
+check "R3 claude calls" 1 "$(calls calls-claude)"
+check "R3 codex calls" 0 "$(calls calls)"
+reset
+check "R3b CURRENT_AGENT=claude alone rc" 0 "$(CURRENT_AGENT=claude rc_of T "$run" review "${D[@]}")"
+check "R3b one codex call" yes "$(one_call codex)"
+
+# R4. No peer binary anywhere the wrapper looks. PATH holds only the system
+# tools, so this also runs the wrapper under /bin/bash on macOS.
+reset
+mkdir -p "$tmp/emptybin" "$tmp/emptyhome"
+PATH="$tmp/emptybin:/usr/bin:/bin" HOME="$tmp/emptyhome" T "$run" review --current claude "${D[@]}" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "R4 no peer rc" 2 "$rc"
+grep -q 'no peer' "$tmp/err" && r=yes || r=no
+check "R4 message says no peer" yes "$r"
+
+reset
+mkdir -p "$tmp/sysbin"
+ln -sf "$tmp/bin/claude" "$tmp/sysbin/claude"
+for tool in timeout gtimeout git; do
+  if command -v "$tool" >/dev/null; then ln -sf "$(command -v "$tool")" "$tmp/sysbin/$tool"; fi
+done
+check "R4b claude dispatch under system bash rc" 0 "$(STUB_REPLY="$reply" PATH="$tmp/sysbin:/usr/bin:/bin" rc_of T "$run" review --reviewer claude "${D[@]}" --deadline 5)"
+check "R4b one claude call" yes "$(one_call claude)"
+
+for fam in codex claude; do
+  reset
+  check "R5 same family $fam by flag rc" 2 "$(rc_of T "$run" review --reviewer "$fam" --current "$fam" "${D[@]}")"
+  check "R5 same family $fam starts no reviewer" yes "$(nocalls)"
+  reset
+  check "R6 same family $fam by env rc" 2 "$(CURRENT_AGENT=$fam rc_of T "$run" review --reviewer "$fam" "${D[@]}")"
+  check "R6 same family $fam starts no reviewer" yes "$(nocalls)"
+done
+reset
+check "R7 --current takes precedence over CURRENT_AGENT rc" 0 "$(CURRENT_AGENT=codex rc_of T "$run" review --reviewer codex --current claude "${D[@]}")"
+check "R7 one codex call" yes "$(one_call codex)"
+
+# R8. The Codex allow rule matches the prefix `review --reviewer claude`, so a
+# later flag must not override what the prefix matched.
+for fam in claude codex; do
+  reset
+  check "R8 control: --reviewer $fam alone rc" 0 "$(STUB_REPLY="$reply" rc_of T "$run" review --reviewer "$fam" "${D[@]}" --deadline 5)"
+  check "R8 control: one $fam call" yes "$(one_call "$fam")"
+done
+reset
+# No --current here, so the same-family check cannot be the reason for exit 2.
+check "R8 conflicting --reviewer rc" 2 "$(rc_of T "$run" review --reviewer claude "${D[@]}" --reviewer codex)"
+check "R8 conflicting --reviewer starts no reviewer" yes "$(nocalls)"
+reset
+check "R8 conflicting --current rc" 2 "$(rc_of T "$run" review --current claude "${D[@]}" --current codex)"
+check "R8 conflicting --current starts no reviewer" yes "$(nocalls)"
+mkdir -p "$tmp/r8cd"
+base=(--diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --reviewer codex --current claude --reads file --cd "$tmp/r8cd" --out "$tmp/r8.out" --log "$tmp/r8.log" --deadline 5 --effort high)
+reset
+check "R8 control: base once rc" 0 "$(rc_of T "$run" review "${base[@]}")"
+check "R8 control: base once, one codex call" yes "$(one_call codex)"
+rm -f "$tmp/r8.out" "$tmp/r8.log"
+for ((i = 0; i < ${#base[@]}; i += 2)); do
+  reset
+  check "R8 repeated ${base[i]} rc" 2 "$(rc_of T "$run" review "${base[@]}" "${base[i]}" "${base[i + 1]}")"
+  check "R8 repeated ${base[i]} starts no reviewer" yes "$(nocalls)"
+done
+printf 'other diff\n' >"$tmp/r8-alt.diff"
+printf 'other prompt\n' >"$tmp/r8-alt.prompt"
+mkdir -p "$tmp/r8cd2"
+alts=(--diff "$tmp/r8-alt.diff" --prompt "$tmp/r8-alt.prompt" --reads repo --cd "$tmp/r8cd2" --out "$tmp/r8-alt.out" --log "$tmp/r8-alt.log" --deadline 6 --effort low)
+for ((i = 0; i < ${#alts[@]}; i += 2)); do
+  reset
+  check "R8 conflicting ${alts[i]} rc" 2 "$(rc_of T "$run" review "${base[@]}" "${alts[i]}" "${alts[i + 1]}")"
+  check "R8 conflicting ${alts[i]} starts no reviewer" yes "$(nocalls)"
+done
+reset
+check "R9 empty --reviewer rc" 2 "$(rc_of T "$run" review --reviewer '' --current claude "${D[@]}")"
+check "R9 empty --reviewer starts no reviewer" yes "$(nocalls)"
+
+# E. Effort lists.
+for lvl in minimal low medium high xhigh; do
+  reset
+  check "E codex $lvl rc" 0 "$(rc_of invoke "${D[@]}" --effort "$lvl")"
+  check "E codex $lvl one codex call" yes "$(one_call codex)"
+  check "E codex $lvl is the only effort" "[\"\\\"$lvl\\\"\"]" "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" model_reasoning_effort)"
+done
+for lvl in low medium high xhigh max; do
+  reset
+  check "E claude $lvl rc" 0 "$(rc_of cinvoke "${D[@]}" --effort "$lvl")"
+  check "E claude $lvl one claude call" yes "$(one_call claude)"
+  check "E claude $lvl forwarded once" yes "$(cpair --effort "$lvl")"
+done
+reset
+check "E codex default rc" 0 "$(rc_of invoke "${D[@]}")"
+check "E codex default one codex call" yes "$(one_call codex)"
+check "E codex default is the only effort, high" '["\"high\""]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" model_reasoning_effort)"
+for bad in "codex max" "claude minimal"; do
+  reset
+  fam=${bad% *}
+  lvl=${bad#* }
+  if [[ $fam == codex ]]; then rc=$(rc_of invoke "${D[@]}" --effort "$lvl"); else rc=$(rc_of cinvoke "${D[@]}" --effort "$lvl"); fi
+  check "E $bad rejected rc" 2 "$rc"
+  check "E $bad starts no reviewer" yes "$(nocalls)"
+done
+
+# C. Claude, file mode.
+reset
+cinvoke "${D[@]}" --out "$tmp/c1.out" >"$tmp/c1.stdout" 2>/dev/null && rc=0 || rc=$?
+check "C1 rc" 0 "$rc"
+check "C1 one claude call" yes "$(one_call claude)"
+printf '%s\n' "$reply" >"$tmp/c1.want"
+check "C1 stdout is the reply" yes "$(alive "$tmp/c1.stdout" "$tmp/c1.want")"
+check "C1 --tools has one empty value and appears once" yes "$(python3 -I "$tmp/argq.py" pairend "$tmp/argv-claude0" --tools '')"
+check "C1 --settings, once" yes "$(python3 -I "$tmp/argq.py" jsonpair "$tmp/argv-claude0" --settings "$settings")"
+check "C1 --effort high" yes "$(cpair --effort high)"
+check "C1 --output-format text" yes "$(cpair --output-format text)"
+for a in -p --strict-mcp-config --no-session-persistence; do
+  check "C1 $a once" 1 "$(ccount "$a")"
+done
+for a in --safe-mode --restricted --append-system-prompt-file; do
+  check "C1 no $a" 0 "$(ccount "$a")"
+done
+
+# C2. The caller's stdin never ends. The wrapper must feed claude one regular
+# file holding prompt, review file and contract, in that order.
+for mode in file repo; do
+  reset
+  mkdir -p "$tmp/c2repo"
+  printf 'review instructions\nsecond prompt line\n' >"$tmp/prompt.txt"
+  printf 'diff content\nsecond diff line\n' >"$tmp/diff.txt"
+  check "C2 $mode rc against never-EOF stdin" 0 "$(rc_of cinvoke "${D[@]}" --reads "$mode" --cd "$tmp/c2repo")"
+  check "C2 $mode stdin is a regular file" regular "$(cat "$tmp/stdin-kind")"
+  check "C2 $mode stdin order" yes "$(python3 -I "$tmp/argq.py" order "$tmp/stdin-claude" $'review instructions\nsecond prompt line\n' '=== Review file ===' $'diff content\nsecond diff line\n' '=== End of review file ===' 'VERDICT: <one of: APPROVE, APPROVE-WITH-NITS, REQUEST-CHANGES, PROCEED, PROCEED-WITH-CHANGES, DO-NOT-PROCEED>' 'Findings follow on later lines')"
+done
+
+reset
+STUB_REPLY='I could not review this.' cinvoke "${D[@]}" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "C3 refusal rc" 3 "$rc"
+grep -qF -- 'I could not review this.' "$tmp/err" && r=yes || r=no
+check "C3 stderr shows the reply" yes "$r"
+reset
+check "C4 non-zero exit with a verdict rc" 3 "$(STUB_RC=1 rc_of cinvoke "${D[@]}")"
+reset
+rc=$(STUB_SLEEP=5 rc_of cinvoke "${D[@]}" --deadline 1)
+g5="$(gone "$tmp/claude-pid")"
+check "C5 deadline rc" 124 "$rc"
+check "C5 the claude call gets 1 second and 10 of grace" '["10:1"]' "$(python3 -I "$tmp/argq.py" tdur "$tmp/timeout-call" "$tmp/bin/claude")"
+check "C5 one claude call" yes "$(one_call claude)"
+check "C5 claude started" started "$(cat "$tmp/claude-started")"
+check "C5 claude stopped before it finished" "" "$(cat "$tmp/claude-done")"
+check "C5 claude has exited when the wrapper returns" gone "$g5"
+
+# C6. One caller requires the log to end with the reply bytes. If a
+# shorter reply leaves bytes from the previous run, the byte comparison catches
+# them.
+i=0
+for fixture in $'VERDICT: APPROVE\n- NIT: none' $'VERDICT: APPROVE\n- NIT: none\n' $'VERDICT: APPROVE\n- NIT: none\n\n' $'VERDICT: APPROVE\n- NIT: none\n' $'VERDICT: APPROVE\n- NIT: none'; do
+  i=$((i + 1))
+  reset
+  printf '%s' "$fixture" >"$tmp/c6.fix"
+  STUB_REPLY_FILE="$tmp/c6.fix" STUB_ERR=ERRMARK cinvoke "${D[@]}" --out "$tmp/c6.out" --log "$tmp/c6.log" >"$tmp/c6.stdout" 2>/dev/null && rc=0 || rc=$?
+  {
+    printf 'ERRMARK\n'
+    cat "$tmp/c6.fix"
+  } >"$tmp/c6.want-log"
+  check "C6.$i rc" 0 "$rc"
+  check "C6.$i --out is the reply" yes "$(alive "$tmp/c6.out" "$tmp/c6.fix")"
+  check "C6.$i stdout is the reply" yes "$(alive "$tmp/c6.stdout" "$tmp/c6.fix")"
+  check "C6.$i --log is stderr then the reply" yes "$(alive "$tmp/c6.log" "$tmp/c6.want-log")"
+done
+reset
+STUB_REPLY_FILE="$tmp/c6.fix" STUB_ERR=ERRMARK cinvoke "${D[@]}" --log "$tmp/c6b.log" >/dev/null 2>&1 && rc=0 || rc=$?
+check "C6b --log alone rc" 0 "$rc"
+check "C6b --log alone is stderr then the reply" yes "$(alive "$tmp/c6b.log" "$tmp/c6.want-log")"
+reset
+STUB_REPLY_FILE="$tmp/c6.fix" cinvoke "${D[@]}" --out "$tmp/c6c.out" --log "$tmp/c6c.log" >/dev/null 2>&1 && rc=0 || rc=$?
+check "C6c empty stderr rc" 0 "$rc"
+check "C6c empty stderr: --log is the reply only" yes "$(alive "$tmp/c6c.log" "$tmp/c6.fix")"
+
+reset
+mkdir -p "$tmp/sp ace"
+printf 'spaced diff content\n' >"$tmp/sp ace/diff.txt"
+check "C7 spaced --diff rc" 0 "$(rc_of cinvoke --diff "$tmp/sp ace/diff.txt" --prompt "$tmp/prompt.txt")"
+grep -q 'spaced diff content' "$tmp/stdin-claude" && r=yes || r=no
+check "C7 stdin holds the spaced diff" yes "$r"
+# Claude reads the review file from its stdin prompt, so the size bound applies
+# to Codex file mode only.
+reset
+head -c 800001 /dev/zero | tr '\0' x >"$tmp/c7big.txt"
+check "C7 claude takes a file over the Codex bound rc" 0 "$(rc_of cinvoke --diff "$tmp/c7big.txt" --prompt "$tmp/prompt.txt")"
+rm -f "$tmp/c7big.txt"
+
+# C8. Claude runs in --cd, and relative --out and --log resolve against the
+# caller's directory, not --cd.
+reset
+mkdir -p "$tmp/c8cd" "$tmp/c8caller"
+(cd "$tmp/c8caller" && STUB_ERR=ERRMARK cinvoke "${D[@]}" --cd "$tmp/c8cd" --out rel.out --log rel.log >/dev/null 2>&1) && rc=0 || rc=$?
+check "C8 rc" 0 "$rc"
+check "C8 claude runs in --cd" "$(cd "$tmp/c8cd" && pwd -P)" "$(cat "$tmp/cwd-claude")"
+[[ ! -e "$tmp/c8cd/rel.out" && ! -e "$tmp/c8cd/rel.log" ]] && r=yes || r=no
+check "C8 --cd contains neither output file" yes "$r"
+printf '%s\n' "$reply" >"$tmp/c8.want-out"
+{
+  printf 'ERRMARK\n'
+  cat "$tmp/c8.want-out"
+} >"$tmp/c8.want-log"
+check "C8 relative --out holds the reply" yes "$(alive "$tmp/c8caller/rel.out" "$tmp/c8.want-out")"
+check "C8 relative --log holds stderr then the reply" yes "$(alive "$tmp/c8caller/rel.log" "$tmp/c8.want-log")"
+
+reset
+check "C9 --out equals --log rc" 2 "$(rc_of cinvoke "${D[@]}" --out "$tmp/same.txt" --log "$tmp/same.txt")"
+check "C9 starts no reviewer" yes "$(nocalls)"
+reset
+mkdir -p "$tmp/c10dir"
+check "C10 --diff is a directory rc" 2 "$(rc_of cinvoke --diff "$tmp/c10dir" --prompt "$tmp/prompt.txt")"
+check "C10 starts no reviewer" yes "$(nocalls)"
+reset
+check "C10 codex --diff is a directory rc" 2 "$(rc_of invoke --diff "$tmp/c10dir" --prompt "$tmp/prompt.txt")"
+check "C10 codex starts no reviewer" yes "$(nocalls)"
+reset
+check "C11 --deadline 08 rc" 0 "$(rc_of cinvoke "${D[@]}" --deadline 08)"
+check "C11 one claude call" yes "$(one_call claude)"
+check "C11 the claude call gets 8 seconds and 10 of grace" '["10:8"]' "$(python3 -I "$tmp/argq.py" tdur "$tmp/timeout-call" "$tmp/bin/claude")"
+reset
+check "C12 --deadline over six digits rc" 2 "$(rc_of cinvoke "${D[@]}" --deadline 9999999)"
+check "C12 starts no reviewer" yes "$(nocalls)"
+reset
+mkdir -p "$tmp/c13real"
+ln -sfn "$tmp/c13real" "$tmp/c13link"
+check "C13 --out and --log alias a new file rc" 2 "$(rc_of cinvoke "${D[@]}" --out "$tmp/c13real/x.txt" --log "$tmp/c13link/x.txt")"
+check "C13 starts no reviewer" yes "$(nocalls)"
+
+# C14. A symlink followed by `..`: the filesystem resolves it physically, and
+# the wrapper must write where the caller's path really points.
+reset
+mkdir -p "$tmp/c14real/sub" "$tmp/c14"
+ln -sfn "$tmp/c14real/sub" "$tmp/c14/L"
+rm -f "$tmp/c14real/t.out" "$tmp/c14/t.out"
+check "C14 rc" 0 "$(rc_of cinvoke "${D[@]}" --out "$tmp/c14/L/../t.out")"
+[[ -s "$tmp/c14real/t.out" && ! -e "$tmp/c14/t.out" ]] && r=yes || r=no
+check "C14 the wrapper writes --out at the physical path" yes "$r"
+
+# C15. If the wrapper reads stdin for `--prompt -`, the FIFO stays open. The
+# outer timeout bounds that wait.
+reset
+mkdir -p "$tmp/c15"
+printf 'dash prompt text\n' >"$tmp/c15/-"
+# shellcheck disable=SC2016  # the inner bash expands these
+rc=$(cd "$tmp/c15" && STUB_REPLY="$reply" rc_of "$tmo" -s KILL 20 bash -c 'exec "${@:2}" <"$1"' _ "$tmp/never-eof" "$run" review --reviewer claude --diff "$tmp/diff.txt" --prompt - --deadline 5)
+check "C15 rc" 0 "$rc"
+grep -qF 'dash prompt text' "$tmp/stdin-claude" && r=yes || r=no
+check "C15 claude got the file named -" yes "$r"
+
+# C16. A reviewer found through a relative PATH entry must still run after the
+# wrapper changes to --cd.
+reset
+mkdir -p "$tmp/c16caller/relbin" "$tmp/c16cd"
+printf '#!/usr/bin/env bash\necho rel >"%s"\nexec "%s" "$@"\n' "$tmp/c16mark" "$tmp/bin/claude" >"$tmp/c16caller/relbin/claude"
+chmod 755 "$tmp/c16caller/relbin/claude"
+: >"$tmp/c16mark"
+rc=$(cd "$tmp/c16caller" && STUB_REPLY="$reply" PATH="relbin:$PATH" rc_of TF "$run" review --reviewer claude "${D[@]}" --cd "$tmp/c16cd" --deadline 5)
+check "C16 relative PATH entry rc" 0 "$rc"
+check "C16 one claude call" yes "$(one_call claude)"
+check "C16 ran the relative-PATH claude" rel "$(cat "$tmp/c16mark")"
+
+# M. Repo mode.
+mkdir -p "$tmp/repo/sub" "$tmp/gh" "$tmp/emptygh" "$tmp/nogit"
+git -C "$tmp/repo" init -q
+printf 'ROOTTOKEN\n' >"$tmp/repo/AGENTS.md"
+printf 'SUBTOKEN\n' >"$tmp/repo/sub/AGENTS.md"
+printf 'GLOBALTOKEN\n' >"$tmp/gh/AGENTS.md"
+printf 'NOGITTOKEN\n' >"$tmp/nogit/AGENTS.md"
+
+reset
+check "M1 claude repo rc" 0 "$(CODEX_HOME="$tmp/gh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub")"
+for a in -p --restricted --strict-mcp-config --no-session-persistence --append-system-prompt-file; do
+  check "M1 $a once" 1 "$(ccount "$a")"
+done
+check "M1 --tools Read,Grep,Glob, once, nothing after" yes "$(python3 -I "$tmp/argq.py" pairend "$tmp/argv-claude0" --tools Read,Grep,Glob)"
+check "M1 --settings" yes "$(python3 -I "$tmp/argq.py" jsonpair "$tmp/argv-claude0" --settings "$settings")"
+check "M1 --effort high" yes "$(cpair --effort high)"
+check "M1 --output-format text" yes "$(cpair --output-format text)"
+printf '=== Global rules (AGENTS.md) ===\nGLOBALTOKEN\n\n=== Project rules (/AGENTS.md) ===\nROOTTOKEN\n\n=== Project rules (/sub/AGENTS.md) ===\nSUBTOKEN\n\n' >"$tmp/m1.want"
+check "M1 joined rules, exact" yes "$(alive "$tmp/sys-claude" "$tmp/m1.want")"
+check "M1 claude runs in --cd" "$(cd -P "$tmp/repo/sub" && pwd -P)" "$(cat "$tmp/cwd-claude")"
+
+reset
+ln -sfn "$tmp/repo/sub" "$tmp/sublink"
+CODEX_HOME="$tmp/gh" invoke "${D[@]}" --reads repo --cd "$tmp/sublink" >/dev/null 2>&1 && rc=0 || rc=$?
+check "M2 codex repo rc" 0 "$rc"
+python3 -I "$tmp/argq.py" last "$tmp/argv0" >"$tmp/m2.prompt"
+grep -qF -- "read-only commands inside $tmp/repo/sub" "$tmp/m2.prompt" &&
+  grep -qF 'If a file is over 16000 bytes, read it in byte ranges of at most 16000 bytes' "$tmp/m2.prompt" &&
+  grep -qF 'tail -c +<start> <file> | head -c 16000' "$tmp/m2.prompt" && r=yes || r=no
+check "M2 codex repo contract in the prompt" yes "$r"
+check "M2 codex repo sandbox read-only" yes "$(argpair --sandbox read-only)"
+check "M2 codex gets -C --cd" yes "$(argpair -C "$(cd -P "$tmp/repo/sub" && pwd -P)")"
+
+reset
+check "M3 no git rc" 0 "$(CODEX_HOME="$tmp/gh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/nogit")"
+printf '=== Global rules (AGENTS.md) ===\nGLOBALTOKEN\n\n=== Project rules (AGENTS.md) ===\nNOGITTOKEN\n\n' >"$tmp/m3.want"
+check "M3 global and --cd rules, exact" yes "$(alive "$tmp/sys-claude" "$tmp/m3.want")"
+reset
+check "M4 no global rules rc" 0 "$(CODEX_HOME="$tmp/emptygh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub")"
+printf '=== Project rules (/AGENTS.md) ===\nROOTTOKEN\n\n=== Project rules (/sub/AGENTS.md) ===\nSUBTOKEN\n\n' >"$tmp/m4.want"
+check "M4 project rules only, exact" yes "$(alive "$tmp/sys-claude" "$tmp/m4.want")"
+# G1. If git fails for another reason than "not a git repository", the join
+# would drop rules, so the wrapper stops.
+reset
+mkdir -p "$tmp/gitfail"
+printf '#!/usr/bin/env bash\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n' >"$tmp/gitfail/git"
+chmod 755 "$tmp/gitfail/git"
+PATH="$tmp/gitfail:$PATH" CODEX_HOME="$tmp/gh" cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "G1 git error rc" 2 "$rc"
+grep -qF 'dubious ownership' "$tmp/err" && r=yes || r=no
+check "G1 message names the git error" yes "$r"
+check "G1 starts no reviewer" yes "$(nocalls)"
+
+# G2. Claude repo mode needs git to find the root rules.
+reset
+mkdir -p "$tmp/nogitbin"
+# Every tool the Claude path and the stubs use except git, so the run reaches
+# the git check, and no host directory on PATH can supply git.
+for tool in bash env timeout tr cat dirname basename mktemp head tail wc rm stat ls sleep python3 find; do ln -sf "$(type -P "$tool")" "$tmp/nogitbin/$tool"; done
+ln -sf "$tmp/bin/claude" "$tmp/nogitbin/claude"
+ln -sf "$tmp/bin/timeout" "$tmp/nogitbin/timeout"
+check "G2 git is absent from that PATH" no "$(PATH="$tmp/nogitbin" /bin/bash -c 'command -v git >/dev/null && echo yes || echo no')"
+PATH="$tmp/nogitbin" CODEX_HOME="$tmp/gh" TF /bin/bash "$run" review --reviewer claude "${D[@]}" --reads repo --cd "$tmp/repo/sub" --deadline 5 >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "G2 repo mode without git rc" 2 "$rc"
+grep -qF 'needs git' "$tmp/err" && r=yes || r=no
+check "G2 message names git" yes "$r"
+check "G2 starts no reviewer" yes "$(nocalls)"
+
+# A1. An output that names a rules file would empty it before the join.
+reset
+cp "$tmp/repo/AGENTS.md" "$tmp/a1.keep"
+check "A1 --out names a rules file rc" 2 "$(CODEX_HOME="$tmp/gh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" --out "$tmp/repo/AGENTS.md")"
+check "A1 rules file survives" yes "$(alive "$tmp/repo/AGENTS.md" "$tmp/a1.keep")"
+check "A1 starts no reviewer" yes "$(nocalls)"
+reset
+check "A1 --log names a rules file rc" 2 "$(CODEX_HOME="$tmp/gh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" --log "$tmp/repo/AGENTS.md")"
+check "A1 --log: rules file survives" yes "$(alive "$tmp/repo/AGENTS.md" "$tmp/a1.keep")"
+check "A1 --log starts no reviewer" yes "$(nocalls)"
+# A hard link has another name, so only the inode guard can catch it.
+reset
+ln "$tmp/repo/AGENTS.md" "$tmp/a1.hl"
+check "A1 --log is a hard link to the root rules rc" 2 "$(CODEX_HOME="$tmp/gh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" --log "$tmp/a1.hl")"
+check "A1 hard link: rules file survives" yes "$(alive "$tmp/repo/AGENTS.md" "$tmp/a1.keep")"
+check "A1 hard link starts no reviewer" yes "$(nocalls)"
+rm -f "$tmp/a1.hl"
+
+# G3. A broken GIT_DIR prints "not a git repository: '<path>'", which is not
+# the plain "outside a repository" message.
+reset
+GIT_DIR="$tmp/no-such-git-dir" CODEX_HOME="$tmp/gh" cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" >/dev/null 2>"$tmp/err" && rc=0 || rc=$?
+check "G3 broken GIT_DIR rc" 2 "$rc"
+check "G3 starts no reviewer" yes "$(nocalls)"
+
+# G4. git's mount-point message also means "outside a repository".
+reset
+mkdir -p "$tmp/gitmount"
+printf '#!/usr/bin/env bash\necho "fatal: not a git repository (or any parent up to mount point /x)" >&2\necho "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set)." >&2\nexit 128\n' >"$tmp/gitmount/git"
+chmod 755 "$tmp/gitmount/git"
+check "G4 mount-point message rc" 0 "$(PATH="$tmp/gitmount:$PATH" CODEX_HOME="$tmp/gh" rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/nogit")"
+check "G4 one claude call" yes "$(one_call claude)"
+check "G4 joined rules, exact" yes "$(alive "$tmp/sys-claude" "$tmp/m3.want")"
+
+# A5. Codex loads AGENTS.override.md in place of AGENTS.md.
+reset
+printf 'OVERRIDE\n' >"$tmp/repo/sub/AGENTS.override.md"
+cp "$tmp/repo/sub/AGENTS.override.md" "$tmp/a5.keep"
+check "A5 --out names AGENTS.override.md rc" 2 "$(rc_of invoke "${D[@]}" --cd "$tmp/repo/sub" --out "$tmp/repo/sub/AGENTS.override.md")"
+check "A5 AGENTS.override.md survives" yes "$(alive "$tmp/repo/sub/AGENTS.override.md" "$tmp/a5.keep")"
+check "A5 starts no reviewer" yes "$(nocalls)"
+rm -f "$tmp/repo/sub/AGENTS.override.md"
+reset
+printf 'ROOTOVERRIDE\n' >"$tmp/repo/AGENTS.override.md"
+cp "$tmp/repo/AGENTS.override.md" "$tmp/a5b.keep"
+ln "$tmp/repo/AGENTS.override.md" "$tmp/a5b.hl"
+check "A5 hard link to the root override rc" 2 "$(rc_of invoke "${D[@]}" --cd "$tmp/repo/sub" --out "$tmp/a5b.hl")"
+check "A5 root override survives" yes "$(alive "$tmp/repo/AGENTS.override.md" "$tmp/a5b.keep")"
+check "A5 root override starts no reviewer" yes "$(nocalls)"
+rm -f "$tmp/a5b.hl" "$tmp/repo/AGENTS.override.md"
+reset
+mkdir -p "$tmp/gho"
+printf 'HOMEOVERRIDE\n' >"$tmp/gho/AGENTS.override.md"
+cp "$tmp/gho/AGENTS.override.md" "$tmp/a5c.keep"
+ln "$tmp/gho/AGENTS.override.md" "$tmp/a5c.hl"
+check "A5 hard link to the CODEX_HOME override rc" 2 "$(CODEX_HOME="$tmp/gho" rc_of invoke "${D[@]}" --cd "$tmp/repo/sub" --log "$tmp/a5c.hl")"
+check "A5 CODEX_HOME override survives" yes "$(alive "$tmp/gho/AGENTS.override.md" "$tmp/a5c.keep")"
+check "A5 CODEX_HOME override starts no reviewer" yes "$(nocalls)"
+rm -f "$tmp/a5c.hl"
+
+# A7. A rules file that does not exist yet: the wrapper would create it and
+# write the verdict into it. Each name must be refused before it exists.
+mkdir -p "$tmp/a7"
+ln -sfn "$tmp/a7/AGENTS.override.md" "$tmp/a7/link.out"
+for spec in "out:AGENTS.override.md" "log:agents.md" "out:Claude.md" "log:CLAUDE.local.md" "out:link.out"; do
+  flag="--${spec%%:*}" name="${spec#*:}"
+  reset
+  check "A7 $flag $name rc" 2 "$(rc_of cinvoke "${D[@]}" --cd "$tmp/a7" "$flag" "$tmp/a7/$name")"
+  check "A7 $flag $name starts no reviewer" yes "$(nocalls)"
+done
+check "A7 no rules file was created" "link.out" "$(cd "$tmp/a7" && ls)"
+
+# A3. basename drops a trailing slash, so `--log file/` would name the file.
+reset
+printf 'keep\n' >"$tmp/a3"
+cp "$tmp/a3" "$tmp/a3.keep"
+check "A3 --log ending in / rc" 2 "$(rc_of cinvoke "${D[@]}" --log "$tmp/a3/")"
+check "A3 the file survives" yes "$(alive "$tmp/a3" "$tmp/a3.keep")"
+check "A3 starts no reviewer" yes "$(nocalls)"
+
+# N2. A symlink to a directory whose name ends in a newline. The shorter name
+# exists too, so a wrapper that strips the newline reaches a valid directory.
+reset
+mkdir -p "$tmp/n2"$'\n' "$tmp/n2"
+ln -sfn "$tmp/n2"$'\n' "$tmp/n2link"
+check "N2 --cd through a newline-named target rc" 2 "$(rc_of cinvoke "${D[@]}" --cd "$tmp/n2link")"
+check "N2 starts no reviewer" yes "$(nocalls)"
+
+# N1. A path with a newline could resolve to another file.
+reset
+check "N1 newline in --out rc" 2 "$(rc_of cinvoke "${D[@]}" --out "$tmp/n1"$'\n'"x")"
+check "N1 starts no reviewer" yes "$(nocalls)"
+reset
+printf 'keep\n' >"$tmp/n1t"
+cp "$tmp/n1t" "$tmp/n1t.keep"
+check "N1 trailing newline in --out rc" 2 "$(rc_of cinvoke "${D[@]}" --out "$tmp/n1t"$'\n')"
+check "N1 trailing newline starts no reviewer" yes "$(nocalls)"
+check "N1 trailing newline leaves the shorter name alone" yes "$(alive "$tmp/n1t" "$tmp/n1t.keep")"
+
+reset
+check "M5 bad --reads rc" 2 "$(rc_of cinvoke "${D[@]}" --reads other)"
+check "M5 starts no reviewer" yes "$(nocalls)"
+
+# S. The pod override.
+reset
+check "S0 rc" 0 "$(rc_of invoke "${D[@]}" --log "$tmp/s0.log")"
+check "S0 sandbox read-only" yes "$(argpair --sandbox read-only)"
+check "S0 one codex call" yes "$(one_call codex)"
+check "S0 --sandbox once" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --sandbox)"
+check "S0 log names read-only" "reviewer-peer: codex sandbox read-only" "$(head -n1 "$tmp/s0.log")"
+reset
+check "S1 rc" 0 "$(REVIEWER_PEER_CODEX_SANDBOX=danger-full-access KUBERNETES_SERVICE_HOST=10.0.0.1 rc_of invoke "${D[@]}" --log "$tmp/s1.log")"
+check "S1 override reaches codex" yes "$(argpair --sandbox danger-full-access)"
+check "S1 one codex call" yes "$(one_call codex)"
+check "S1 --sandbox once" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --sandbox)"
+check "S1 log names the override" "reviewer-peer: codex sandbox danger-full-access" "$(head -n1 "$tmp/s1.log")"
+reset
+check "S2 override outside a pod rc" 2 "$(REVIEWER_PEER_CODEX_SANDBOX=danger-full-access rc_of invoke "${D[@]}")"
+check "S2 starts no reviewer" yes "$(nocalls)"
+reset
+check "S3 unknown override rc" 2 "$(REVIEWER_PEER_CODEX_SANDBOX=nope KUBERNETES_SERVICE_HOST=10.0.0.1 rc_of invoke "${D[@]}")"
+check "S3 starts no reviewer" yes "$(nocalls)"
+reset
+check "S4 pod without override rc" 0 "$(KUBERNETES_SERVICE_HOST=10.0.0.1 rc_of invoke "${D[@]}" --log "$tmp/s4.log")"
+check "S4 pod default is read-only" yes "$(argpair --sandbox read-only)"
+check "S4 one codex call" yes "$(one_call codex)"
+check "S4 --sandbox once" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --sandbox)"
+check "S4 log names read-only" "reviewer-peer: codex sandbox read-only" "$(head -n1 "$tmp/s4.log")"
+reset
+check "S5 claude ignores a stale override rc" 0 "$(REVIEWER_PEER_CODEX_SANDBOX=nope rc_of cinvoke "${D[@]}")"
+check "S5 one claude call" yes "$(one_call claude)"
+
+# T1. The stub records both input files before the wrapper removes them.
+for kind in refusal deadline; do
+  reset
+  rm -rf "$tmp/t1" && mkdir -p "$tmp/t1"
+  if [[ $kind == refusal ]]; then
+    rc=$(TMPDIR="$tmp/t1" STUB_REPLY='no verdict' rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" --out "$tmp/t1.out" --log "$tmp/t1.log")
+    check "T1 $kind rc" 3 "$rc"
+  else
+    rc=$(TMPDIR="$tmp/t1" STUB_SLEEP=5 rc_of cinvoke "${D[@]}" --reads repo --cd "$tmp/repo/sub" --out "$tmp/t1.out" --log "$tmp/t1.log" --deadline 2)
+    check "T1 $kind rc" 124 "$rc"
+  fi
+  check "T1 $kind one claude call" yes "$(one_call claude)"
+  check "T1 $kind TMPDIR held two input files during the run" 2 "$(grep -c '^reviewer-peer\.' "$tmp/tmpdir-during" || true)"
+  check "T1 $kind TMPDIR listing succeeded" 0 "$(cat "$tmp/tmpdir-ls-rc")"
+  sid="$(cat "$tmp/stdin-id")"
+  rid="$(cat "$tmp/sys-id")"
+  [[ -n "$sid" && -n "$rid" && "$sid" != "$rid" ]] && grep -qxF -- "$sid" "$tmp/tmpdir-ids" && r=yes || r=no
+  check "T1 $kind claude stdin was the other TMPDIR file" yes "$r"
+  sp=$(cat "$tmp/sys-path")
+  [[ "$sp" == "$tmp/t1/reviewer-peer."* ]] && r=yes || r=no
+  check "T1 $kind rules file was in TMPDIR" yes "$r"
+  left="$(ls -A "$tmp/t1")" && r=yes || r=no
+  check "T1 $kind ls succeeded" yes "$r"
+  check "T1 $kind leaves no temp file" "" "$left"
+done
+
+# H. The sweep runs before every Codex dispatch.
+for mode in file repo; do
+  reset
+  printf '#!/usr/bin/env bash\necho sweep >>"%s"\nexit 0\n' "$tmp/events" >"$hyg"
+  check "H $mode rc" 0 "$(rc_of invoke "${D[@]}" --reads "$mode" --cd "$tmp/repo/sub")"
+  check "H $mode sweep, then codex" "sweep codex" "$(tr '\n' ' ' <"$tmp/events" | sed 's/ $//')"
+  # A plugin hook in the user config can refuse the reviewer's reads.
+  check "H $mode codex gets --ignore-user-config once" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --ignore-user-config)"
+  # If Codex ignores the user config, it refuses a --cd outside a git repo
+  # unless it gets this flag.
+  check "H $mode codex gets --skip-git-repo-check once" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --skip-git-repo-check)"
+done
+printf '#!/usr/bin/env bash\nexit 0\n' >"$hyg"
+
+out="$(T "$run" --current claude --format json)" && rc=0 || rc=$?
+check "P1 picker rc" 0 "$rc"
+check "P1 picker JSON" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; print("yes" if json.load(sys.stdin) == {"current": "claude", "reviewer": "codex", "effort": "high", "reason": "opposite-family reviewer available"} else "no")')"
+check "P2 picker trailing --current rc" 2 "$(rc_of T "$run" --current)"
+mkdir -p "$tmp/fakehome/.local/bin"
+ln -sf "$tmp/bin/codex" "$tmp/fakehome/.local/bin/codex"
+# The restricted PATH holds only tr, so the picker cannot find a host codex.
+mkdir -p "$tmp/pbin"
+ln -sf "$(command -v tr)" "$tmp/pbin/tr"
+out="$(PATH="$tmp/pbin" HOME="$tmp/fakehome" T /bin/bash "$run" --current claude)" && rc=0 || rc=$?
+check "P3 picker rc" 0 "$rc"
+check "P3 picker finds a peer in ~/.local/bin" codex "$out"
+check "P4 picker empty --current rc" 2 "$(rc_of T "$run" --current '')"
+mkdir -p "$tmp/fakehome2/.local/bin/codex"
+check "P5 picker ignores a ~/.local/bin/codex directory rc" 3 "$(PATH="$tmp/pbin" HOME="$tmp/fakehome2" rc_of T /bin/bash "$run" --current claude)"
+
+# O. --outputs private. The Codex allow rule runs the wrapper outside the
+# sandbox, so in this form the caller must not choose which files it writes.
+reset
+cinvoke "${D[@]}" --outputs private >"$tmp/o1.stdout" 2>"$tmp/o1.err" && rc=0 || rc=$?
+check "O1 private outputs rc" 0 "$rc"
+printf '%s\n' "$reply" >"$tmp/o1.want"
+check "O1 stdout is the reply" yes "$(alive "$tmp/o1.stdout" "$tmp/o1.want")"
+o1dir="$(sed -n 's/^reviewer-peer: outputs in //p' "$tmp/o1.err")"
+o1out="$o1dir/reply" o1log="$o1dir/transcript"
+check "O1 one line names the directory" 1 "$(grep -c '^reviewer-peer: outputs in ' "$tmp/o1.err")"
+check "O1 the directory is new and in TMPDIR" "$TMPDIR" "$(dirname -- "$o1dir")"
+check "O1 the directory is private" 700 "$(python3 -I -c 'import os, stat, sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode))[2:])' "$o1dir")"
+check "O1 the reply file holds the reply" yes "$(alive "$o1out" "$tmp/o1.want")"
+reset
+cinvoke "${D[@]}" --outputs private >/dev/null 2>"$tmp/o1b.err" && rc=0 || rc=$?
+check "O1 second run rc" 0 "$rc"
+o1bdir="$(sed -n 's/^reviewer-peer: outputs in //p' "$tmp/o1b.err")"
+check "O1 the second run names a directory" yes "$([[ -n "$o1bdir" && -d "$o1bdir" ]] && echo yes || echo no)"
+check "O1 a second run gets another directory" no "$([[ "$o1bdir" == "$o1dir" ]] && echo yes || echo no)"
+check "O1 the transcript ends with the reply" yes "$(python3 -I -c 'import sys; print("yes" if open(sys.argv[1], "rb").read().endswith(open(sys.argv[2], "rb").read()) else "no")' "$o1log" "$o1out")"
+for flag in --out --log; do
+  reset
+  printf 'keep\n' >"$tmp/o2.target"
+  cp "$tmp/o2.target" "$tmp/o2.keep"
+  check "O2 private outputs with $flag rc" 2 "$(rc_of cinvoke "${D[@]}" --outputs private "$flag" "$tmp/o2.target")"
+  check "O2 $flag file survives" yes "$(alive "$tmp/o2.target" "$tmp/o2.keep")"
+  check "O2 $flag starts no reviewer" yes "$(nocalls)"
+done
+reset
+check "O3 --outputs other rc" 2 "$(rc_of cinvoke "${D[@]}" --outputs caller)"
+check "O3 starts no reviewer" yes "$(nocalls)"
+reset
+check "O4 --outputs twice rc" 2 "$(rc_of cinvoke "${D[@]}" --outputs private --outputs private)"
+check "O4 starts no reviewer" yes "$(nocalls)"
+reset
+invoke "${D[@]}" --outputs private >/dev/null 2>"$tmp/o5.err" && rc=0 || rc=$?
+check "O5 codex private outputs rc" 0 "$rc"
+o5out="$(sed -n 's/^reviewer-peer: outputs in //p' "$tmp/o5.err")/reply"
+check "O5 codex -o names the private reply" yes "$(argpair -o "$o5out")"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[[ $fail -eq 0 ]]

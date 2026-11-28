@@ -23,8 +23,7 @@ Usage: codex-review.sh --diff <file> --prompt <file> [options]
   --deadline <secs>   Send TERM after this long, then KILL 10s later.
                       Minimum 1. Default: 600.
   --effort <level>    Codex reasoning effort: minimal, low, medium, high or xhigh.
-                      Default: xhigh, the operator's rule for reviews; config.toml's
-                      own default is high.
+                      Default: high, the operator's rule for reviews.
 
 Exit codes:
   0    Codex ran and its reply opens with a known VERDICT: line.
@@ -54,7 +53,7 @@ EOF
   out_file=""
   log_file=""
   deadline=600
-  effort=xhigh
+  effort=high
 
   while [[ $# -gt 0 ]]; do
     case "$1" in

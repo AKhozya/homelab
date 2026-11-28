@@ -38,14 +38,15 @@ this repo; the skills are how the agents carry them out.
 
 ## The review loop
 
-Every substantive code or config change in this repo gets a static review from the other model family
-before the commit. Start with these:
+Every substantive change in this repo, a docs-only one included, gets a static review from the other
+model family before the commit. Start with these:
 
 | File | Role |
 |---|---|
 | `skills/peer-reviewed-implementation/SKILL.md` | the workflow: plan, spike the unknowns, peer-review the plan, implement, peer-review the code |
-| `skills/_shared/codex-review.sh` | dispatches one Codex review over one file and returns a verdict or a failure exit code |
-| `skills/_shared/codex-review-selfcheck.sh` | tests the dispatcher |
+| `skills/peer-reviewed-implementation/scripts/reviewer-peer` | names the reviewer family and the review effort. If you pass `review`, it dispatches one review over one file and returns a verdict or a failure exit code |
+| `skills/peer-reviewed-implementation/scripts/reviewer-peer-selfcheck` | tests the wrapper |
+| `skills/peer-reviewed-implementation/reference-review-dispatch.md` | the command for each author family, the exit codes and how to build the review file |
 | `../AGENTS.md`, "Pre-commit review loop" | when a review round lets a commit through |
 
 ## What is left out

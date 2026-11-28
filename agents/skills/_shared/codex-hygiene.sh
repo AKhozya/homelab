@@ -22,6 +22,8 @@ usage: codex-hygiene.sh [--apply] [--max-age-hours N]
   default          dry-run: classify, change nothing
   --apply          kill leaked brokers, resolve orphaned job records
   --max-age-hours  idle-broker threshold (default 24)
+env CODEX_HYGIENE_ARGV_PREFIX: consider only brokers whose argv starts with
+  this text; the self-check sets it so a sweep never reaches a real broker
 EOF
 }
 
@@ -49,7 +51,13 @@ while (($#)); do
   shift
 done
 
-for t in jq lsof; do
+# BusyBox ps (the claude-telegram image) has no -p, and BusyBox lsof takes no
+# options, so on Linux the helpers read /proc.
+PROC=0
+[[ -r /proc/$$/stat ]] && PROC=1
+tools=(jq)
+((PROC)) || tools+=(lsof)
+for t in "${tools[@]}"; do
   command -v "$t" >/dev/null 2>&1 || {
     echo "missing required tool: $t" >&2
     exit 2
@@ -63,18 +71,65 @@ FAILED=0
 # Every helper that inspects a pid ends in `|| true`: under `pipefail` a process that exits
 # between enumeration and inspection makes the whole pipeline non-zero, and errexit then kills
 # the sweep mid-run with no output. Verified: without this the script aborts at exit 1.
-age_seconds() { # macOS ps has no etimes; etime is [[dd-]hh:]mm:ss and parses locale-free
+# proc_field <pid> <n> prints field n of /proc/<pid>/stat, counted from 1 as in
+# proc(5). The command name in field 2 can hold spaces and ")", so fields count
+# from after its last ")".
+proc_field() {
+  local s fields
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
+  read -ra fields <<<"${s##*) }"
+  printf '%s\n' "${fields[$2 - 3]:-}"
+}
+
+if ((PROC)); then
+  CLK_TCK=$(getconf CLK_TCK 2>/dev/null || true)
+  [[ $CLK_TCK =~ ^[0-9]+$ && $CLK_TCK -gt 0 ]] || {
+    echo "cannot read CLK_TCK with getconf" >&2
+    exit 2
+  }
+fi
+
+age_seconds() {
+  if ((PROC)); then
+    local start
+    start=$(proc_field "$1" 22)
+    [[ -n $start ]] || return 0
+    awk -v s="$start" -v hz="$CLK_TCK" '{ printf "%d\n", $1 - s / hz }' /proc/uptime 2>/dev/null || true
+    return 0
+  fi
+  # macOS ps has no etimes; etime is [[dd-]hh:]mm:ss and parses locale-free
   ps -o etime= -p "$1" 2>/dev/null | tr -d ' ' |
     awk -F'[-:]' 'NF==2{print $1*60+$2} NF==3{print $1*3600+$2*60+$3} NF==4{print $1*86400+$2*3600+$3*60+$4}' ||
     true
 }
 
+# If the directory is deleted, readlink prints "<path> (deleted)", which is not
+# a directory, so the broker counts as STALE. -d /proc/<pid>/cwd cannot tell:
+# it succeeds for a deleted directory too.
 proc_cwd() {
+  if ((PROC)); then
+    readlink "/proc/$1/cwd" 2>/dev/null || true
+    return 0
+  fi
   lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | tail -1 || true
 }
 
+# cmdline ends in a NUL, which must not become a trailing space: BROKER_RE
+# anchors two patterns at the end.
 proc_argv() {
+  if ((PROC)); then
+    tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | sed 's/ $//' || true
+    return 0
+  fi
   ps -o command= -p "$1" 2>/dev/null || true
+}
+
+proc_ppid() {
+  if ((PROC)); then
+    proc_field "$1" 4
+    return 0
+  fi
+  ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ' || true
 }
 
 # Own ancestry, so the sweep cannot kill the Codex turn that is running it. Cheap and exact;
@@ -83,7 +138,7 @@ SELF_CHAIN=""
 _p=$$
 while [[ -n $_p && $_p -gt 1 ]]; do
   SELF_CHAIN="$SELF_CHAIN $_p"
-  _p=$(ps -o ppid= -p "$_p" 2>/dev/null | tr -d ' ' || true)
+  _p=$(proc_ppid "$_p")
 done
 
 is_self() { [[ " $SELF_CHAIN " == *" $1 "* ]]; }
@@ -195,15 +250,28 @@ scan_records
 # STALE dies regardless: its turns are already lost, so there is nothing left to protect.
 # IDLE additionally needs a trustworthy "nothing is running" — hence state_ok and the recheck.
 brokers=0
+PREFIX=${CODEX_HYGIENE_ARGV_PREFIX:-}
+in_scope() { [[ -z $PREFIX || $1 == "$PREFIX"* ]]; }
+
 for pid in $(pgrep -f "$BROKER_RE" 2>/dev/null || true); do
+  in_scope "$(proc_argv "$pid")" || continue
   brokers=$((brokers + 1))
-  cwd=$(proc_cwd "$pid")
+  # The sentinel keeps a trailing newline that belongs to the directory name;
+  # only the one newline the helper prints goes.
+  cwd=$(
+    proc_cwd "$pid"
+    printf x
+  )
+  cwd=${cwd%x}
+  cwd=${cwd%$'\n'}
   [[ -n $cwd ]] || continue
   age=$(age_seconds "$pid")
   age=${age:-0}
   if is_self "$pid"; then
     verdict=SELF
-  elif [[ ! -d $cwd ]]; then
+  # If macOS lsof prints a backslash, -d sees the escape sequence (\n or \\)
+  # instead of the literal path.
+  elif [[ ! -d $cwd ]] && { ((PROC)) || [[ $cwd != *\\* ]]; }; then
     verdict=STALE
   elif ((age > MAX_AGE_S && live_jobs == 0 && state_ok == 1)); then
     verdict=IDLE
@@ -216,7 +284,8 @@ for pid in $(pgrep -f "$BROKER_RE" 2>/dev/null || true); do
     # Re-read the argv immediately before signalling: between pgrep and here the pid may have
     # been recycled onto an unrelated process. Cannot be closed fully on macOS (no pidfd), but
     # it shrinks the window to this check.
-    if ! proc_argv "$pid" | grep -Eq "$BROKER_RE"; then
+    argv=$(proc_argv "$pid")
+    if ! grep -Eq "$BROKER_RE" <<<"$argv" || ! in_scope "$argv"; then
       echo "SKIPPED  pid $pid no longer a broker"
       continue
     fi

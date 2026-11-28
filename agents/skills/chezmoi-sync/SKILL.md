@@ -104,7 +104,7 @@ Any NEW or substantively CHANGED script/skill logic (`.sh`, `.py`, hook, SKILL.m
 1. **Lint matrix** — every touched file type, all must pass:
    | Type | Gate |
    |---|---|
-   | `.sh` | `shellcheck` + `shfmt -i 2 -d` (via `/bash-scripting`) |
+   | `.sh`, `.bash`, or a file with no dot in its name whose shebang runs bash (CI's rule) | `shellcheck` + `shfmt -i 2 -d` (via `/bash-scripting`) |
    | `.py` | `uv run --with ruff ruff check` |
    | YAML | `yamllint` (K8s YAML → `/homelab-yaml-validate`) |
    | JSON | `jq empty <file>` |

@@ -29,11 +29,14 @@ workflow.
 4. **Pre-Implementation Review**
    - Run `scripts/reviewer-peer --current <current-family> --format json` from
      this skill.
-   - Use `xhigh` effort/reasoning for every Claude or Codex plan review (`~/.codex/AGENTS.md`).
-     `codex-review.sh` defaults to `xhigh`. If a `codex-rescue` dispatch omits effort, it runs at the config default, `high`.
-   - Ask the returned reviewer to review the plan, unless it is `self-review`.
-   - If the reviewer is unavailable, rate-limited, or explicitly waived by the
-     user, do a self-review at `xhigh` and state that substitution.
+   - If the picker returns a reviewer, ask it to review the plan. Dispatch it
+     with `scripts/reviewer-peer review`, in the form for your family
+     that `reference-review-dispatch.md` gives. Pass no `--effort`: the wrapper
+     uses the `effort` the picker prints.
+   - If the picker returns `self-review`, if the reviewer is unavailable or
+     reaches a rate limit, or if the user explicitly waives peer review, review
+     the plan yourself at the `effort` the picker prints. Tell the user why you
+     reviewed it yourself.
    - Load the `receiving-code-review` / `receive-review` skill when available.
    - Receive feedback through that discipline: understand, verify, evaluate,
      then act. Do not blindly implement review comments.
@@ -75,17 +78,14 @@ workflow.
 
 7. **Code Review**
    - Re-run `scripts/reviewer-peer --current <current-family> --format json`.
-   - Use `xhigh` effort/reasoning for every Claude or Codex code review.
-   - Ask the returned reviewer to review the actual diff before commit/push,
-     unless it is `self-review`.
-   - If `reviewer-peer` returns Codex, dispatch through
-     `_shared/codex-review.sh --diff <file> --prompt <file>` and follow the
-     `codex-review-dispatch` skill (`~/.agents/skills/codex-review-dispatch/SKILL.md`):
-     the skill covers the review file, the prompt and what the exit code means.
-     If `reviewer-peer` returns Claude, dispatch Claude as the repo's `AGENTS.md`
-     describes; if it describes no Claude dispatch, ask the user. If it returns
-     `self-review`, review the diff yourself at `xhigh`, tell the user why no
-     peer ran, and apply the round table.
+   - If the picker returns a reviewer, ask it to review the actual diff before
+     commit/push. Dispatch it with `scripts/reviewer-peer review`,
+     in the form for your family, and follow `reference-review-dispatch.md`: it
+     covers the review file, the prompt and what the exit code means. Pass no
+     `--effort`.
+   - If `reviewer-peer` returns `self-review`, review the diff yourself at the
+     `effort` the picker prints. Tell the user why no peer ran. Apply the round
+     table.
    - Process findings through `receiving-code-review` / `receive-review`.
    - Severity decides whether you may commit. The round count decides when to
      escalate. The round table is in `~/.codex/AGENTS.md`, heading "Round table".
