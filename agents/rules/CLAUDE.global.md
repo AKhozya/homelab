@@ -1,4 +1,4 @@
-<!-- Source-sha256: 935debf89bc96a2b52561515ebb3bf31165c83789d95ad3fa235fadb6bfff725 -->
+<!-- Source-sha256: bce6279f7fa421b5d3127d11f2d9805fb84b5a2a82dd923035159fc82bf81da7 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.
@@ -25,7 +25,7 @@ The import above holds the rules shared with Codex. This file holds what applies
 ## Code review
 
 - If you are about to act on any review finding, whether a person, a bot or a tool wrote it, first load `receiving-code-review` (`~/.agents/skills/receiving-code-review/SKILL.md`).
-- Before you ask Codex for a review, or edit `codex-review.sh`, load `codex-review-dispatch` (`~/.agents/skills/codex-review-dispatch/SKILL.md`). Dispatch every Codex review through `~/.agents/skills/_shared/codex-review.sh --diff <file> --prompt <file>`.
+- If you are about to ask a peer for a review, or to edit `reviewer-peer`, first read `~/.agents/skills/peer-reviewed-implementation/reference-review-dispatch.md`. Dispatch every peer review with the command that file tells a Claude author to use.
 - **Codex review is manual.** If the peer reviewer is Codex, dispatch it yourself at every review point that the imported "Code review" section lists.
 - The Codex plugin's stop-time review gate is disabled by default. If the user has asked for no gate state in this session, or the latest state they asked for is "disabled", do not enable it. The plugin stores the setting on disk per workspace, so it applies to every session in that workspace. Take the first row that fits:
 
@@ -96,4 +96,3 @@ If `rg` searches files, give it a path.
 
 - Check that a tool is installed before you suggest an install: `command -v <tool>`.
 - If you compare rendered Helm output or Kubernetes manifests, use `dyff between a.yaml b.yaml`. If list order carries no meaning, add `--ignore-order-changes`. If it carries meaning, as for init containers, which run in list order, leave the flag out.
-

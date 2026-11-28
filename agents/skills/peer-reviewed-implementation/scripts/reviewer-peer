@@ -1,131 +1,832 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() {
-  cat <<'EOF'
-Usage: reviewer-peer [--current AGENT] [--format text|json]
+# Bash reads a script while it runs, so an in-place edit breaks a run already
+# in progress. The braces make bash read the whole file before it starts, and
+# the exit stops it reading past the closing brace.
+{
 
-Print the independent reviewer family and required review effort.
+  # If you edit this script, run reviewer-peer-selfcheck (next to it) afterwards.
+
+  # Keep equal to the review effort in ~/.codex/AGENTS.md.
+  effort_default="high"
+
+  picker_usage() {
+    cat <<'EOF'
+Usage: reviewer-peer [--current AGENT] [--format text|json] [--allow-self-review]
+       reviewer-peer review --diff <file> --prompt <file> [options]
+
+Without `review`: print the independent reviewer family and required review effort.
 Set CURRENT_AGENT to avoid passing --current.
 
 Exit: 0 a real peer resolved · 2 usage error · 3 degraded to self-review.
 Pass --allow-self-review to accept the degradation and exit 0.
+
+Run `reviewer-peer review --help` for the review options.
 EOF
-}
+  }
 
-current="${CURRENT_AGENT:-}"
-format="text"
-# ~/.codex/AGENTS.md requires xhigh for this skill's plan and code reviews. codex-review.sh also
-# defaults to xhigh. If a codex-rescue dispatch omits effort, it uses the config.toml default, high.
-effort="xhigh"
-allow_self=0
+  review_usage() {
+    cat <<'EOF'
+Usage: reviewer-peer review --diff <file> --prompt <file> [options]
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-  --current)
-    current="${2:-}"
-    shift 2
-    ;;
-  --format)
-    format="${2:-}"
-    shift 2
-    ;;
-  --allow-self-review)
-    allow_self=1
-    shift
-    ;;
-  -h | --help)
-    usage
-    exit 0
-    ;;
-  *)
-    echo "reviewer-peer: unknown argument: $1" >&2
-    usage >&2
+  --diff <file>       File for the reviewer to read. Must be non-empty. Codex file
+                      mode reads at most 800000 bytes; split a longer file.
+  --prompt <file>     Review instructions. Must be non-empty.
+  --reviewer <family> codex or claude. Default: the peer of the current family.
+  --current <family>  The author's family. Default: $CURRENT_AGENT.
+  --reads <mode>      file: the reviewer sees the prompt and the review file.
+                      repo: it may also read the repo at --cd. Default: file.
+  --cd <dir>          Directory the reviewer runs in. Default: $PWD. The
+                      reviewer applies these rules there:
+                      Codex, both modes: the AGENTS.md files it loads itself.
+                      Claude, file mode: the CLAUDE.md files it loads itself.
+                      Claude, repo mode: ${CODEX_HOME:-~/.codex}/AGENTS.md and
+                      each AGENTS.md from the git root down to --cd, which the
+                      wrapper joins. Outside a git repo: --cd/AGENTS.md.
+  --out <file>        Where the full final reply goes. Default: a new file in
+                      $TMPDIR that the wrapper keeps.
+  --outputs private   Write the reply to `reply` and the transcript to
+                      `transcript` in a new private directory in $TMPDIR, or in
+                      /tmp if TMPDIR is unset. One stderr line names the
+                      directory: `reviewer-peer: outputs in <dir>`. Refuses
+                      --out and --log. The Codex allow rule for Claude reviews
+                      requires this form. The rule runs the wrapper outside the
+                      sandbox, so the caller must not choose which files it
+                      writes.
+  --log <file>        Where the run transcript goes. Default: a new file in
+                      $TMPDIR that the wrapper keeps. --out and --log must differ.
+                      The wrapper empties both before the reviewer starts, so
+                      neither may be a rules file. It refuses:
+                      - the names AGENTS.md, AGENTS.override.md, CLAUDE.md and
+                        CLAUDE.local.md in any case, and a symlink to one;
+                      - a hard link or a symlink to an AGENTS.md or
+                        AGENTS.override.md in ${CODEX_HOME:-~/.codex}, or in a
+                        directory from the git root to --cd. Outside a git
+                        repo, the AGENTS.md in --cd and each AGENTS.override.md
+                        from --cd up to /.
+  --deadline <secs>   Send TERM after this long, then KILL 10s later.
+                      From 1 to 999999. Default: 600.
+  --effort <level>    Codex: minimal, low, medium, high or xhigh.
+                      Claude: low, medium, high, xhigh or max. Default: high.
+
+Each flag may appear once.
+
+Exit codes:
+  0    The reviewer ran and its reply opens with a known VERDICT: line.
+  2    Usage or environment error. The wrapper exits before dispatch.
+  3    The reviewer failed, refused, or replied off-format.
+  124  The deadline expired.
+
+The exit code reports whether the review RAN. It never reports what the review
+concluded: a review that demands changes still exits 0.
+EOF
+  }
+
+  die() {
+    printf 'reviewer-peer: %s\n' "$*" >&2
     exit 2
-    ;;
-  esac
-done
+  }
 
-norm() {
-  tr '[:upper:]' '[:lower:]' <<<"$1" | tr -c 'a-z0-9' '-'
+  norm() {
+    tr '[:upper:]' '[:lower:]' <<<"$1" | tr -c 'a-z0-9' '-'
+  }
+
+  family_of() {
+    local n
+    n="$(norm "${1:-}")"
+    case "$n" in
+    *codex*) echo "codex" ;;
+    *claude*) echo "claude" ;;
+    *) echo "unknown" ;;
+    esac
+  }
+
+  # fnm publishes codex under a per-session directory that a newly spawned agent
+  # shell does not inherit, so fall back to the fixed path.
+  find_bin() {
+    local bin
+    bin="$(command -v "$1" || true)"
+    if [[ -z "$bin" && -f "$HOME/.local/bin/$1" && -x "$HOME/.local/bin/$1" ]]; then
+      bin="$HOME/.local/bin/$1"
+    fi
+    printf '%s\n' "$bin"
+  }
+
+  available() {
+    [[ -n "$(find_bin "$1")" ]]
+  }
+
+  picker_main() {
+    local current="${CURRENT_AGENT:-}" format="text" allow_self=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+      --current | --format)
+        [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
+        if [[ "$1" == --current ]]; then current="$2"; else format="$2"; fi
+        shift 2
+        ;;
+      --allow-self-review)
+        allow_self=1
+        shift
+        ;;
+      -h | --help)
+        picker_usage
+        exit 0
+        ;;
+      *)
+        echo "reviewer-peer: unknown argument: $1" >&2
+        picker_usage >&2
+        exit 2
+        ;;
+      esac
+    done
+
+    local cur reviewer="" reason=""
+    cur="$(family_of "$current")"
+    case "$cur" in
+    codex)
+      if available claude; then
+        reviewer="claude"
+        reason="opposite-family reviewer available"
+      fi
+      ;;
+    claude)
+      if available codex; then
+        reviewer="codex"
+        reason="opposite-family reviewer available"
+      fi
+      ;;
+    esac
+
+    # Callers run this before the pre-commit peer review. If the picker exits 0
+    # without a peer, callers can mistake that status for a successful review.
+    local rc=0
+    if [[ -z "$reviewer" ]]; then
+      reviewer="self-review"
+      rc=3
+      if [[ "$cur" == "unknown" ]]; then
+        reason="current agent family unknown; pass --current or set CURRENT_AGENT"
+      else
+        reason="no peer '$([[ $cur == claude ]] && echo codex || echo claude)' on PATH - check PATH before accepting self-review"
+      fi
+    fi
+    if [[ $allow_self -eq 1 ]]; then
+      rc=0
+    fi
+
+    case "$format" in
+    text)
+      printf '%s\n' "$reviewer"
+      # text callers capture stdout, so the reason has to go to stderr or the downgrade is invisible.
+      if [[ $rc -ne 0 ]]; then
+        printf 'reviewer-peer: %s\n' "$reason" >&2
+      fi
+      ;;
+    json)
+      printf '{"current":"%s","reviewer":"%s","effort":"%s","reason":"%s"}\n' "$cur" "$reviewer" "$effort_default" "$reason"
+      ;;
+    *)
+      echo "reviewer-peer: unsupported format: $format" >&2
+      exit 2
+      ;;
+    esac
+
+    exit "$rc"
+  }
+
+  review_main() {
+    need_value() {
+      # If a valued option is last, `shift 2` fails and set -e exits 1, which is
+      # outside the documented exit codes.
+      [[ $2 -ge 2 ]] || die "$1 needs a value"
+    }
+
+    local diff_file="" prompt_file="" reviewer="" current="" reads="file"
+    local cd_dir="$PWD" out_file="" log_file="" deadline=600 effort="" outputs=""
+    # The Codex allow rule matches a prefix such as `review --reviewer claude`,
+    # so a later copy of a flag must not override what the rule matched.
+    local seen=" "
+
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+      --diff | --prompt | --reviewer | --current | --reads | --cd | --out | --log | --outputs | --deadline | --effort)
+        need_value "$1" $#
+        [[ -n "$2" ]] || die "$1 needs a non-empty value"
+        [[ "$seen" != *" $1 "* ]] || die "$1 given more than once"
+        seen+="$1 "
+        case "$1" in
+        --diff) diff_file="$2" ;;
+        --prompt) prompt_file="$2" ;;
+        --reviewer) reviewer="$2" ;;
+        --current) current="$2" ;;
+        --reads) reads="$2" ;;
+        --cd) cd_dir="$2" ;;
+        --out) out_file="$2" ;;
+        --log) log_file="$2" ;;
+        --outputs) outputs="$2" ;;
+        --deadline) deadline="$2" ;;
+        --effort) effort="$2" ;;
+        esac
+        shift 2
+        ;;
+      -h | --help)
+        review_usage
+        exit 0
+        ;;
+      *)
+        echo "reviewer-peer: unknown argument: $1" >&2
+        review_usage >&2
+        exit 2
+        ;;
+      esac
+    done
+
+    local cur
+    if [[ "$seen" == *" --current "* ]]; then
+      cur="$(family_of "$current")"
+      [[ "$cur" != unknown ]] || die "--current must name codex or claude, got '$current'"
+    else
+      cur="$(family_of "${CURRENT_AGENT:-}")"
+    fi
+
+    if [[ -n "$reviewer" ]]; then
+      case "$reviewer" in
+      codex | claude) ;;
+      *) die "--reviewer must be codex or claude, got '$reviewer'" ;;
+      esac
+      [[ "$reviewer" != "$cur" ]] || die "--reviewer $reviewer is the current family; a family does not review its own work"
+    else
+      case "$cur" in
+      codex) reviewer="claude" ;;
+      claude) reviewer="codex" ;;
+      *) die "pass --reviewer, or pass --current (or set CURRENT_AGENT) so the wrapper can pick the peer" ;;
+      esac
+      [[ -n "$(find_bin "$reviewer")" ]] || die "no peer '$reviewer' on PATH or in ~/.local/bin; check PATH before falling back to self-review"
+    fi
+
+    effort="${effort:-$effort_default}"
+    case "$reviewer:$effort" in
+    codex:minimal | codex:low | codex:medium | codex:high | codex:xhigh) ;;
+    claude:low | claude:medium | claude:high | claude:xhigh | claude:max) ;;
+    *) die "--effort '$effort' is not a $reviewer effort level" ;;
+    esac
+
+    case "$reads" in
+    file | repo) ;;
+    *) die "--reads must be file or repo, got '$reads'" ;;
+    esac
+
+    # The override exists for the claude-telegram pod, which cannot start the
+    # Codex sandbox. Requiring KUBERNETES_SERVICE_HOST stops accidental use on a
+    # workstation; it does not identify that pod. Claude ignores the setting.
+    local sandbox="read-only"
+    if [[ "$reviewer" == codex && -n "${REVIEWER_PEER_CODEX_SANDBOX:-}" ]]; then
+      [[ "$REVIEWER_PEER_CODEX_SANDBOX" == danger-full-access ]] ||
+        die "REVIEWER_PEER_CODEX_SANDBOX must be danger-full-access, got '$REVIEWER_PEER_CODEX_SANDBOX'"
+      [[ -n "${KUBERNETES_SERVICE_HOST:-}" ]] ||
+        die "REVIEWER_PEER_CODEX_SANDBOX is set outside a Kubernetes pod"
+      sandbox="danger-full-access"
+    fi
+
+    # basename drops a trailing slash, so `--log report/` would name `report`.
+    for f in "$out_file" "$log_file"; do
+      [[ "$f" != */ ]] || die "--out and --log must name a file, not end in /: $f"
+    done
+    [[ -n "$diff_file" ]] || die "--diff is required"
+    [[ -n "$prompt_file" ]] || die "--prompt is required"
+    [[ -s "$diff_file" ]] || die "--diff is empty or missing: $diff_file"
+    [[ -s "$prompt_file" ]] || die "--prompt is empty or missing: $prompt_file"
+    [[ -f "$diff_file" && -r "$diff_file" ]] || die "--diff is not a readable regular file: $diff_file"
+    [[ -f "$prompt_file" && -r "$prompt_file" ]] || die "--prompt is not a readable regular file: $prompt_file"
+    [[ -d "$cd_dir" ]] || die "--cd is not a directory: $cd_dir"
+    [[ "$deadline" =~ ^[0-9]+$ ]] || die "--deadline must be a whole number: $deadline"
+    # Strip leading zeros, which bash arithmetic reads as octal. Cap the length,
+    # because a longer number can wrap to a short deadline in arithmetic.
+    deadline="${deadline#"${deadline%%[!0]*}"}"
+    deadline="${deadline:-0}"
+    [[ ${#deadline} -le 6 ]] || die "--deadline must be at most 999999 seconds"
+    # GNU timeout treats 0 as no limit, which removes the only guard against a hang.
+    [[ "$deadline" -ge 1 ]] || die "--deadline must be at least 1 second"
+
+    # If a named output is a FIFO, opening it for writing waits for a reader,
+    # before the deadline starts.
+    local f
+    for f in "$out_file" "$log_file"; do
+      [[ -z "$f" || ! -e "$f" || -f "$f" ]] || die "not a regular file: $f"
+    done
+
+    # The reviewer runs under --cd, so a relative path resolves against a
+    # different directory than the one checked here. If CDPATH is set, cd prints
+    # its destination into the captured output. -P keeps a symlink followed by
+    # `..` from naming a different parent than the filesystem uses.
+    # The trailing x keeps a final newline in a directory name, which command
+    # substitution would strip, so phys can reject that name.
+    phys() {
+      local d
+      d="$(CDPATH='' cd -P -- "$1" && pwd -P && printf x)" || return 1
+      d="${d%x}"
+      d="${d%$'\n'}"
+      [[ "$d" != *$'\n'* ]] || return 1
+      printf '%s\n' "$d"
+    }
+    abs() {
+      local d
+      # dirname runs in a command substitution too, so reject a newline first.
+      [[ "$1" != *$'\n'* ]] || return 1
+      d="$(phys "$(dirname -- "$1")")" || return 1
+      printf '%s/%s\n' "$d" "$(basename -- "$1")"
+    }
+    diff_file="$(abs "$diff_file")" || die "cannot resolve --diff: $diff_file"
+    prompt_file="$(abs "$prompt_file")" || die "cannot resolve --prompt: $prompt_file"
+    cd_dir="$(phys "$cd_dir")" || die "cannot resolve --cd: $cd_dir"
+
+    # Codex can cut the middle out of a long command result and still return a
+    # clean verdict. On codex-cli 0.172.0 (2026-11-27), a 57,000-byte cat lost
+    # its middle, and 16000-byte ranges of the same file arrived whole.
+    # Codex gets the whole prompt as one argument, and Linux caps one argument
+    # at 128 KiB, so the wrapper limits the range count and the rule length.
+    # It checks both limits before it opens the outputs, so a rejected review
+    # keeps the caller's files.
+    local chunk=16000 max_ranges=50 size start q reads_rule=""
+    if [[ "$reviewer" == codex && "$reads" == file ]]; then
+      size="$(wc -c <"$diff_file" | tr -d ' ')" || die "cannot measure $diff_file"
+      [[ "$size" =~ ^[0-9]+$ ]] || die "cannot measure $diff_file"
+      [[ "$size" -le $((chunk * max_ranges)) ]] ||
+        die "--diff is $size bytes, over the $((chunk * max_ranges)) bytes Codex file mode reads; split it"
+      q="$(printf '%q' "$diff_file")"
+      if [[ "$size" -le "$chunk" ]]; then
+        reads_rule="ALLOWED and required: exactly ONE command — \`cat $q\`"
+      else
+        reads_rule="The review file is $size bytes. Codex can cut out the middle of a command
+result over $chunk bytes before you see it, so read the file in these ranges.
+ALLOWED and required: exactly these commands, each once, in this order:"
+        for ((start = 1; start <= size; start += chunk)); do
+          reads_rule+=$'\n'"\`tail -c +$start $q | head -c $chunk\`"
+        done
+      fi
+      reads_rule+="
+If a command result reports truncation, answer REQUEST-CHANGES and name the
+file or the byte range in the first finding.
+FORBIDDEN: every other command. No git, grep, ls, further file reads, no
+builds, tests, linters, installs or network fetches."
+      [[ "$(printf '%s' "$reads_rule" | wc -c | tr -d ' ')" -le 32768 ]] ||
+        die "the read list for --diff is over 32768 bytes; give the file a shorter path"
+    fi
+
+    # A deadline is mandatory here. macOS ships no timeout; coreutils supplies
+    # both names.
+    local timeout_bin
+    timeout_bin="$(command -v timeout || command -v gtimeout || true)"
+    [[ -n "$timeout_bin" ]] || die "no timeout or gtimeout on PATH; install coreutils"
+    # A relative PATH entry gives a relative path, which would name another file
+    # after `cd "$cd_dir"`.
+    timeout_bin="$(abs "$timeout_bin")" || die "cannot resolve $timeout_bin"
+
+    # The trap removes the reviewer's input files on every exit, including the
+    # deadline and failure exits. It keeps --out and --log, default or not.
+    tmp_files=()
+    trap 'rm -f "${tmp_files[@]+"${tmp_files[@]}"}"' EXIT
+    # new_tmp sets the variable it is given, because a call inside $(...) runs in
+    # a subshell and its tmp_files entry would never reach the trap. macOS
+    # `mktemp -t` ignores TMPDIR, so the template names it.
+    new_tmp() {
+      local t
+      t="$(mktemp "${TMPDIR:-/tmp}/reviewer-peer.XXXXXX")" || die "cannot create a temp file"
+      tmp_files+=("$t")
+      # The reviewer reads it after `cd "$cd_dir"`, so a relative TMPDIR would
+      # point elsewhere.
+      t="$(abs "$t")" || die "cannot resolve $t"
+      printf -v "$1" '%s' "$t"
+    }
+
+    local reviewer_bin model_args=()
+    if [[ "$reviewer" == codex ]]; then
+      reviewer_bin="$(find_bin codex)"
+      [[ -n "$reviewer_bin" ]] || die "no codex on PATH and none at ~/.local/bin/codex"
+      reviewer_bin="$(abs "$reviewer_bin")" || die "cannot resolve $reviewer_bin"
+
+      # If a broker has lost its working directory, it accepts the turn and then
+      # kills it minutes later without an error, so sweep first. If the sweep
+      # cannot run, stop: it guards a failure that is otherwise silent. Bound it,
+      # because an unbounded sweep reintroduces the hang. If -k is absent,
+      # timeout signals and then waits for a process that ignores TERM.
+      local hygiene
+      hygiene="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../_shared" 2>/dev/null && pwd)" ||
+        die "cannot find the _shared directory beside this skill"
+      hygiene+=/codex-hygiene.sh
+      [[ -x "$hygiene" ]] || die "cannot run $hygiene"
+      "$timeout_bin" -k 10 60 "$hygiene" --apply >/dev/null 2>&1 || die "$hygiene failed or stalled"
+
+      # The run ignores the user config, because a hook from a plugin enabled
+      # there can refuse the review's only read. On codex-cli 0.171.0
+      # (2026-11-20), one such hook blocks a `cat` of any file over 16,384 bytes.
+      # The tested override `-c plugins."…".enabled=false` leaves a plugin's hooks
+      # active. So the script passes the configured model itself. If the config
+      # selects an endpoint or a login setting that the script cannot pass on,
+      # the script stops.
+      # If the script omits project_doc_max_bytes, Codex uses its 32 KiB default
+      # and cuts a long project AGENTS.md (observed 2026-11-21).
+      # Bun parses the TOML, because the claude-telegram image ships bun and no
+      # Python. Bun runs a bunfig.toml preload and loads .env from its working
+      # directory, so it runs from /; it also takes options from BUN_OPTIONS.
+      # Where Bun and Python's tomllib differ: Bun reads 2.0 and 1e3 as
+      # integers, fails on an integer above 2^53-1, and accepts a BOM, which the
+      # script rejects. The script also rejects a model that is not a string.
+      local codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" settings model doc_bytes bun_bin
+      bun_bin="$(command -v bun || true)"
+      [[ -n "$bun_bin" ]] || die "no bun on PATH; the Codex path reads $codex_config with it"
+      bun_bin="$(abs "$bun_bin")" || die "cannot resolve $bun_bin"
+      # Bun runs from /, so a relative CODEX_HOME must resolve here.
+      [[ "$codex_config" == /* ]] || codex_config="$PWD/$codex_config"
+      local read_config
+      read_config="$(
+        cat <<'JS'
+const fs = require("fs");
+const fail = (message) => { console.error(message); process.exit(1); };
+let bytes;
+try {
+  bytes = fs.readFileSync(process.env.REVIEWER_PEER_CONFIG);
+} catch (e) {
+  if (e.code === "ENOENT") process.exit(0);
+  fail(String(e.message));
 }
-
-detect_current() {
-  local n
-  n="$(norm "${current:-}")"
-  case "$n" in
-  *codex*)
-    echo "codex"
-    return
-    ;;
-  *claude*)
-    echo "claude"
-    return
-    ;;
-  esac
-
-  echo "unknown"
+if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) fail("config.toml starts with a byte order mark");
+let config;
+try {
+  config = Bun.TOML.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+} catch (e) {
+  fail(String(e.message));
 }
-
-available() {
-  command -v "$1" >/dev/null 2>&1
+const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+if (config.profiles !== undefined && !isTable(config.profiles)) fail("profiles is not a table");
+const profiles = config.profiles ?? {};
+const name = config.profile;
+if (name !== undefined && (typeof name !== "string" || !Object.hasOwn(profiles, name)))
+  fail(`profile ${name} has no [profiles.${name}] table`);
+const profile = name === undefined ? {} : profiles[name];
+if (!isTable(profile)) fail(`profiles.${name} is not a table`);
+const value = (key) => (Object.hasOwn(profile, key) ? profile[key] : config[key]);
+for (const key of ["model_provider", "openai_base_url", "chatgpt_base_url",
+                   "cli_auth_credentials_store", "forced_login_method",
+                   "forced_chatgpt_workspace_id"]) {
+  if (value(key) !== undefined && !(key === "model_provider" && value(key) === "openai"))
+    fail(`${key} is set, and this script cannot pass it on`);
 }
+const docBytes = value("project_doc_max_bytes");
+if (docBytes !== undefined && !(Number.isSafeInteger(docBytes) && docBytes >= 0))
+  fail("project_doc_max_bytes must be a whole number of bytes, from 0 to 2^53-1");
+const model = value("model") ?? "";
+if (typeof model !== "string") fail("model must be a string");
+// The shell reads one value per line. Command substitution drops NUL bytes.
+if (/[\x00-\x1f\x7f]/.test(model)) fail("model must not contain control characters");
+console.log(model);
+console.log(docBytes === undefined ? "" : String(docBytes));
+JS
+      )"
+      settings="$(
+        cd / && unset BUN_OPTIONS &&
+          REVIEWER_PEER_CONFIG="$codex_config" "$bun_bin" -e "$read_config" </dev/null
+      )" || die "cannot use the settings in $codex_config"
+      model="$(sed -n 1p <<<"$settings")"
+      doc_bytes="$(sed -n 2p <<<"$settings")"
+      [[ -n "$model" ]] && model_args=(--model "$model")
+      [[ -n "$doc_bytes" ]] && model_args+=(-c "project_doc_max_bytes=$doc_bytes")
+    else
+      reviewer_bin="$(find_bin claude)"
+      [[ -n "$reviewer_bin" ]] || die "no claude on PATH and none at ~/.local/bin/claude"
+      reviewer_bin="$(abs "$reviewer_bin")" || die "cannot resolve $reviewer_bin"
+    fi
 
-cur="$(detect_current)"
-reviewer=""
-reason=""
+    # GNU mktemp needs the X's.
+    if [[ -n "$outputs" ]]; then
+      [[ "$outputs" == private ]] || die "--outputs must be private, got '$outputs'"
+      [[ -z "$out_file" && -z "$log_file" ]] || die "--outputs private takes no --out or --log"
+      local run_dir
+      run_dir="$(mktemp -d "${TMPDIR:-/tmp}/reviewer-peer-run.XXXXXX")" || die "cannot create a private output directory"
+      out_file="$run_dir/reply"
+      log_file="$run_dir/transcript"
+    fi
+    out_file="${out_file:-$(mktemp "${TMPDIR:-/tmp}/reviewer-peer-out.XXXXXX")}" || die "cannot create an output file"
+    log_file="${log_file:-$(mktemp "${TMPDIR:-/tmp}/reviewer-peer-log.XXXXXX")}" || die "cannot create a log file"
+    # The Claude reviewer writes them after `cd "$cd_dir"`, so resolve a
+    # relative output path against the caller's directory before that.
+    out_file="$(abs "$out_file")" || die "cannot resolve --out: $out_file"
+    log_file="$(abs "$log_file")" || die "cannot resolve --log: $log_file"
+    if [[ -n "$outputs" ]]; then
+      # abs rejects a newline, so the one line names the directory exactly.
+      printf 'reviewer-peer: outputs in %s\n' "$(dirname -- "$out_file")" >&2
+    fi
 
-case "$cur" in
-codex)
-  if available claude; then
-    reviewer="claude"
-    reason="opposite-family reviewer available"
+    # Codex loads AGENTS.md and AGENTS.override.md, and Claude loads CLAUDE.md
+    # and CLAUDE.local.md, from directories the alias guard below never scans.
+    # An output with such a name becomes instructions for the next run, so
+    # refuse it before any file exists. Case is ignored, because the default
+    # macOS volume ignores it. A symlink chain is followed to its last name.
+    rules_name() {
+      local p="$1" n t i=0
+      while :; do
+        n="$(basename -- "$p" | tr '[:upper:]' '[:lower:]')"
+        case "$n" in
+        agents.md | agents.override.md | claude.md | claude.local.md) return 0 ;;
+        esac
+        [[ -L "$p" ]] || return 1
+        i=$((i + 1))
+        [[ $i -le 40 ]] || return 0
+        t="$(readlink -- "$p")" || return 0
+        [[ "$t" == /* ]] || t="$(dirname -- "$p")/$t"
+        p="$t"
+      done
+    }
+    for out in "$out_file" "$log_file"; do
+      ! rules_name "$out" || die "--out or --log names a rules file: $out"
+    done
+
+    # Compare device and inode, which catches the same path, a symlink and a
+    # hard link alike. This runs BEFORE the truncation below: if an output names
+    # an input, truncating first destroys the caller's file even though the run
+    # stops.
+    #
+    # GNU stat takes -c. BSD stat takes -f. The two -f flags differ: GNU reads -f
+    # as --file-system. If -f runs first on GNU it succeeds and reports the
+    # volume, so every file on one disk compares equal. Try -c first, because BSD
+    # stat rejects it. -L follows a symlink, which BSD stat does not do by
+    # default.
+    inode() {
+      local id
+      if id="$(stat -L -c '%d:%i' -- "$1" 2>/dev/null)" && [[ -n "$id" ]]; then
+        printf '%s\n' "$id"
+        return 0
+      fi
+      if id="$(stat -L -f '%d:%i' -- "$1" 2>/dev/null)" && [[ -n "$id" ]]; then
+        printf '%s\n' "$id"
+        return 0
+      fi
+      return 1
+    }
+    # Claude repo mode joins these files itself, so there a git failure stops
+    # the run: it would silently drop rules. In the other modes the list only
+    # feeds the alias guard below, which catches a hard link or a symlink to a
+    # rules file it finds.
+    rules_paths=()
+    rules_labels=()
+    guard_paths=()
+    collect_rules() {
+      local strict="$1" f root="" err_file git_err d rel part parts=()
+      f="${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
+      if [[ -f "$f" ]]; then
+        rules_paths+=("$f")
+        rules_labels+=("Global rules (AGENTS.md)")
+      fi
+      if command -v git >/dev/null; then
+        new_tmp err_file
+        # The C locale keeps git's message in English for the match below. The
+        # discovery messages "not a git repository (or any of the parent
+        # directories)" and "(or any parent up to mount point ...)" mean
+        # outside a repository; a broken GIT_DIR prints "not a git repository:
+        # '<path>'" instead.
+        if ! root="$(LC_ALL=C git -C "$cd_dir" rev-parse --show-toplevel 2>"$err_file")"; then
+          root=""
+          git_err="$(cat -- "$err_file" 2>/dev/null || true)"
+          if [[ "$git_err" != *"not a git repository (or any "* && "$strict" == 1 ]]; then
+            die "cannot find the git root of $cd_dir: $git_err"
+          fi
+        fi
+        rm -f -- "$err_file"
+      elif [[ "$strict" == 1 ]]; then
+        die "Claude repo mode needs git to find the project rules"
+      fi
+      d="$cd_dir"
+      if [[ -n "$root" && "$d" == "$root"* ]]; then
+        rel="${d#"$root"}"
+        d="$root"
+        IFS=/ read -r -a parts <<<"${rel#/}"
+        for part in "" "${parts[@]+"${parts[@]}"}"; do
+          [[ -n "$part" ]] && d="$d/$part"
+          if [[ -f "$d/AGENTS.md" ]]; then
+            rules_paths+=("$d/AGENTS.md")
+            rules_labels+=("Project rules (${d#"$root"}/AGENTS.md)")
+          fi
+        done
+      elif [[ -f "$d/AGENTS.md" ]]; then
+        rules_paths+=("$d/AGENTS.md")
+        rules_labels+=("Project rules (AGENTS.md)")
+      fi
+      guard_paths=("${rules_paths[@]+"${rules_paths[@]}"}")
+      local c up="$cd_dir"
+      c="${CODEX_HOME:-$HOME/.codex}/AGENTS.override.md"
+      [[ -f "$c" ]] && guard_paths+=("$c")
+      while :; do
+        [[ -f "$up/AGENTS.override.md" ]] && guard_paths+=("$up/AGENTS.override.md")
+        [[ "$up" != / && "$up" != "${root:-/}" ]] || break
+        up="$(dirname -- "$up")"
+      done
+      return 0
+    }
+    if [[ "$reviewer" == claude && "$reads" == repo ]]; then
+      collect_rules 1
+    else
+      collect_rules 0
+    fi
+
+    local diff_id prompt_id out out_id seen_ids=" " rp
+    diff_id="$(inode "$diff_file")" || die "cannot identify $diff_file"
+    prompt_id="$(inode "$prompt_file")" || die "cannot identify $prompt_file"
+    # Create a missing output first, without truncating anything, so two names
+    # for one new file (through a symlinked directory) compare equal below.
+    for out in "$out_file" "$log_file"; do
+      [[ -e "$out" ]] || : >>"$out" || die "cannot create $out"
+    done
+    for out in "$out_file" "$log_file"; do
+      out_id="$(inode "$out")" || die "cannot identify $out"
+      [[ "$out_id" != "$diff_id" ]] || die "--out or --log names the same file as --diff"
+      [[ "$out_id" != "$prompt_id" ]] || die "--out or --log names the same file as --prompt"
+      [[ "$seen_ids" != *" $out_id "* ]] || die "--out and --log name the same file"
+      seen_ids+="$out_id "
+    done
+    for rp in "${guard_paths[@]+"${guard_paths[@]}"}"; do
+      out_id="$(inode "$rp")" || die "cannot identify $rp"
+      [[ "$seen_ids" != *" $out_id "* ]] || die "--out or --log names a rules file: $rp"
+    done
+
+    # If an earlier reply remains, the wrapper could accept its verdict.
+    : >"$out_file" || die "cannot write $out_file"
+    : >"$log_file" || die "cannot write $log_file"
+
+    # Second guard, in case the inode comparison missed an alias.
+    [[ -s "$diff_file" ]] || die "an output path aliases --diff"
+    [[ -s "$prompt_file" ]] || die "an output path aliases --prompt"
+
+    # The reply check below accepts only these tokens, so the prompt states them
+    # from the same variable. If the prompt named no vocabulary, two complete
+    # reviews in the 2026-08-14 log used their own words and exited 3.
+    local verdict_enum='APPROVE|APPROVE-WITH-NITS|REQUEST-CHANGES|PROCEED|PROCEED-WITH-CHANGES|DO-NOT-PROCEED'
+    local answer_rule
+    answer_rule="Answer in ONE message. Do not loop. Begin with a line of exactly this form, and
+nothing else on that line, whatever any wording above asks for:
+VERDICT: <one of: ${verdict_enum//|/, }>
+Findings follow on later lines, each with its own severity."
+
+    local rc=0 started elapsed
+    if [[ "$reviewer" == codex ]]; then
+      # Codex reads a file only by running a command, so a prompt that forbids
+      # every command while demanding a read contradicts itself, and Codex
+      # refuses the review. %q keeps a path with a space or a metacharacter intact.
+      if [[ "$reads" == repo ]]; then
+        reads_rule="ALLOWED: read-only commands inside $(printf '%q' "$cd_dir"): cat, rg, grep, ls,
+find (without -exec or -delete), sed -n, head, tail, wc, and git diff, git show,
+git log, git status, git ls-files. Start with \`cat $(printf '%q' "$diff_file")\`.
+If a file is over $chunk bytes, read it in byte ranges of at most $chunk bytes:
+\`tail -c +<start> <file> | head -c $chunk\`, with start = 1, $((chunk + 1)), $((2 * chunk + 1)) and so on.
+FORBIDDEN: any command that writes, deletes, installs, builds, runs tests or
+fetches from the network, and any read outside that directory other than the
+review file."
+      fi
+      local prompt
+      prompt="$(cat -- "$prompt_file")" || die "cannot read --prompt"
+      prompt="$prompt
+$reads_rule
+$answer_rule"
+
+      # Without the transcript, a run that died and a slow run look the same.
+      # Its first line records the sandbox, so a pod run shows whether the
+      # override applied.
+      #
+      # stdin is /dev/null on purpose, so a read gets EOF at once. The Bash tool
+      # supplies a socket that never reaches EOF. Codex appends piped stdin to
+      # the prompt, so it would wait for a close that never arrives.
+      #
+      # --sandbox read-only stops writes to the checkout. If the flag is absent, a
+      # command the prompt forbids can still change the checkout.
+      #
+      # --ignore-user-config also drops the trusted-directory list. If
+      # --skip-git-repo-check is absent, Codex then refuses a --cd outside a git
+      # repo, such as ~/.agents. The git check guards against edits outside
+      # version control, which the prompt forbids.
+      #
+      # `--` ends the options: a prompt that starts with `-` (Markdown `---` or a
+      # bullet) or that equals a subcommand name stays the prompt.
+      printf 'reviewer-peer: codex sandbox %s\n' "$sandbox" >"$log_file"
+      started=$SECONDS
+      "$timeout_bin" -k 10 "$deadline" "$reviewer_bin" exec \
+        --ignore-user-config \
+        --skip-git-repo-check \
+        --sandbox "$sandbox" \
+        --color never \
+        "${model_args[@]+"${model_args[@]}"}" \
+        -c "model_reasoning_effort=\"$effort\"" \
+        -C "$cd_dir" \
+        -o "$out_file" \
+        -- "$prompt" </dev/null >>"$log_file" 2>&1 || rc=$?
+      elapsed=$((SECONDS - started))
+    else
+      local tools_rule
+      if [[ "$reads" == file ]]; then
+        tools_rule="You have no tools. The review file is above, between the markers."
+      else
+        tools_rule="You have only Read, Grep and Glob, confined to $cd_dir. The review file is
+above, between the markers. If Read returns part of a required file, request the
+next part until the end."
+      fi
+      # Claude gets everything on stdin from one file, never the caller's stdin,
+      # which can be a socket that never reaches EOF.
+      local stdin_file
+      new_tmp stdin_file
+      cat -- "$prompt_file" >"$stdin_file" || die "cannot read --prompt"
+      printf '\n=== Review file ===\n' >>"$stdin_file" || die "cannot write the reviewer input"
+      cat -- "$diff_file" >>"$stdin_file" || die "cannot read --diff"
+      printf '\n=== End of review file ===\n\n%s\n%s\n' "$tools_rule" "$answer_rule" >>"$stdin_file" ||
+        die "cannot write the reviewer input"
+
+      # Probes, 2026-11-26:
+      # - --tools "" removes every built-in tool; advisorModel "" removes the
+      #   advisor tool, which --tools leaves.
+      # - disableAllHooks stops the operator's hooks from running commands in
+      #   the review session; the rules still load.
+      # - If --restricted is absent, Claude loads its own CLAUDE.md and project
+      #   rules. --restricted drops them, and only the last
+      #   --append-system-prompt-file takes effect, so repo mode joins the rules
+      #   into one file.
+      local claude_args=(-p --strict-mcp-config
+        --settings '{"advisorModel":"","disableAllHooks":true}'
+        --no-session-persistence --effort "$effort" --output-format text)
+      if [[ "$reads" == file ]]; then
+        claude_args+=(--tools "")
+      else
+        local rules_file i
+        new_tmp rules_file
+        {
+          # Inside `{ ... } >file || die`, set -e is off, so each command checks
+          # its own result.
+          for ((i = 0; i < ${#rules_paths[@]}; i++)); do
+            printf '=== %s ===\n' "${rules_labels[i]}" || die "cannot write the rules file"
+            cat -- "${rules_paths[i]}" || die "cannot read ${rules_paths[i]}"
+            printf '\n' || die "cannot write the rules file"
+          done
+        } >"$rules_file" || die "cannot write the rules file"
+        claude_args+=(--restricted --tools "Read,Grep,Glob" --append-system-prompt-file "$rules_file")
+      fi
+
+      started=$SECONDS
+      (cd "$cd_dir" && "$timeout_bin" -k 10 "$deadline" "$reviewer_bin" "${claude_args[@]}" \
+        <"$stdin_file" >"$out_file" 2>"$log_file") || rc=$?
+      elapsed=$((SECONDS - started))
+      # One caller checks that the transcript ends with the reply, as a Codex
+      # transcript does. If the append fails, the run cannot count as a verdict.
+      if ! cat "$out_file" >>"$log_file"; then
+        printf 'reviewer-peer: cannot append the reply to %s; the reply is in %s\n' "$log_file" "$out_file" >&2
+        exit 3
+      fi
+    fi
+
+    # BusyBox timeout (the claude-telegram image) exits 143 at the deadline,
+    # where GNU timeout exits 124. SECONDS counts whole seconds, so a TERM from
+    # another sender in the last second before the deadline also reads as 124;
+    # the caller handles 124 and 3 alike.
+    if [[ $rc -eq 124 || $rc -eq 137 ]] || [[ $rc -eq 143 && $elapsed -ge $deadline ]]; then
+      printf 'reviewer-peer: no verdict within %ss\n' "$deadline" >&2
+      printf '  transcript: %s (%s bytes)\n' "$log_file" "$(wc -c <"$log_file" | tr -d ' ')" >&2
+      printf '  last line: %s\n' "$(tail -n 1 "$log_file" 2>/dev/null)" >&2
+      exit 124
+    fi
+
+    # A failed run can still have flushed a well-formed first line. If the
+    # process status is non-zero, the reply is not a review.
+    if [[ $rc -ne 0 ]]; then
+      printf 'reviewer-peer: %s exited %s\n' "$reviewer" "$rc" >&2
+      printf '  transcript: %s\n' "$log_file" >&2
+      exit 3
+    fi
+
+    # The exit code for a refusal is unknown, so it does not decide this. The
+    # check covers the reply FORMAT only. It does not show that the reviewer read
+    # the diff. Callers read exit 0 as a valid verdict, so this path exits 3.
+    local verdict verdict_line pad
+    verdict="$(head -n 1 "$out_file" 2>/dev/null || true)"
+    # A reviewer sometimes ends a valid verdict line with spaces. The pad is
+    # [ \t], not [[:blank:]], whose members depend on the locale.
+    verdict_line="${verdict%$'\r'}"
+    pad=$'[ \t]*'
+    if [[ ! "$verdict_line" =~ ^VERDICT:\ ($verdict_enum)$pad$ ]]; then
+      printf 'reviewer-peer: first line is not a verdict\n' >&2
+      printf '  got: %s\n' "${verdict:-<empty>}" >&2
+      printf '  transcript: %s\n' "$log_file" >&2
+      printf '  full reply follows\n' >&2
+      cat "$out_file" >&2 2>/dev/null || true
+      exit 3
+    fi
+
+    cat "$out_file"
+    exit 0
+  }
+
+  if [[ "${1:-}" == review ]]; then
+    shift
+    review_main "$@"
   fi
-  ;;
-claude)
-  if available codex; then
-    reviewer="codex"
-    reason="opposite-family reviewer available"
-  fi
-  ;;
-esac
-
-# Report a fallback to self-review explicitly: this resolver gates the pre-commit peer review, and a
-# silent exit 0 lets a caller believe the gate ran when it did not.
-# The usual cause is PATH, not a missing install (2026-07-28): fnm exposes `codex`/`node` through
-# a per-session dir (~/.local/state/fnm_multishells/<pid>_<ts>/bin) that a new subagent shell does
-# not inherit. Fix PATH by linking ~/.local/share/fnm/aliases/default/bin/<tool> into ~/.local/bin.
-rc=0
-if [[ -z "$reviewer" ]]; then
-  reviewer="self-review"
-  rc=3
-  if [[ "$cur" == "unknown" ]]; then
-    reason="current agent family unknown; pass --current or set CURRENT_AGENT"
-  else
-    reason="no peer '$([[ $cur == claude ]] && echo codex || echo claude)' on PATH - check PATH before accepting self-review"
-  fi
-fi
-# if/then, not `[[ ... ]] && rc=0`: under `set -e` a false test is a non-zero command and
-# would abort the script on the last line.
-if [[ $allow_self -eq 1 ]]; then
-  rc=0
-fi
-
-case "$format" in
-text)
-  printf '%s\n' "$reviewer"
-  # text callers capture stdout, so the reason has to go to stderr or the downgrade is invisible.
-  if [[ $rc -ne 0 ]]; then
-    printf 'reviewer-peer: %s\n' "$reason" >&2
-  fi
-  ;;
-json)
-  printf '{"current":"%s","reviewer":"%s","effort":"%s","reason":"%s"}\n' "$cur" "$reviewer" "$effort" "$reason"
-  ;;
-*)
-  echo "reviewer-peer: unsupported format: $format" >&2
-  exit 2
-  ;;
-esac
-
-exit "$rc"
+  picker_main "$@"
+  # picker_main always exits. If it ever returns, this exit still stops bash
+  # reading past the closing brace.
+  # shellcheck disable=SC2317
+  exit
+}
