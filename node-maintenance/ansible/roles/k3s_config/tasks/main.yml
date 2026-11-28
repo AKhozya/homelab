@@ -26,6 +26,43 @@
     mode: "0644"
   tags: [k3s-config]
 
+# If 10 or more legacy rules exist, K3s's bundled iptables-detect.sh selects legacy mode;
+# IPTABLES_MODE overrides that count. A K3s start applies it; no task here restarts K3s.
+- name: Ensure the K3s service drop-in directory exists
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ k3s_service }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [k3s-config]
+
+- name: Pin K3s's iptables mode to nft
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ k3s_service }}.d/20-iptables-mode.conf"
+    content: |
+      [Service]
+      Environment=IPTABLES_MODE=nft
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [k3s-config]
+
+# Not a handler: this play has no force_handlers, so a later failed role would drop it, and the next
+# run would see an unchanged file. NeedDaemonReload stays `yes` until a reload, so any run catches up.
+- name: Read whether systemd must reload the K3s unit
+  ansible.builtin.command: systemctl show -p NeedDaemonReload --value {{ k3s_service }}
+  register: _k3s_need_reload
+  changed_when: false
+  check_mode: false
+  tags: [k3s-config]
+
+- name: Reload systemd for the K3s drop-ins
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _k3s_need_reload.stdout | trim == 'yes'
+  tags: [k3s-config]
+
 # ──────────────────────────────────────────────────────────────
 # k3s-wait-ready — barrier service that gates downstream units (ufw-heal,
 # anything else that needs k3s + kube-router iptables to be settled).

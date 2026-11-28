@@ -23,6 +23,13 @@ WINDOW=1800         # cap window (s)
 MAX_RESTARTS=3      # max restarts within WINDOW before giving up + alerting
 RESTART_TIMEOUT=120 # hard cap on `systemctl restart k3s` (a clean restart takes ~30-60s)
 REPROBE_WAIT=30     # k3s + kube-proxy take longer than k3s-agent to come up + reprogram
+# Each route read and each evidence save gets CMD_TIMEOUT, then KILL after CMD_KILL more. Pruning starts
+# no removal after CMD_TIMEOUT, so it takes at most 7 s plus one directory scan, including per-entry
+# checks. The unit's 6 min timeout covers the restart path, 2 route reads, 5 evidence saves and pruning.
+CMD_TIMEOUT=5
+CMD_KILL=2
+EVIDENCE_DIR="/var/log/node-maintenance/clusterip-heal-cp"
+EVIDENCE_KEEP=5 # sets kept, the new one included
 
 log() {
 	logger -t clusterip-heal-cp -- "$*" 2>/dev/null || true
@@ -84,6 +91,91 @@ resync_stamp_fresh() {
 	resync_age=$age
 }
 
+# If the CP lacks an IPv4 default route, flannel cannot start ("unable to find default route", the CP
+# on 2026-11-27 after a carrier loss), and the failed K3s restart still counts toward the cap.
+# Returns 0 if `ip` lists a default route, 1 if it lists none, 2 if `ip` fails; route_rc holds its rc.
+# If LAN_IFACE is empty (no environment file, as in a manual run), a route on any interface counts.
+route_rc=0
+lan_default_route() {
+	local out
+	route_rc=0
+	if [ -n "${LAN_IFACE:-}" ]; then
+		out=$(timeout -k "$CMD_KILL" "$CMD_TIMEOUT" ip -4 route show default dev "$LAN_IFACE" 2>/dev/null) || route_rc=$?
+	else
+		out=$(timeout -k "$CMD_KILL" "$CMD_TIMEOUT" ip -4 route show default 2>/dev/null) || route_rc=$?
+	fi
+	[ "$route_rc" -eq 0 ] || return 2
+	[ -n "$out" ] || return 1
+}
+
+# Writes no state and no metric, as the UNKNOWN branch: a skipped restart must not count toward the cap.
+route_gate() {
+	local rc=0
+	lan_default_route || rc=$?
+	case $rc in
+	0) return 0 ;;
+	1) log "no IPv4 default route on ${LAN_IFACE:-any interface} — not restarting k3s (metrics and state unchanged)." ;;
+	*) log "cannot read the IPv4 routes (ip rc=$route_rc) — not restarting k3s (metrics and state unchanged)." ;;
+	esac
+	exit 0
+}
+
+# Evidence of each wedge for the operator (group adm reads it). If the clock moves backward, an unused
+# name keeps earlier evidence. If you keep notes here, use a name outside the timestamp format: pruning
+# removes only names of that form.
+save_evidence() {
+	local LC_COLLATE=C name evset n=0 d old_umask rc i drop prune_end left
+	local -a others=()
+	if ! install -d -m 2750 -o root -g adm "$EVIDENCE_DIR" 2>/dev/null; then
+		log "evidence: cannot create $EVIDENCE_DIR — restarting without it"
+		return 0
+	fi
+	name=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null) || name=""
+	if [ -z "$name" ]; then
+		log "evidence: cannot get the time for the set name — restarting without it"
+		return 0
+	fi
+	evset="$EVIDENCE_DIR/$name"
+	while ! mkdir -m 2750 "$evset" 2>/dev/null; do
+		if [ ! -e "$evset" ] || [ "$n" -ge 9 ]; then
+			log "evidence: cannot create $evset — restarting without it"
+			return 0
+		fi
+		n=$((n + 1))
+		evset="$EVIDENCE_DIR/$name-$n"
+	done
+	old_umask=$(umask)
+	umask 027
+	rc=0
+	timeout -k "$CMD_KILL" "$CMD_TIMEOUT" journalctl -b -u k3s.service --no-pager -n 5000 >"$evset/k3s-journal.txt" 2>&1 || rc=$?
+	[ "$rc" -eq 0 ] || log "evidence: k3s-journal.txt not saved (rc=$rc)"
+	for d in iptables-nft-save ip6tables-nft-save iptables-legacy-save ip6tables-legacy-save; do
+		rc=0
+		timeout -k "$CMD_KILL" "$CMD_TIMEOUT" "$d" >"$evset/$d.txt" 2>&1 || rc=$?
+		[ "$rc" -eq 0 ] || log "evidence: $d.txt not saved (rc=$rc)"
+	done
+	umask "$old_umask"
+	# The budget starts before the directory scan, so a slow scan leaves less time for removals.
+	prune_end=$((SECONDS + CMD_TIMEOUT))
+	# Keep the new set by name, not by sort position: after a clock change, older names can sort after it.
+	# If the glob ends in `/`, `<name>/` sorts after `<name>-1/`.
+	for d in "$EVIDENCE_DIR"/*; do
+		[ -d "$d" ] || continue
+		[[ ${d##*/} =~ ^[0-9]{8}T[0-9]{6}Z(-[1-9])?$ ]] || continue
+		[ "$d" = "$evset" ] || others+=("$d")
+	done
+	drop=$((${#others[@]} - (EVIDENCE_KEEP - 1)))
+	for ((i = 0; i < drop; i++)); do
+		left=$((prune_end - SECONDS))
+		if [ "$left" -le 0 ]; then
+			log "evidence: pruning budget expired with sets still pending"
+			break
+		fi
+		timeout -k "$CMD_KILL" "$left" rm -rf -- "${others[i]:?}" 2>/dev/null || log "evidence: cannot remove ${others[i]##*/}"
+	done
+	return 0
+}
+
 # k3s.service must exist + be active. This also makes the script a safe no-op off the CP (no k3s.service).
 if ! systemctl is-active --quiet k3s.service; then
 	log "k3s.service not active here — nothing to heal (no-op off the CP)."
@@ -118,6 +210,8 @@ if [ "$prc" -ne 1 ]; then
 fi
 
 log "ClusterIP DNAT WEDGED on $(hostname) (pod-netns probe)."
+
+route_gate
 
 # Roll the cap window if it has elapsed.
 if [ "$((now - win))" -gt "$WINDOW" ]; then
@@ -177,6 +271,9 @@ if resync_stamp_fresh; then
 	fi
 fi
 
+# If the LAN loses its default route during the resync wait, skip the restart.
+route_gate
+
 # Save the incremented count before the restart, so a failed or timed-out restart still counts
 # toward the cap. If the save fails, skip the restart: the next run can enforce the cap only from the
 # state file.
@@ -187,6 +284,8 @@ if ! write_state "$win" "$((count + 1))" "$((total + 1))" "$(date +%s)"; then
 fi
 count="$((count + 1))"
 total="$((total + 1))"
+
+save_evidence
 
 # Heal: timeout-guarded `systemctl restart k3s` to rebuild kube-proxy chains from a clean slate.
 log "restarting k3s (timeout ${RESTART_TIMEOUT}s) to rebuild kube-proxy chains."

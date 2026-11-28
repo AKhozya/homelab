@@ -59,9 +59,11 @@ spec:
         severity: warning
       annotations:
         summary: "ClusterIP DNAT wedged on {{ $labels.instance }} — clusterip_heal not clearing it"
-        description: "node_clusterip_heal_wedged=1 for >8min on {{ $labels.instance }}: the watchdog's k3s-agent
-          restarts have not restored the 10.43.0.1 DNAT. Pods on this worker may be failing ClusterIP/DNS. Check
-          kube-proxy (:10256) and restart k3s-agent."
+        description: "node_clusterip_heal_wedged=1 for >8min on {{ $labels.instance }}. On a worker, the watchdog's
+          k3s-agent restarts have not restored the 10.43.0.1 DNAT. Its pods may be failing ClusterIP/DNS. Check
+          kube-proxy (:10256) and restart k3s-agent. If the CP watchdog finds no matching IPv4 default route, or ip
+          fails, it skips the restart. It writes no metric, so the last value stays. Run journalctl -t
+          clusterip-heal-cp to see whether the route was missing or ip failed."
 
     - alert: ClusterIPHealGaveUp
       # If the fault persists, the gauge drops to 0 when the 30-min window expires. The script then
@@ -81,9 +83,11 @@ spec:
       annotations:
         summary: "clusterip_heal reached its restart cap on {{ $labels.instance }} — manual intervention needed"
         description: "The watchdog on {{ $labels.instance }} reached its restart cap: the ClusterIP DNAT wedge outlasted 3
-          k3s-agent restarts. This alert keeps firing for 30 minutes after node_clusterip_heal_giveup returns to 0. If
-          node_clusterip_heal_wedged is still 1, investigate stale nft chains, the CNI or hardware; if it is 0, the
-          node has recovered."
+          restarts (k3s-agent on a worker, k3s on the CP). This alert keeps firing for 30 minutes after
+          node_clusterip_heal_giveup returns to 0. If node_clusterip_heal_wedged is still 1, investigate stale nft
+          chains, the CNI or hardware; if it is 0, the node has recovered. If the CP watchdog finds no matching IPv4
+          default route, or ip fails, it skips the restart. It writes no metric, so the last value stays. Run
+          journalctl -t clusterip-heal-cp to see whether the route was missing or ip failed."
 
     - alert: NodeIsolationHealActing
       # Worker isolated from the CP (k3s-agent tunnel down) long enough that the isolation

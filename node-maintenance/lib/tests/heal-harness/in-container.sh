@@ -13,7 +13,7 @@ mkdir -p /harness/behavior /out/textfile /out/state
 # are symlinks to one xtables binary, and writing through a link would replace that binary.
 STUBBED=(systemctl logger date sleep hostname curl ping vainfo kubectl journalctl mountpoint
 	iptables ip6tables iptables-save ip6tables-save iptables-restore ip6tables-restore iptables-legacy nft ufw
-	modprobe lsmod xtables-monitor)
+	modprobe lsmod xtables-monitor ip iptables-nft-save ip6tables-nft-save iptables-legacy-save ip6tables-legacy-save)
 for c in "${STUBBED[@]}"; do
 	rm -f "/usr/bin/$c"
 	install -m 0755 /harness-src/stub.sh "/usr/bin/$c"
@@ -24,8 +24,16 @@ done
 export FAKE_NOW=1791057600
 cat >/harness/behavior/date <<'EOF'
 now="$(cat /harness/now 2>/dev/null || echo "$FAKE_NOW")"
-if [ "${1:-}" = "+%s" ]; then echo "$now"; else echo "Sat Oct  3 20:00:00 UTC 2026"; fi
+if [ "${1:-}" = "+%s" ]; then
+	echo "$now"
+elif [ "$*" = "-u +%Y%m%dT%H%M%SZ" ]; then
+	TZ=UTC printf '%(%Y%m%dT%H%M%SZ)T\n' "$now"
+else
+	echo "Sat Oct  3 20:00:00 UTC 2026"
+fi
 EOF
+# If a CP heal scenario uses the default ip stub, it expects a LAN default route.
+echo 'echo "default via 192.0.2.1 dev enp3s0 proto static"' >/harness/behavior/ip
 echo 'echo harness-node' >/harness/behavior/hostname
 echo harness-node >/etc/hostname
 
@@ -36,6 +44,16 @@ stub_at() {
 }
 # behave CMD: the scenario writes CMD's behaviour snippet on stdin.
 behave() { cat >"/harness/behavior/$1"; }
+# ip_seq "OUTPUT|RC" ...: the Nth ip call prints OUTPUT and exits RC; calls past the list repeat the last.
+ip_seq() {
+	printf '%s\n' "$@" >/harness/ip-seq
+	cat >/harness/behavior/ip <<'EOF'
+n=$(( $(cat /harness/seq-ip 2>/dev/null || echo 0) + 1 )); echo "$n" >/harness/seq-ip
+line=$(sed -n "${n}p" /harness/ip-seq); [ -n "$line" ] || line=$(tail -n1 /harness/ip-seq)
+[ -n "${line%|*}" ] && echo "${line%|*}"
+rc=${line##*|}
+EOF
+}
 # behave_seq CMD "RC1 RC2 ...": the Nth call to CMD exits with RCN; calls past the list repeat the last.
 behave_seq() {
 	printf 'n=$(( $(cat /harness/seq-%s 2>/dev/null || echo 0) + 1 )); echo "$n" >/harness/seq-%s\nset -- %s\nrc=${!n:-${!#}}\n' \
@@ -323,6 +341,9 @@ done
 	done
 	# The resync stamp, the CP heal's skip record and any temp file either script leaves in /run.
 	find /run -maxdepth 1 -type f \( -name 'ufw-heal-kube-proxy-resync*' -o -name 'clusterip-heal-cp.skip*' \) -printf '%m %p\n'
+	if [ -d /var/log/node-maintenance/clusterip-heal-cp ]; then
+		find /var/log/node-maintenance/clusterip-heal-cp -printf '%m %g %p\n'
+	fi
 } | sort >/out/listing
 # mktemp's random suffix would change the fixture on every run.
 sed -i -E 's/(ufw-heal-kube-proxy-resync)\.[A-Za-z0-9]{6}/\1.TMP/g' /out/calls /out/stdout /out/stderr /out/listing

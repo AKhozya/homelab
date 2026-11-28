@@ -31,6 +31,10 @@
     mode: "0755"
   tags: [clusterip-heal-cp]
 
+- name: Deploy the heal's environment file
+  ansible.builtin.include_tasks: environment.yml
+  tags: [clusterip-heal-cp]
+
 - name: Deploy clusterip-heal-cp-watchdog.service
   ansible.builtin.copy:
     src: clusterip-heal-cp-watchdog.service

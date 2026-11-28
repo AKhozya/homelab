@@ -7,9 +7,13 @@ ConditionPathExists=/usr/local/sbin/clusterip-probe-cp.sh
 
 [Service]
 Type=oneshot
-# timeout-guarded `systemctl restart k3s` (120s) + 30s reprobe fits well under this; the timer will
-# not double-fire a still-running oneshot, so a >interval run can't pile up.
+# LAN_IFACE for the route gate. The `-` lets a run start without the file; it then accepts any
+# IPv4 default route.
+EnvironmentFile=-/etc/default/clusterip-heal-cp
+# Worst case 335 s plus one directory scan, including per-entry checks: 3 probes of up to 18 s, the
+# 75 s resync wait, 2 route reads, 5 evidence saves and pruning at 7 s each, `timeout 120 systemctl
+# restart k3s` and the 30 s reprobe wait. 6min leaves 25 s for the scan and other overhead.
 ExecStart=/usr/local/sbin/clusterip-heal-cp.sh
-TimeoutStartSec=5min
+TimeoutStartSec=6min
 StandardOutput=journal
 StandardError=journal

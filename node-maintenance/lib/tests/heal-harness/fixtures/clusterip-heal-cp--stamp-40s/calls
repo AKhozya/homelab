@@ -3,6 +3,7 @@ date +%s
 clusterip-probe-cp.sh
 hostname
 logger -t clusterip-heal-cp -- ClusterIP\ DNAT\ WEDGED\ on\ harness-node\ \(pod-netns\ probe\).
+ip -4 route show default
 date +%s
 logger -t clusterip-heal-cp -- probing\ once\ more\ before\ a\ restart\ \(waited\ 0\ s\,\ ufw-heal\ resync\ 40\ s\ ago\).
 clusterip-probe-cp.sh

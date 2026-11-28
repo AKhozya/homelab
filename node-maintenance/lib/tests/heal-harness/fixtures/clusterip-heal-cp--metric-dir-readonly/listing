@@ -1,1 +1,8 @@
+2750 adm /var/log/node-maintenance/clusterip-heal-cp
+2750 adm /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z
 600 /var/lib/node-maintenance/clusterip-heal-cp.state
+640 adm /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z/ip6tables-legacy-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z/ip6tables-nft-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z/iptables-legacy-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z/iptables-nft-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z/k3s-journal.txt

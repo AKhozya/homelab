@@ -110,12 +110,20 @@ At boot, kube-proxy, flannel and fail2ban write netfilter rules while UFW's `ipt
 
 | If | The heal |
 |---|---|
-| the stamp is missing, invalid, from the future or older than 90 s | skips the second probe and writes the restart state |
+| `ip` lists no IPv4 default route on `LAN_IFACE`, or fails, right after the wedge or again before the state write | ends the run without a restart, and writes no state or metric. If `LAN_IFACE` is set, the watchdog requires `ip` to list an IPv4 default route on that interface. If `LAN_IFACE` is unset (no `/etc/default/clusterip-heal-cp`), a route on any interface counts |
+| the stamp is missing, invalid, from the future or older than 90 s | skips the second probe and goes to the second route check |
 | the stamp is under 40 s old | waits for it to reach 40 s, reads it again after each wait, and stops waiting after 75 s in total |
 | a wait fails | skips the second probe and goes to its usual restart checks |
 | otherwise, after the wait or at once for a stamp 40-90 s old | probes once more |
 | that probe is healthy | ends the run without a restart |
-| that probe fails | goes to its usual restart checks: it saves the restart count, and restarts K3s only if the save succeeds |
+| that probe fails | goes to the second route check |
+| the second route check passes | saves the restart count, saves evidence, and restarts K3s. If the count save fails, it skips the restart. If an evidence save fails, it still restarts |
+
+| Evidence item | Value |
+|---|---|
+| path | `/var/log/node-maintenance/clusterip-heal-cp/<UTC yyyymmddTHHMMSSZ>[-1 to -9]/`, group `adm` (directories 2750, files 0640). The suffix appears only if the name exists |
+| contents | up to 5000 lines of the K3s journal of the boot, and the output of `iptables-nft-save`, `ip6tables-nft-save`, `iptables-legacy-save` and `ip6tables-legacy-save` |
+| retention | the heal keeps the new set and the 4 newest other sets. If pruning reaches its 5 s budget, a later run retries the remaining removals |
 
 | Item | Value |
 |---|---|

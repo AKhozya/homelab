@@ -1,0 +1,17 @@
+systemctl is-active --quiet k3s.service
+date +%s
+clusterip-probe-cp.sh
+hostname
+logger -t clusterip-heal-cp -- ClusterIP\ DNAT\ WEDGED\ on\ harness-node\ \(pod-netns\ probe\).
+ip -4 route show default dev enp3s0
+ip -4 route show default dev enp3s0
+date +%s
+date -u +%Y%m%dT%H%M%SZ
+mkdir -m 2750 /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z
+logger -t clusterip-heal-cp -- evidence:\ cannot\ create\ /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z\ —\ restarting\ without\ it
+logger -t clusterip-heal-cp -- restarting\ k3s\ \(timeout\ 120s\)\ to\ rebuild\ kube-proxy\ chains.
+systemctl restart k3s.service
+date +%s
+sleep 30
+clusterip-probe-cp.sh
+logger -t clusterip-heal-cp -- ClusterIP\ DNAT\ recovered\ after\ k3s\ restart\ #1\ this\ window.

@@ -1,0 +1,2 @@
+clusterip-heal-cp: ClusterIP DNAT WEDGED on harness-node (pod-netns probe).
+clusterip-heal-cp: cannot read the IPv4 routes (ip rc=124) — not restarting k3s (metrics and state unchanged).

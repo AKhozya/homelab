@@ -22,7 +22,7 @@ nodes and applies these 15 roles in order:
 |---|---|---|
 | `packages` | all | pacman base packages, per-host CPU microcode, per-host GPU stack |
 | `base_config` | all | logrotate, journald limits, sudoers, the `node-maintenance` user, fstrim and paccache timers, the reflector mirrorlist config and its weekly timer, and the shared shell library (below) |
-| `k3s_config` | all | `/etc/rancher/k3s/config.yaml`, templated per group and host. It only alerts on drift; it never restarts K3s. |
+| `k3s_config` | all | writes `/etc/rancher/k3s/config.yaml`, templated per group and host, and the K3s drop-in `20-iptables-mode.conf` (`IPTABLES_MODE=nft`). If the K3s unit reports `NeedDaemonReload=yes`, the role runs `systemctl daemon-reload`. At the next K3s start, systemd passes `IPTABLES_MODE=nft` to K3s. K3s reads `config.yaml` when it starts. The role never restarts K3s. |
 | `k3s_image_gc` | all | a weekly `crictl rmi --prune` |
 | `firewall_preflight` | all | settles the packet filter and runs sanity checks before any firewall change; it runs again before the workers-only roles |
 | `firewall` | all | UFW policies, base, group and host rules, and route rules. It only adds rules and never resets; see [SECURITY.md](../docs/SECURITY.md#node-firewall) |
@@ -33,7 +33,7 @@ nodes and applies these 15 roles in order:
 | `immich_gpu_node` | `immich-vm` | the GPU node's heal script, watchdog units, sysctl and kernel-command-line guards, and the local-path bind mount |
 | `clusterip_heal` | workers | a watchdog: if a probe through a ClusterIP fails (a stuck DNAT rule after a reboot), it restarts `k3s-agent`. Journal tag `clusterip-heal`. |
 | `node_isolation_heal` | the two physical workers | if a worker loses the CP, it first restarts `k3s-agent`, then reboots itself on a staggered timer. Active since 2026-07-23. |
-| `clusterip_heal_cp` | CP | a watchdog that probes CoreDNS from inside a pod's network namespace. If the probe confirms a wedge (rc 1) and the cap and the cooldown permit a restart, it reads `/run/ufw-heal-kube-proxy-resync`. If that stamp is at most 90 s old, it waits for the stamp to reach 40 s, re-reading after each wait, for 75 s at most, then probes once more. If a wait fails, it skips that probe. If the second probe returns 0, the run ends healthy. Otherwise it saves the restart count and restarts K3s with `timeout 120`. If it cannot save the count, it skips the restart. Journal tag `clusterip-heal-cp`. |
+| `clusterip_heal_cp` | CP | a watchdog that probes CoreDNS from inside a pod's network namespace and restarts K3s with `timeout 120` if the probe confirms a wedge (rc 1). The conditions before a restart (two route checks, the resync wait, the second probe, the count save and the evidence) are in the [networking condition table](../docs/subsystems/networking.md#ufw-firewall-post-reboot-drift-gotcha). The role writes `LAN_IFACE` to `/etc/default/clusterip-heal-cp`. Journal tag `clusterip-heal-cp`. |
 | `blocky_fallback` | CP | runs a second Blocky DNS server under systemd on 192.168.1.127:53, outside Kubernetes, for the eero's secondary DNS. Its config comes from `apps/blocky/config.yml`; `blocky validate` gates each change. |
 
 | Setting | Value |

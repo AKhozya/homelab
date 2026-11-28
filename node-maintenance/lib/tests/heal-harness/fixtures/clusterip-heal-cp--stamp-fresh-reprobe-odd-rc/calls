@@ -3,6 +3,7 @@ date +%s
 clusterip-probe-cp.sh
 hostname
 logger -t clusterip-heal-cp -- ClusterIP\ DNAT\ WEDGED\ on\ harness-node\ \(pod-netns\ probe\).
+ip -4 route show default
 date +%s
 logger -t clusterip-heal-cp -- ufw-heal\ requested\ a\ kube-proxy\ resync\ 20\ s\ ago\ —\ waiting\ 20\ s\ for\ it.
 sleep 20
@@ -10,7 +11,14 @@ date +%s
 logger -t clusterip-heal-cp -- probing\ once\ more\ before\ a\ restart\ \(waited\ 20\ s\,\ ufw-heal\ resync\ 40\ s\ ago\).
 clusterip-probe-cp.sh
 logger -t clusterip-heal-cp -- second\ probe\ rc=127\ —\ continuing\ to\ the\ usual\ restart\ checks.
+ip -4 route show default
 date +%s
+date -u +%Y%m%dT%H%M%SZ
+journalctl -b -u k3s.service --no-pager -n 5000
+iptables-nft-save
+ip6tables-nft-save
+iptables-legacy-save
+ip6tables-legacy-save
 logger -t clusterip-heal-cp -- restarting\ k3s\ \(timeout\ 120s\)\ to\ rebuild\ kube-proxy\ chains.
 systemctl restart k3s.service
 date +%s

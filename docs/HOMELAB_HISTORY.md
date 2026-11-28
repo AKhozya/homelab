@@ -18,6 +18,24 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-11-28 — bundled nft iptables on every node; the CP heal checks the route first
+
+| Change | Where |
+|---|---|
+| the CP now runs K3s with its bundled iptables (`prefer-bundled-bin`). The workers already use them | `group_vars/all.yml` |
+| K3s gets `IPTABLES_MODE=nft`, so the bundled `iptables-detect.sh` does not select legacy mode if legacy rules exist | `k3s_config`, drop-in `20-iptables-mode.conf` |
+| the CP heal restarts K3s only if `ip` lists an IPv4 default route. It checks right after the confirmed wedge and again before the state write | `clusterip-heal-cp.sh` |
+| the route check reads `LAN_IFACE`, which Ansible writes to `/etc/default/clusterip-heal-cp`. If the file is absent, a route on any interface counts | `clusterip_heal_cp` |
+| before each restart, the CP heal saves the K3s journal and the four `-save` listings under `/var/log/node-maintenance/clusterip-heal-cp/`, group `adm`. Pruning keeps the new set and the 4 newest others. If pruning reaches its 5 s budget, a later run retries the rest | `clusterip-heal-cp.sh` |
+| if an evidence save fails, the heal still restarts K3s | `clusterip-heal-cp.sh` |
+| the heal unit's timeout goes from 5 to 6 minutes | `clusterip-heal-cp-watchdog.service` |
+| the heal takes up to 335 s plus one directory scan, including per-entry checks. Each route read and evidence save has a 7 s limit. If pruning reaches 5 s, it starts no further removal | `clusterip-heal-cp.sh` |
+
+If the CP has no IPv4 default route, K3s exits at start: on 2026-11-27, after a carrier loss, flannel logged `unable to find default route`.
+
+- The drift-heal writes the settings and never restarts K3s. K3s applies them at its next start.
+- The heal harness gains 27 scenarios for the route check and the evidence.
+
 ### 2026-11-28 — alert on a flapping NIC link
 
 If a physical NIC (`en*`, `eth*`) has more than 4 carrier changes in 10 minutes, `NodeNetworkLinkFlapping` fires at warning severity.
