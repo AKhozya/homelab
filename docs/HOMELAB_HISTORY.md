@@ -18,6 +18,32 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-11-28 — rolling restart applies the bundled nft iptables; MySQL has no writable primary for about 18 hours
+
+The node-maintenance drift-heal installs the settings from `79c78a9b` without restarting K3s. Between 22:56 and 23:05 UTC, a one-off script outside the repo restarts K3s on the control plane (CP), worker 1 (W1) and worker 2 (W2), one node at a time, and checks each node before the next:
+
+| Check | Result |
+|---|---|
+| backend on CP, W1 and W2 | the bundled `xtables-nft-multi` with `IPTABLES_MODE=nft`, and 14 kube-proxy jumps in IPv4 and in IPv6 |
+| ClusterIP probe on CP, W1 and W2 | rc 0 |
+| CP heal watchdog | one run after the restart finishes successfully with an empty journal (healthy) |
+| immich-vm | the script cannot reach it and skips it |
+
+The first attempt stops before any restart. If `rolling-restart-k3s.yml` runs in check mode, the pause task at the end of each play prints `Pausing for 30 seconds` before the JSON callback's document. If a parser expects JSON at the start of stdout, that line prevents it from reading the document.
+
+MySQL has no writable primary from 04:47 until about 23:07 UTC:
+
+| Fact | Value |
+|---|---|
+| read-only state | both instances `super_read_only=1` |
+| replication | mysql-1's configured source is mysql-0; its IO thread is stopped with `Unknown MySQL server host` |
+| orchestrator audit | a `DeadMaster` recovery for mysql-0 starts at 04:47:11 UTC; the record has no end time and no successor |
+| data | `gtid_executed` identical on both instances |
+| fix | `SET GLOBAL super_read_only=0, read_only=0` on mysql-0, then `STOP REPLICA IO_THREAD; START REPLICA IO_THREAD` on mysql-1 |
+| after the fix | orchestrator's replication analysis is empty; `PerconaServerMySQL` reports `ready`; a query through HAProxy returns mysql-0 with `read_only=0` |
+
+On 2026-09-12, both instances also remain read-only after an unfinished failover. In that incident, each instance is a replica of the other.
+
 ### 2026-11-28 — bundled nft iptables on every node; the CP heal checks the route first
 
 | Change | Where |
