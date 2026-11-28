@@ -1,0 +1,3 @@
+2750 adm /var/log/node-maintenance/clusterip-heal-cp
+600 /var/lib/node-maintenance/clusterip-heal-cp.state
+644 /var/lib/node_exporter/textfile/clusterip_heal_cp.prom

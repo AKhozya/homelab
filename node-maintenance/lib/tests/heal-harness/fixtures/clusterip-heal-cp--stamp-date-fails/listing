@@ -1,3 +1,10 @@
+2750 adm /var/log/node-maintenance/clusterip-heal-cp
+2750 adm /var/log/node-maintenance/clusterip-heal-cp/Sat Oct  3 20:00:00 UTC 2026
 600 /var/lib/node-maintenance/clusterip-heal-cp.state
+640 adm /var/log/node-maintenance/clusterip-heal-cp/Sat Oct  3 20:00:00 UTC 2026/ip6tables-legacy-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/Sat Oct  3 20:00:00 UTC 2026/ip6tables-nft-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/Sat Oct  3 20:00:00 UTC 2026/iptables-legacy-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/Sat Oct  3 20:00:00 UTC 2026/iptables-nft-save.txt
+640 adm /var/log/node-maintenance/clusterip-heal-cp/Sat Oct  3 20:00:00 UTC 2026/k3s-journal.txt
 644 /run/ufw-heal-kube-proxy-resync
 644 /var/lib/node_exporter/textfile/clusterip_heal_cp.prom

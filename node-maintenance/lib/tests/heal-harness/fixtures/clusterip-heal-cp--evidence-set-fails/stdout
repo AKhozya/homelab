@@ -1,0 +1,4 @@
+clusterip-heal-cp: ClusterIP DNAT WEDGED on harness-node (pod-netns probe).
+clusterip-heal-cp: evidence: cannot create /var/log/node-maintenance/clusterip-heal-cp/20261003T200000Z-9 — restarting without it
+clusterip-heal-cp: restarting k3s (timeout 120s) to rebuild kube-proxy chains.
+clusterip-heal-cp: ClusterIP DNAT recovered after k3s restart #1 this window.

@@ -1,0 +1,2 @@
+clusterip-heal-cp: ClusterIP DNAT WEDGED on harness-node (pod-netns probe).
+clusterip-heal-cp: no IPv4 default route on enp3s0 — not restarting k3s (metrics and state unchanged).

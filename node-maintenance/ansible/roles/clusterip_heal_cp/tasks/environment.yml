@@ -1,0 +1,24 @@
+---
+# The heal's route gate reads LAN_IFACE from this file (the unit's EnvironmentFile=). Its own file,
+# so a check-mode test can run the assert and the write without the rest of the role.
+- name: Require the CP's LAN NIC name
+  ansible.builtin.assert:
+    that:
+      - static_ipv4 is defined
+      - static_ipv4.interface is defined
+      # If the environment file sets an empty LAN_IFACE, the gate accepts a route on any interface.
+      # \Z, not $: Python's $ also matches before a final newline.
+      - static_ipv4.interface | string is match('^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,14}\Z')
+    fail_msg: "static_ipv4.interface must name the CP's LAN NIC: the heal's route gate reads it"
+    quiet: true
+  tags: [clusterip-heal-cp]
+
+- name: Deploy the heal's environment (the LAN NIC for the route gate)
+  ansible.builtin.copy:
+    dest: /etc/default/clusterip-heal-cp
+    content: |
+      LAN_IFACE={{ static_ipv4.interface }}
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [clusterip-heal-cp]

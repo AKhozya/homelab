@@ -1,0 +1,7 @@
+systemctl is-active --quiet k3s.service
+date +%s
+clusterip-probe-cp.sh
+hostname
+logger -t clusterip-heal-cp -- ClusterIP\ DNAT\ WEDGED\ on\ harness-node\ \(pod-netns\ probe\).
+ip -4 route show default dev enp3s0
+logger -t clusterip-heal-cp -- cannot\ read\ the\ IPv4\ routes\ \(ip\ rc=137\)\ —\ not\ restarting\ k3s\ \(metrics\ and\ state\ unchanged\).

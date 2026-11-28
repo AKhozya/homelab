@@ -92,6 +92,3 @@ k3s_node_labels:
 # covers a re-join.
 k3s_node_taints:
   - "homelab/dedicated=immich:NoSchedule"
-
-# k3s_prefer_bundled_bin is inherited as `true` from group_vars/workers.yml (immich-vm is a workers
-# member); do not re-declare it.
