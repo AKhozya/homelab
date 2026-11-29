@@ -4,7 +4,8 @@
 # Codex rules. The authoritative copy lives in dotfiles (~/.agents/skills); no
 # tool loads agents/.
 #
-#   --check    report drift between the sources and agents/, write nothing
+#   --check    report drift between the sources and agents/, and between the
+#              Codex model the pod's deployment writes and the Mac's; write nothing
 #   --update   copy the allowlisted sources into agents/skills/ and
 #              agents/rules/AGENTS.global.md; write nothing if any phase fails
 #
@@ -25,7 +26,7 @@ die() {
 trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 
 usage() {
-  sed -n '3,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
+  sed -n '3,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
   exit 2
 }
 
@@ -44,6 +45,8 @@ RULES_SRC_CODEX=${RULES_SRC_CODEX:-$HOME/.codex/AGENTS.md}
 PRIVATE_TERMS=${PRIVATE_TERMS:-$HOME/.config/sync-agents/private-terms.txt}
 DENYLIST=${DENYLIST:-$HOME/.config/sync-agents/denylist.txt}
 AGENTS_DST=${AGENTS_DST:-$REPO_ROOT/agents}
+CODEX_CONFIG=${CODEX_CONFIG:-$HOME/.codex/config.toml}
+DEPLOYMENT=${DEPLOYMENT:-$REPO_ROOT/apps/claude-telegram/deployment.yaml}
 # openrsync, measured for this script. Its -E copies AppleDouble ._ files, so no -E.
 RSYNC=${RSYNC:-/usr/bin/rsync}
 ALLOWLIST=$AGENTS_DST/sync/allowlist.txt
@@ -288,6 +291,57 @@ claude_export_state() { # prints why CLAUDE.global.md needs a hand edit, or noth
 exec_files() { # sorted relative paths of files with the owner exec bit set
   (cd "$1" && find . -type f ! -name .DS_Store -perm -0100) | sort
 }
+# yq has already removed the YAML block indentation, so a << heredoc needs CODEXCFG
+# alone on its line. tomllib, not a line scan, so a key inside a multi-line string
+# never counts. Exit 3: a model finding; 2: cannot read config.toml.
+codex_model_finding() { # codex_model_finding <config.toml> <deployment.yaml> <yq json>
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json, sys, tomllib
+
+config, deployment, scripts = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+opener = "cat > ~/.codex/config.toml <<'CODEXCFG'"
+
+
+def finding(text):
+    print(text)
+    sys.exit(3)
+
+
+def top_model(text, where):
+    try:
+        model = tomllib.loads(text).get("model")
+    except tomllib.TOMLDecodeError as e:
+        finding(f"{where}: not valid TOML: {e}")
+    if not isinstance(model, str) or not model:
+        finding(f"{where}: no non-empty top-level model string")
+    return model
+
+
+bodies = []
+for script in scripts:
+    lines = script.split("\n")
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == opener:
+            if "CODEXCFG" not in lines[i + 1:]:
+                finding(f"{deployment}: the Codex config.toml heredoc has no CODEXCFG terminator")
+            end = lines.index("CODEXCFG", i + 1)
+            bodies.append("\n".join(lines[i + 1:end]))
+            i = end
+        i += 1
+if len(bodies) != 1:
+    finding(f"{deployment}: {len(bodies)} Codex config.toml heredocs, want 1")
+try:
+    with open(config, encoding="utf-8") as f:
+        text = f.read()
+except (OSError, UnicodeDecodeError):
+    sys.exit(2)
+mac = top_model(text, config)
+pod = top_model(bodies[0], deployment)
+if mac != pod:
+    finding(f"pod Codex model {pod} in {deployment} differs from {mac} in {config}")
+PY
+}
 if [ "$MODE" = check ]; then
   if [ -d "$AGENTS_DST/skills" ]; then
     # -c compares bytes. openrsync still itemizes a file whose only change is its
@@ -314,6 +368,22 @@ if [ "$MODE" = check ]; then
   fi
   state=$(claude_export_state)
   if [ -n "$state" ]; then fail 1 "$state"; fi
+  # The pod rewrites its Codex config.toml from a heredoc in the deployment at every
+  # start, so the pod can keep requesting a model the Mac no longer uses.
+  model_rc=0
+  if [ ! -f "$CODEX_CONFIG" ] || [ ! -r "$CODEX_CONFIG" ]; then
+    fail 2 "cannot read: $CODEX_CONFIG"
+  elif [ ! -f "$DEPLOYMENT" ] || ! pod_scripts=$(yq -o=json '[.spec.template.spec.initContainers[] | select(.name == "chezmoi-init") | ((.command // []) + (.args // []))[] | select(tag == "!!str" and test("CODEXCFG"))]' "$DEPLOYMENT" 2>/dev/null); then
+    fail 2 "cannot read: $DEPLOYMENT"
+  else
+    finding=$(codex_model_finding "$CODEX_CONFIG" "$DEPLOYMENT" "$pod_scripts") || model_rc=$?
+    case $model_rc in
+      0) ;;
+      3) fail 1 "$finding" ;;
+      2) fail 2 "cannot read: $CODEX_CONFIG" ;;
+      *) die "the Codex model check exited $model_rc" ;;
+    esac
+  fi
   exit "$rc"
 fi
 

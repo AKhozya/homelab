@@ -10,7 +10,6 @@ cluster-reboot
 cluster-roll
 cluster-stale-cleanup
 cnpg-full-roll
-codex-review-dispatch
 comment-sweep
 db-operations
 db-primary-pin
@@ -42,8 +41,6 @@ _shared/check-kyverno.sh
 _shared/ci-red-classify.sh
 _shared/codex-hygiene.sh
 _shared/codex-hygiene-selfcheck.sh
-_shared/codex-review.sh
-_shared/codex-review-selfcheck.sh
 _shared/faillock-via-cp.sh
 _shared/flux-status.sh
 _shared/kustomize-render-diff.sh

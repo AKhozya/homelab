@@ -33,7 +33,14 @@ The exit code reports whether the review produced a valid verdict, never what th
 | 0 | the reply opens with a known `VERDICT:` line | read the verdict and apply the round table |
 | 2 | usage or environment error; the wrapper stops before dispatch | fix the call. If the message says no peer is on PATH, follow "No peer available" in `~/.codex/AGENTS.md` |
 | 3 | the reviewer failed, refused or replied off-format, for example `Not logged in` | apply the no-verdict rules that follow the round table: dispatch again; if three dispatches in a row return no verdict, stop and tell the user |
-| 124 | if `timeout` returns 124 or 137, the wrapper returns 124. If `timeout` returns 143, the wrapper returns 124 only if its whole-second elapsed count reaches the deadline. If the wrapper cannot save a Claude reply to the transcript, it exits 3 before these checks. If the deadline expires, `timeout` sends TERM. If the reviewer still runs 10 seconds later, `timeout` sends KILL | as for exit 3 |
+| 124 | `timeout` returns 124 or 137 | as for exit 3 |
+| 124 | `timeout` returns 143, and the wrapper's whole-second elapsed count reaches the deadline | as for exit 3 |
+
+| If | Then |
+| --- | --- |
+| the wrapper cannot save a Claude reply to the transcript | it exits 3 before it checks the `timeout` exit status |
+| the deadline expires | `timeout` sends TERM |
+| the reviewer still runs 10 seconds after TERM | `timeout` sends KILL |
 
 ## What the wrapper guarantees
 

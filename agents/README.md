@@ -67,7 +67,7 @@ On the operator's Mac, from a worktree of this repo:
 
 ```bash
 scripts/sync-agents.sh --update   # copy the allowlisted sources; writes nothing if any check fails
-scripts/sync-agents.sh --check    # exit 0 when this folder matches dotfiles
+scripts/sync-agents.sh --check    # exit 0 when this folder matches dotfiles and the pod's Codex model matches the Mac's
 ```
 
 | Both modes | Entries or content |
@@ -81,5 +81,11 @@ scripts/sync-agents.sh --check    # exit 0 when this folder matches dotfiles
 |---|---|---|
 | `rules/CLAUDE.global.md` | line 1 must record the sha256 of `~/.claude/CLAUDE.md`. The hash covers that file only, not the `~/.codex/AGENTS.md` it imports | exit 1 until a hand edit of the export records the new sha256 |
 | `rules/AGENTS.global.md` | byte comparison with `~/.codex/AGENTS.md` | exit 1 until `--update` copies it again |
+
+`--check` also compares the Codex model that the pod writes at every start:
+
+| Source | Check | If it fails |
+|---|---|---|
+| the `model` line in the Codex `config.toml` heredoc of `apps/claude-telegram/deployment.yaml` | must equal the top-level `model` in `~/.codex/config.toml` | exit 1 until you edit one of the two files. `--update` changes neither |
 
 The script header lists every exit code.
