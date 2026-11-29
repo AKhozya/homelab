@@ -189,6 +189,14 @@ spec:
       replicas: 1
       revisionHistoryLimit: 2
 
+      # If the reports controller lacks read access to pods/ephemeralcontainers, blocky-restricted stays unready.
+      rbac:
+        clusterRole:
+          extraResources:
+            - apiGroups: [""]
+              resources: ["pods/ephemeralcontainers"]
+              verbs: ["get", "list", "watch"]
+
       # Peak usage: 206Mi (was hitting 81% of 256Mi limit)
       resources:
         requests:
