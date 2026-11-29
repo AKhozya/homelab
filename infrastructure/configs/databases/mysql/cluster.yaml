@@ -35,7 +35,10 @@ spec:
     size: 3
     image: percona/percona-orchestrator:3.2.6-19
     imagePullPolicy: IfNotPresent
-    serviceAccountName: main-mysql
+    # No serviceAccountName, unlike mysql and haproxy: the operator's default account is the
+    # only one its Role lets read this CR, and the crVersion 1.3.0 pre-failover hook
+    # (orc-handler) must read it. Under main-mysql the hook fails `forbidden` and
+    # orchestrator aborts the failover.
     priorityClassName: homelab-critical
     # Pod-level seccomp baseline (require-seccomp-runtimedefault Kyverno policy)
     podSecurityContext:

@@ -25,6 +25,8 @@ Backup CronJobs (schedules, auto-discovery, mechanics): [backup-restore.md](back
 - **Root pwd**: `mysql-cluster-secrets/root` Secret (NOT `main-mysql-secrets`)
 - **Update strategy**: SmartUpdate (replicas first, primary last) — requires orchestrator
 - **Gotcha**: `skip-replica-start` in `[mysqld]` config — operator bug workaround (primary retains stale replica config from PVC, breaks HAProxy health check otherwise)
+- **Failover account**: leave `spec.orchestrator.serviceAccountName` unset. The operator then runs the orchestrator pods as `percona-server-mysql-operator-orchestrator`, the only account its Role binds. From crVersion 1.3.0 a failover first runs the `orc-handler` hook, which reads the CR. If the account lacks that Role, the hook fails `forbidden` and orchestrator aborts the failover
+- **Read-only restart**: a restarted primary comes back `super_read_only=1`. Orchestrator 3.2.6-19 makes it writable again only while a replica replicates (`go/inst/analysis_dao.go:550`). Repair a stuck pair with the `db-operations` skill's `mysql-fix-primary.sh`
 
 ## Redis HA — OT-CONTAINER-KIT operator
 - **Operator**: `redis-operator` (`controllers/databases/redis-operator/release.yaml`); CRs in `configs/databases/redis-ha/`
