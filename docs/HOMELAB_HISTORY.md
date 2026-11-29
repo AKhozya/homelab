@@ -41,7 +41,12 @@ The fix removes the override, so the operator runs the orchestrator pods as `per
 | The account may `get` the CR, `get`/`list`/`patch` pods, `create` on `pods/exec` and `create` events | `kubectl auth can-i` as that account: yes for each. The RoleBinding of the same name binds it to the operator's Role |
 | If backups are disabled, the hook logs `Backups are disabled, leaving the promotion to orchestrator`, exits 0 and lets orchestrator continue the promotion | `cmd/orc-handler/failover.go`, operator tag v1.3.0 |
 | Kyverno `require-non-default-serviceaccount` admits the operator's account name and denies a missing one | server dry-run create of a renamed copy of the orchestrator StatefulSet |
-| A real failover under the new account | not yet observed; the analysis doc holds the check for the weekly reboots |
+| Orchestrator promotes a replica in each of three pod-delete drills | drills on 2026-11-29: the primary pod at 16:54 and at 16:58, both pods at 17:02. The first two promotions take about 10 s, the third 18 s |
+| A rolling reboot fails MySQL over under the new account | the `orc-1` log of the phase1/phase2 run at 17:24–17:52Z: at 17:42:37 the hook prints `Backups are disabled, leaving the promotion to orchestrator`, and the same recovery prints `successfully promoted main-mysql-mysql-1` |
+| The exporter reaches the primary endpoint at every recorded sample | `mysql_up{job="mysql-exporter"}` is 1 at every sample from 17:18Z to 18:58Z |
+| Both instances report the same executed transaction set after the reboot | orchestrator's `/api/cluster` view: the two `gtid_executed` sets match |
+| No orchestrator log line contains `forbidden` | the 18:58Z log check covers the preceding three hours on all three orchestrator pods |
+| The operator accepts the 2026-11-29 run as meeting the closing conditions of both analysis-doc failover checks | the operator starts `node-maintenance-phase1` by hand on 2026-11-29. The operator approves closing both checks before the 2026-12-05 timer run |
 
 ### 2026-11-29 — archive EFI pstore dumps at boot on every node
 
