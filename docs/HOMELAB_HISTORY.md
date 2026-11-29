@@ -18,6 +18,31 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-11-29 — MySQL failover: orchestrator back on the operator's account
+
+From ps-operator 1.3.0 (merged 2026-10-29), MySQL lost its writable primary after a rolling reboot. The 2026-11-28 outage lasted about 18 hours. On 2026-11-29 the reboot for the UEFI dbx update reproduced it. The cause:
+
+| Step | What happened |
+|---|---|
+| 1 | The CR set `orchestrator.serviceAccountName: main-mysql`. That account has no RoleBinding. The switch to async replication (`72002ebd`) added the override and copied the account from the group-replication setup |
+| 2 | crVersion 1.3.0 adds a PreFailoverProcesses hook, `orc-handler failover`. It reads the PerconaServerMySQL CR first |
+| 3 | The hook failed: `User "system:serviceaccount:databases:main-mysql" cannot get resource "perconaservermysqls"`. Orchestrator aborted the DeadMaster failover, and could not acknowledge it either, which needs `pods/exec` |
+| 4 | The 1.3.0 orchestrator config sets `RecoveryPeriodBlockSeconds: 7200`. For 2 hours orchestrator refused each new recovery attempt on the cluster (`has recently experienced a failover … It will not be failed over again`) |
+| 5 | The old primary came back `super_read_only=1`. Orchestrator 3.2.6-19 makes a read-only master writable only while a replica replicates (`go/inst/analysis_dao.go:550`). The replica's IO thread had stopped after 3 failed DNS lookups, so nothing recovered without help |
+
+Evidence:
+- `mysql_up` through HAProxy was 0 on the weekly reboot days 10-31, 11-07, 11-14, 11-21 and 11-28, and on 11-29. From 2026-08-31, where the 90-day query starts, to 10-30, MySQL was down only on the CP NIC flap days 09-12 and 09-17.
+- Loki keeps 30 days. `sum by (pod) (count_over_time({namespace="databases", container="orchestrator"} |= "orc-handler" |= "forbidden" [1d]))` at a 1-day step from 2026-10-30 to 2026-11-29 returns matches on 12 of those days.
+
+The fix removes the override, so the operator runs the orchestrator pods as `percona-server-mysql-operator-orchestrator`:
+
+| Fact | Source |
+|---|---|
+| The account may `get` the CR, `get`/`list`/`patch` pods, `create` on `pods/exec` and `create` events | `kubectl auth can-i` as that account: yes for each. The RoleBinding of the same name binds it to the operator's Role |
+| If backups are disabled, the hook logs `Backups are disabled, leaving the promotion to orchestrator`, exits 0 and lets orchestrator continue the promotion | `cmd/orc-handler/failover.go`, operator tag v1.3.0 |
+| Kyverno `require-non-default-serviceaccount` admits the operator's account name and denies a missing one | server dry-run create of a renamed copy of the orchestrator StatefulSet |
+| A real failover under the new account | not yet observed; the analysis doc holds the check for the weekly reboots |
+
 ### 2026-11-29 — archive EFI pstore dumps at boot on every node
 
 `printk.always_kmsg_dump=Y` makes the kernel write its log to EFI NVRAM on an orderly shutdown too, not only on a crash. Nothing enabled `systemd-pstore.service` on the CP, W1 or W2, so nothing removed the entries. On 2026-11-28 the CP's NVRAM was full and `bootctl set-oneshot` failed with ENOSPC.
