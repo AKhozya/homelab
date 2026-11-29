@@ -98,9 +98,19 @@ bash ~/.agents/skills/_shared/node-crash-probe.sh ssh_worker_node2
 bash ~/.agents/skills/_shared/node-crash-probe.sh immich-vm   # GPU VM — wedge history: memory gotcha_immich_vm_virtio_gpu_fbdev_wedge
 ```
 
-Checks pstore (kernel panic blobs at `/sys/fs/pstore/`), `journalctl -k | grep -iE 'oom|panic|kill|hung|tainted'` (raw `dmesg` is restricted on the nodes), `journalctl --boot=-1 -p err`, uptime/load. Read-only — no sudo needed.
+The probe runs without sudo and reports:
 
-If pstore is non-empty: capture for analysis, then clear with `sudo rm -f /sys/fs/pstore/*` (give command to user, never run sudo directly).
+- pstore: `/sys/fs/pstore/` (root-only, so the probe says only whether it exists) and the dump times that `systemd-pstore` archived under `/var/lib/systemd/pstore/`, which the probe can list
+- `journalctl -k | grep -iE 'oom|panic|kill|hung|tainted'` (raw `dmesg` is restricted on the nodes)
+- `journalctl --boot=-1 -p err`
+- uptime and load
+
+`printk.always_kmsg_dump=Y` also writes a dump on an orderly shutdown, so a dump alone is not a crash. Since 2026-11-29 `systemd-pstore` moves each dump at boot from NVRAM to `/var/lib/systemd/pstore/<dir>/`. If that archive succeeds, `/sys/fs/pstore/` is empty after the boot. Give the user each sudo command below; never run sudo yourself.
+
+| If | Then |
+|---|---|
+| you need to know why the kernel wrote a dump | give the user `sudo head -qn1 /var/lib/systemd/pstore/DIR/*/dmesg-*`, with DIR replaced by the `dir=` number the probe printed (not run here: the files are root-only). The kernel starts each record with `<reason>#<n> Part<m>`; the reason is `Panic`, `Oops`, `Emergency`, `Shutdown` or `Unknown` (`fs/pstore/platform.c`, `kmsg_dump_reason_str`) |
+| dumps are still in `/sys/fs/pstore/` (root sees files there) | give the user `sudo systemctl restart systemd-pstore.service`. `start` does nothing if the unit already ran this boot. Never `rm` the files: that deletes the dump |
 
 **Tell:** node NotReady + SSH dead but the wedged boot's journal shows a *clean* shutdown with ZERO panic/OOM/soft-lockup = network-isolated (UFW-reload class), NOT crashed → load `reference-incidents.md` § Network-isolation wedge for the journalctl forensics + memory pointers.
 
