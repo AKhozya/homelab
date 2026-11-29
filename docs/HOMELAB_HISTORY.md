@@ -18,6 +18,18 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-11-29 — archive EFI pstore dumps at boot on every node
+
+`printk.always_kmsg_dump=Y` makes the kernel write its log to EFI NVRAM on an orderly shutdown too, not only on a crash. Nothing enabled `systemd-pstore.service` on the CP, W1 or W2, so nothing removed the entries. On 2026-11-28 the CP's NVRAM was full and `bootctl set-oneshot` failed with ENOSPC.
+
+| Node | `dump-type` EFI variables on 2026-11-29 |
+|---|---|
+| CP | 45, after a manual archive on 2026-11-28 and two reboots |
+| W1 | 142 |
+| W2 | 165 |
+
+`base_config` now enables `systemd-pstore.service` on every node. If dumps are still in NVRAM, it also starts the unit at once. The unit moves each dump to `/var/lib/systemd/pstore/<time>/` and deletes it from NVRAM. If that archive succeeds, `/sys/fs/pstore` is empty after that boot, so a crash check reads `/var/lib/systemd/pstore` instead.
+
 ### 2026-11-29 — gate the Blocky hostPort migration on policy readiness
 
 Blocky's LAN DNS is moving from ServiceLB to the pods' `hostPort: 53`. Pod Security `restricted` and `baseline` forbid hostPort, so the `blocky` namespace has to move to `privileged`. These two merges first add the Kyverno policy that enforces the restricted controls there. The namespace, hostPort and Service change follows in a later merge.
@@ -25,7 +37,7 @@ Blocky's LAN DNS is moving from ServiceLB to the pods' `hostPort: 53`. Pod Secur
 | Merge | Change |
 |---|---|
 | 3a-1, #1627 (`8720206b`) | the Kyverno reports controller gets get, list and watch on `pods/ephemeralcontainers` (Helm value `reportsController.rbac.clusterRole.extraResources`). If the reports controller lacks that access, a policy that matches the subresource stays unready |
-| 3a-2 | `blocky-restricted`: 16 validations that enforce the restricted controls for pods and ephemeral containers in `blocky`, with one exception for hostPort 53. `infrastructure-configs` health-checks its readiness, so `apps` waits for it |
+| 3a-2, #1628 (`a2310d1c`) | `blocky-restricted`: 16 validations that enforce the restricted controls for pods and ephemeral containers in `blocky`, with one exception for hostPort 53. `infrastructure-configs` health-checks its readiness, so `apps` waits for it |
 
 The policy text comes from the dual-stack lab. The live lab check confirms that the cluster admits the Blocky pod and rejects a violation of each control. Offline, the Kyverno CLI gives these results against today's manifests:
 

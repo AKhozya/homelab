@@ -46,7 +46,12 @@ If you need the reason for the `--server-side` rule, read `reference-edge-cases.
 
 If `--dry-run=server` reports `field is immutable` on a live Job, read `reference-edge-cases.md` § "Immutable-field false positive".
 
-**Kyverno `=()` optional-pattern footgun — LEGACY ClusterPolicy pattern syntax.** All 12 policies are CEL ValidatingPolicies since 2026-07-12; this applies only if pattern-based ClusterPolicy syntax ever returns (it's still in `.claude/review-invariants.md` as a rubric item). `=(field)` validated ONLY when the field existed — containers OMITTING it silently passed (omitting `allowPrivilegeEscalation` defaults to TRUE in Linux). Do NOT hand-roll `deny: NotEquals` for booleans — `false || 'true'` JMESPath coercion. CEL policies don't have this class: absent fields are handled explicitly with `has()` / `orValue()` — review those instead.
+**Kyverno absent-field checks.** The cluster has used only CEL ValidatingPolicies since 2026-07-12. It runs 13 of them today. `.claude/review-invariants.md` still lists the legacy `=()` pattern as a rubric item.
+
+| Policy type | Review |
+|---|---|
+| legacy pattern-based ClusterPolicy (only if that syntax returns) | If the field is absent, `=(field)` skips that check. If a Linux container omits `allowPrivilegeEscalation`, the setting defaults to `true`. Avoid `deny: NotEquals` for booleans: JMESPath returns the first truthy operand, so `false \|\| 'true'` yields `'true'` |
+| CEL ValidatingPolicy | Check how `has()` and `orValue()` handle absent fields |
 
 ### 4b. Init container resources — yq guard
 

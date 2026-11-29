@@ -421,6 +421,32 @@
   when: expected_kernel_params is defined
   tags: [base-config, kernel-cmdline]
 
+# printk.always_kmsg_dump=Y makes the kernel write its log to EFI NVRAM on an orderly shutdown too,
+# not only on a crash. If nothing removes those entries, NVRAM fills: on 2026-11-28 `bootctl
+# set-oneshot` on the CP failed with ENOSPC. systemd-pstore moves them at boot to
+# /var/lib/systemd/pstore/<time>/ and deletes them from NVRAM, so crash checks read that directory.
+- name: Ensure systemd-pstore.service enabled (archives EFI pstore dumps at boot)
+  ansible.builtin.systemd_service:
+    name: systemd-pstore.service
+    enabled: true
+  tags: [base-config, pstore]
+
+# If no dumps remain, the find gate skips the restart, so Ansible reports no change.
+# If the unit already ran this boot (active, exited), only a restart archives the dumps.
+- name: Find pstore dumps still in NVRAM
+  ansible.builtin.find:
+    paths: /sys/fs/pstore
+    file_type: file
+  register: pstore_pending
+  tags: [base-config, pstore]
+
+- name: Archive pstore dumps still in NVRAM
+  ansible.builtin.systemd_service:
+    name: systemd-pstore.service
+    state: restarted
+  when: pstore_pending.matched > 0
+  tags: [base-config, pstore]
+
 # Swap state assertion. Each host has different mechanism (CP=swapfile,
 # W1=partition, W2=LVM-LV) → host_vars carry path + fstab entry. This role does
 # NOT create swap (an init-time concern). It asserts only that swap is active and

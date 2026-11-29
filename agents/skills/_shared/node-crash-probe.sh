@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host-side crash forensics on a homelab node.
-# Checks: pstore (kernel panic blobs), the kernel log (journalctl -k) for OOM/panic/kill,
+# Checks: pstore (kernel log dumps, in NVRAM and archived), the kernel log (journalctl -k) for OOM/panic/kill,
 # and the previous boot's error log.
 #
 # Usage: node-crash-probe.sh <ssh-alias>
@@ -23,8 +23,43 @@ UH="$(resolve_alias "$ALIAS")" || exit 2
 
 ssh -p "$SSH_NODE_PORT" "$UH" 'bash -s' <<'EOF'
 set -u
-echo "=== pstore (kernel panic blobs) ==="
-ls -la /sys/fs/pstore/ 2>/dev/null || echo "(empty or unreadable)"
+echo "=== pstore (kernel log dumps; an orderly shutdown can also write one, so a dump alone is not a crash) ==="
+if [ ! -x /sys/fs ]; then
+  echo "(cannot check /sys/fs/pstore: /sys/fs is not searchable)"
+elif [ ! -e /sys/fs/pstore ]; then
+  echo "(/sys/fs/pstore absent)"
+elif [ ! -r /sys/fs/pstore ] || [ ! -x /sys/fs/pstore ]; then
+  echo "(/sys/fs/pstore exists; listing it needs root)"
+else
+  ls -la /sys/fs/pstore/ || echo "(listing /sys/fs/pstore failed)"
+fi
+# systemd-pstore moves the dumps here at boot. Each directory name is the dump time in epoch
+# seconds; the files are root-only, so this lists times and part counts, not the reason.
+A=/var/lib/systemd/pstore
+echo "--- archived by systemd-pstore ($A): newest 5 dump times ---"
+P=${A%/*}
+P=${P:-/}
+# Test the parent first: if it is not searchable, -e reports a present directory as absent.
+if [ ! -x "$P" ]; then
+  echo "(cannot check $A: $P is not searchable)"
+elif [ ! -e "$A" ]; then
+  echo "(no archive directory)"
+elif ! names=$(ls -1 "$A/" 2>&1); then
+  echo "(listing $A failed: $names)"
+else
+  dirs=$(printf '%s\n' "$names" | grep -E '^[0-9]+$' | sort -n | tail -5)
+  if [ -z "$dirs" ]; then
+    echo "(no archived dumps)"
+  fi
+  for d in $dirs; do
+    if files=$(find "$A/$d" -mindepth 2 -maxdepth 2 -type f -name 'dmesg-*' 2>&1); then
+      parts=$(printf '%s' "$files" | grep -c .)
+    else
+      parts="unknown (find failed: $files)"
+    fi
+    printf '%s  dir=%s  parts=%s\n' "$(date -u -d "@$d" '+%F %T UTC')" "$d" "$parts"
+  done
+fi
 
 echo
 echo "=== kernel log (journalctl -k): OOM / panic / kill (last 50 lines) ==="

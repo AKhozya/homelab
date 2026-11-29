@@ -10,10 +10,10 @@
 #
 # Three traps this encodes, each of which produced a wrong answer first:
 #
-#  1. A SYNTHETIC probe pod is useless. All 12 VPs are Deny-enforcing and the webhook names
+#  1. A SYNTHETIC probe pod is useless. All 13 VPs are Deny-enforcing and the webhook names
 #     only the FIRST failing policy, so a hand-written pod is rejected for missing resource
 #     limits and tells you nothing about the policy under test. Build the probe from a REAL
-#     running pod, which already satisfies the other 11.
+#     running pod, which already satisfies the other 12.
 #  2. Overriding a LABEL on a workload that mounts the thing under test also breaks the
 #     label-keyed exemptions OTHER policies grant it (node-exporter's hostNetwork/hostPID/
 #     hostPort, alloy's privilege escalation). For the deny direction, inject the violating
