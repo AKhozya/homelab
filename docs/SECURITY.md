@@ -13,7 +13,7 @@ To report a security problem privately to the owner, use "Report a vulnerability
 |---|---|
 | Internet access | The published apps are reachable only through a Cloudflare Tunnel, which the cluster opens from the inside; the home router forwards no ports. Nine hostnames are published; the rest of the apps are LAN-only. On the nodes themselves, every incoming firewall rule names a source, so no port accepts traffic from any address. One routed rule on worker-node-2 has no source; it names a destination (see [Node firewall](#node-firewall)). |
 | Sign-in | Authentik, passkey-first since 2026-06-05. Seven apps and Grafana use it through OIDC (the app hands sign-in to Authentik); Homepage sits behind Authentik forward-auth. |
-| Admission | 12 Kyverno policies, all `Deny`, plus Pod Security Standards on every app namespace. |
+| Admission | 13 Kyverno policies, all `Deny`, plus Pod Security Standards on every app namespace. |
 | Network inside the cluster | Each app's NetworkPolicy lists the connections its pods may make and accept; any other connection to or from those pods is blocked. Kyverno's `require-networkpolicy` policy rejects a workload in an app namespace that has no NetworkPolicy. |
 | Secrets | Encrypted in Git with SOPS and age. |
 | TLS | cert-manager issues the ingress certificates, proving control of the domain through DNS records (a DNS-01 challenge). |

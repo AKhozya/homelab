@@ -18,6 +18,24 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-11-29 — gate the Blocky hostPort migration on policy readiness
+
+Blocky's LAN DNS is moving from ServiceLB to the pods' `hostPort: 53`. Pod Security `restricted` and `baseline` forbid hostPort, so the `blocky` namespace has to move to `privileged`. These two merges first add the Kyverno policy that enforces the restricted controls there. The namespace, hostPort and Service change follows in a later merge.
+
+| Merge | Change |
+|---|---|
+| 3a-1, #1627 (`8720206b`) | the Kyverno reports controller gets get, list and watch on `pods/ephemeralcontainers` (Helm value `reportsController.rbac.clusterRole.extraResources`). If the reports controller lacks that access, a policy that matches the subresource stays unready |
+| 3a-2 | `blocky-restricted`: 16 validations that enforce the restricted controls for pods and ephemeral containers in `blocky`, with one exception for hostPort 53. `infrastructure-configs` health-checks its readiness, so `apps` waits for it |
+
+The policy text comes from the dual-stack lab. The live lab check confirms that the cluster admits the Blocky pod and rejects a violation of each control. Offline, the Kyverno CLI gives these results against today's manifests:
+
+| Result | Inputs |
+|---|---|
+| admitted | the base pod; the rendered Blocky Deployment as it is and with hostPort 53 |
+| denied, each with its expected rule message | the lab's 69 denial fixtures; the Deployment with hostPort 54 |
+
+Today the namespace still enforces `restricted`, so Pod Security rejects a non-compliant pod first.
+
 ### 2026-11-28 — rolling restart applies the bundled nft iptables; MySQL has no writable primary for about 18 hours
 
 The node-maintenance drift-heal installs the settings from `79c78a9b` without restarting K3s. Between 22:56 and 23:05 UTC, a one-off script outside the repo restarts K3s on the control plane (CP), worker 1 (W1) and worker 2 (W2), one node at a time, and checks each node before the next:

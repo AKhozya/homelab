@@ -16,6 +16,17 @@ spec:
       kind: Deployment
       name: cnpg-operator-cloudnative-pg
       namespace: databases
+    # apps must wait for this policy before it relaxes the blocky namespace's Pod Security.
+    - apiVersion: policies.kyverno.io/v1
+      kind: ValidatingPolicy
+      name: blocky-restricted
+  # A ValidatingPolicy has no top-level status.conditions, so Flux needs this expression.
+  # If the reports controller loses read access to pods/ephemeralcontainers, the policy stays
+  # unready, and we expect Flux to hold apps.
+  healthCheckExprs:
+    - apiVersion: policies.kyverno.io/v1
+      kind: ValidatingPolicy
+      current: has(status.conditionStatus) && status.conditionStatus.ready == true
   sourceRef:
     kind: GitRepository
     name: flux-system
