@@ -8,7 +8,7 @@ set -euo pipefail
 
   # If you edit this script, run reviewer-peer-selfcheck (next to it) afterwards.
 
-  # Keep equal to the review effort in ~/.codex/AGENTS.md.
+  # Keep equal to the review effort in ~/.codex/AGENTS.md; a dotfiles pre-commit check compares the two.
   effort_default="high"
 
   picker_usage() {

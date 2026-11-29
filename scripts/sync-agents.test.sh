@@ -28,6 +28,16 @@ bad() {
   echo "FAIL: $*" >&2
 }
 
+# Only the first model line after the heredoc opener; a trailing comment stays.
+pod_fixture() { # pod_fixture <tracked deployment> <fixture>
+  awk '/cat > ~\/\.codex\/config\.toml <</ { inside = 1 }
+    inside && !done && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"/ { sub(/"[^"]*"/, "\"m1\""); done = 1 }
+    { print }' "$1" >"$2"
+  if [ "$(grep -c '^[[:space:]]*model = "m1"\([[:space:]]*#.*\)\{0,1\}$' "$2")" -ne 1 ]; then
+    bad "setup: $1 no longer has exactly one model line to set"
+  fi
+}
+
 setup() {
   n=$((n + 1))
   W=$ROOT/case$n
@@ -53,11 +63,13 @@ setup() {
   printf 'zqprivateterm\n' >"$W/terms.txt"
   printf 'claude rules\n' >"$W/claude.md"
   printf 'codex rules\n' >"$W/codex.md"
+  printf 'model = "m1"\nmodel_reasoning_effort = "high"\n\n[profiles.other]\nmodel = "m9"\n' >"$W/codex-config.toml"
+  pod_fixture "$REPO_ROOT/apps/claude-telegram/deployment.yaml" "$W/deployment.yaml"
   git -C "$W/repo" init -q
 
   export HOME=$W/home PATH=$W/bin:$ORIG_PATH TMPDIR=$W/tmp AGENTS_SRC=$SRC AGENTS_DST=$DST \
     RULES_SRC_CLAUDE=$W/claude.md RULES_SRC_CODEX=$W/codex.md PRIVATE_TERMS=$W/terms.txt \
-    DENYLIST=$W/denylist.txt
+    DENYLIST=$W/denylist.txt CODEX_CONFIG=$W/codex-config.toml DEPLOYMENT=$W/deployment.yaml
   unset RSYNC FAKE_UNAME
 }
 
@@ -101,6 +113,17 @@ expect_update_refused() { # expect_update_refused <label> <exit code>
   before=$(sig)
   expect "$1" --update "$2"
   if [ "$(sig)" != "$before" ]; then bad "$1: --update changed agents/"; fi
+}
+
+has_line() { # has_line <exact|prefix> <text>
+  local line
+  while IFS= read -r line; do
+    case $1 in
+      exact) [ "$line" = "sync-agents: $2" ] && return 0 ;;
+      prefix) case $line in "sync-agents: $2"*) return 0 ;; esac ;;
+    esac
+  done <<<"$out"
+  return 1
 }
 
 rand() { # rand <charset> <length>
@@ -309,6 +332,166 @@ expect "CLAUDE.md source changed, --update still copies" --update 0
 baseline
 printf 'changed\n' >>"$W/codex.md"
 expect "AGENTS.md source changed" --check 1
+
+# The pod's Codex model, from the deployment heredoc, must match the Mac's top-level model.
+# The tracked model line may carry a trailing comment; group 2 keeps it.
+pod_model_line='^\([[:space:]]*\)model = "m1"\([[:space:]]*#.*\)\{0,1\}$'
+for c in mac-model pod-model; do
+  baseline
+  case $c in
+    mac-model)
+      sed -i '' '1s/m1/m2/' "$W/codex-config.toml"
+      want="pod Codex model m1 in $W/deployment.yaml differs from m2 in $W/codex-config.toml"
+      ;;
+    pod-model)
+      sed -i '' "s/$pod_model_line/\\1model = \"m2\"\\2/" "$W/deployment.yaml"
+      want="pod Codex model m2 in $W/deployment.yaml differs from m1 in $W/codex-config.toml"
+      ;;
+  esac
+  expect "model drift $c" --check 1
+  has_line exact "$want" || bad "model drift $c: no line 'sync-agents: $want' in: $out"
+  expect "model drift $c, --update does not check it" --update 0
+done
+baseline
+sed -i '' "s/$pod_model_line/&\\
+\\1[profiles.other]\\
+\\1model = \"m9\"/" "$W/deployment.yaml"
+expect "pod table with its own model" --check 0
+for c in pod-no-model pod-model-outside pod-model-in-table-only pod-two-models pod-opener-commented \
+  pod-no-terminator pod-terminator-trailing-space pod-terminator-indented pod-second-heredoc \
+  pod-trailing-text pod-empty-value pod-unquoted mac-model-in-table-only mac-model-in-multiline-string \
+  mac-two-models both-unquoted; do
+  baseline
+  match=exact
+  case $c in
+    pod-no-model)
+      sed -i '' "/$pod_model_line/d" "$W/deployment.yaml"
+      want="$W/deployment.yaml: no non-empty top-level model string"
+      ;;
+    pod-model-outside)
+      sed -i '' "/$pod_model_line/d" "$W/deployment.yaml"
+      sed -i '' 's/^\([[:space:]]*\)CODEXCFG$/&\
+\1model = "m1"/' "$W/deployment.yaml"
+      want="$W/deployment.yaml: no non-empty top-level model string"
+      ;;
+    pod-model-in-table-only)
+      sed -i '' "s/$pod_model_line/\\1[profiles.other]\\
+\\1model = \"m1\"/" "$W/deployment.yaml"
+      want="$W/deployment.yaml: no non-empty top-level model string"
+      ;;
+    pod-two-models)
+      sed -i '' "s/$pod_model_line/&\\
+&/" "$W/deployment.yaml"
+      match=prefix want="$W/deployment.yaml: not valid TOML: "
+      ;;
+    pod-opener-commented)
+      sed -i '' 's/^\([[:space:]]*\)cat > ~\/\.codex\/config\.toml/\1# cat > ~\/.codex\/config.toml/' "$W/deployment.yaml"
+      want="$W/deployment.yaml: 0 Codex config.toml heredocs, want 1"
+      ;;
+    pod-no-terminator)
+      sed -i '' '/^[[:space:]]*CODEXCFG$/d' "$W/deployment.yaml"
+      want="$W/deployment.yaml: the Codex config.toml heredoc has no CODEXCFG terminator"
+      ;;
+    pod-terminator-trailing-space)
+      sed -i '' 's/^\([[:space:]]*CODEXCFG\)$/\1 /' "$W/deployment.yaml"
+      want="$W/deployment.yaml: the Codex config.toml heredoc has no CODEXCFG terminator"
+      ;;
+    pod-terminator-indented)
+      sed -i '' 's/^\([[:space:]]*\)CODEXCFG$/\1 CODEXCFG/' "$W/deployment.yaml"
+      want="$W/deployment.yaml: the Codex config.toml heredoc has no CODEXCFG terminator"
+      ;;
+    pod-second-heredoc)
+      sed -i '' "s/^\\([[:space:]]*\\)CODEXCFG\$/&\\
+\\1cat > ~\\/.codex\\/config.toml <<'CODEXCFG'\\
+\\1model = \"m1\"\\
+\\1CODEXCFG/" "$W/deployment.yaml"
+      want="$W/deployment.yaml: 2 Codex config.toml heredocs, want 1"
+      ;;
+    pod-trailing-text)
+      sed -i '' "s/$pod_model_line/\\1model = \"m1\" invalid/" "$W/deployment.yaml"
+      match=prefix want="$W/deployment.yaml: not valid TOML: "
+      ;;
+    pod-empty-value)
+      sed -i '' "s/$pod_model_line/\\1model = \"\"/" "$W/deployment.yaml"
+      want="$W/deployment.yaml: no non-empty top-level model string"
+      ;;
+    pod-unquoted)
+      sed -i '' "s/$pod_model_line/\\1model = m1/" "$W/deployment.yaml"
+      match=prefix want="$W/deployment.yaml: not valid TOML: "
+      ;;
+    mac-model-in-table-only)
+      sed -i '' '1d' "$W/codex-config.toml"
+      want="$W/codex-config.toml: no non-empty top-level model string"
+      ;;
+    mac-model-in-multiline-string)
+      printf 'developer_instructions = """\nmodel = "m1"\n"""\n' >"$W/codex-config.toml"
+      want="$W/codex-config.toml: no non-empty top-level model string"
+      ;;
+    mac-two-models)
+      printf 'model = "m1"\n%s' "$(cat "$W/codex-config.toml")" >"$W/codex-config.toml"
+      match=prefix want="$W/codex-config.toml: not valid TOML: "
+      ;;
+    both-unquoted)
+      sed -i '' '1s/"m1"/m1/' "$W/codex-config.toml"
+      sed -i '' "s/$pod_model_line/\\1model = m1/" "$W/deployment.yaml"
+      match=prefix want="$W/codex-config.toml: not valid TOML: "
+      ;;
+  esac
+  expect "model lines $c" --check 1
+  has_line "$match" "$want" || bad "model lines $c: no $match line 'sync-agents: $want' in: $out"
+done
+# Only the chezmoi-init container's command writes the file; an annotation copy does not count.
+baseline
+COPY=$(printf '%s\n' "cat > ~/.codex/config.toml <<'CODEXCFG'" 'model = "m2"' CODEXCFG) yq -i '.metadata.annotations.copy = strenv(COPY)' "$W/deployment.yaml"
+if [ "$(yq '.metadata.annotations.copy' "$W/deployment.yaml" | head -1)" != "cat > ~/.codex/config.toml <<'CODEXCFG'" ]; then bad "annotation copy: opener not stored"; fi
+expect "heredoc copy in an annotation" --check 0
+baseline
+sed -i '' 's/^\([[:space:]]*\)cat > ~\/\.codex\/config\.toml/\1# cat > ~\/.codex\/config.toml/' "$W/deployment.yaml"
+COPY=$(printf '%s\n' "cat > ~/.codex/config.toml <<'CODEXCFG'" 'model = "m1"' CODEXCFG) yq -i '.metadata.annotations.copy = strenv(COPY)' "$W/deployment.yaml"
+if [ "$(yq '.metadata.annotations.copy' "$W/deployment.yaml" | head -1)" != "cat > ~/.codex/config.toml <<'CODEXCFG'" ]; then bad "annotation copy: opener not stored"; fi
+expect "heredoc only in an annotation" --check 1
+has_line exact "$W/deployment.yaml: 0 Codex config.toml heredocs, want 1" || bad "heredoc only in an annotation: $out"
+
+# Use the tracked heredoc so a change to its format also exercises pod_fixture.
+baseline
+sed "s/^\([[:space:]]*model = \)\"[^\"]*\".*\$/\1\"x\" # pinned/" "$REPO_ROOT/apps/claude-telegram/deployment.yaml" >"$W/commented.yaml"
+pod_fixture "$W/commented.yaml" "$W/deployment.yaml"
+expect "model line with a trailing comment" --check 0
+sed -i '' 's/^\([[:space:]]*model = \)"m1"/\1"m2"/' "$W/deployment.yaml"
+grep -q '^[[:space:]]*model = "m2" # pinned$' "$W/deployment.yaml" || bad "drift with a trailing comment: the edit lost the comment"
+expect "drift with a trailing comment" --check 1
+has_line exact "pod Codex model m2 in $W/deployment.yaml differs from m1 in $W/codex-config.toml" ||
+  bad "drift with a trailing comment: $out"
+
+for c in config-missing deployment-missing config-unreadable config-not-utf8 deployment-unreadable deployment-not-yaml; do
+  baseline
+  case $c in
+    config-missing) rm "$W/codex-config.toml" && want="cannot read: $W/codex-config.toml" ;;
+    deployment-missing) rm "$W/deployment.yaml" && want="cannot read: $W/deployment.yaml" ;;
+    config-unreadable) chmod 200 "$W/codex-config.toml" && want="cannot read: $W/codex-config.toml" ;;
+    config-not-utf8) printf 'model = "\377"\n' >"$W/codex-config.toml" && want="cannot read: $W/codex-config.toml" ;;
+    deployment-unreadable) chmod 200 "$W/deployment.yaml" && want="cannot read: $W/deployment.yaml" ;;
+    deployment-not-yaml) printf 'a: [\n' >"$W/deployment.yaml" && want="cannot read: $W/deployment.yaml" ;;
+  esac
+  expect "model input $c" --check 2
+  has_line exact "$want" || bad "model input $c: no line 'sync-agents: $want' in: $out"
+done
+
+setup
+out=$("$SCRIPT" 2>&1)
+code=$?
+if [ "$code" -eq 2 ] && [ "$(printf '%s\n' "$out" | tail -1)" = "it was edited from, so --check can tell when the export needs another hand edit." ]; then
+  passed=$((passed + 1))
+else
+  bad "usage: exit $code, last line: $(printf '%s\n' "$out" | tail -1)"
+fi
+
+# A failure inside the model check is an internal error, not a finding.
+baseline
+printf '#!/bin/sh\nexit 1\n' >"$W/bin/python3"
+chmod +x "$W/bin/python3"
+expect "model check crashes" --check 70
+has_line exact "internal error: the Codex model check exited 1" || bad "model check crashes: $out"
 
 # An internal error leaves no staging folder.
 for mode in --check --update; do

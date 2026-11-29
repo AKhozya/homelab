@@ -56,9 +56,18 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
    - Flag skills with no invocation in >3 months for retirement review.
    - **Repo snapshot** (`agents/` in the homelab repo, a read-only copy of the published skills and rules). Run it in this review's task worktree, never in the main tree. If `scripts/sync-agents.sh` is absent, or the review is not running on the Mac, skip the step and say so in the report. Otherwise run `scripts/sync-agents.sh --check` and act on its exit code, or on the exit code of any `--update` a row below asks for:
 
-     | Exit of `--check` or `--update` | Action |
+     If `--check` or `--update` exits 1, resolve every finding:
+
+     | Finding | Action |
      |---|---|
-     | 1 | resolve every finding. For a list finding, update the allowlist in the repo, or the denylist in dotfiles and run `chezmoi-sync`. If an allowlisted skill or helper mentions a denylisted helper, choose one: edit the mention in dotfiles, or move the skill to the denylist. Run `chezmoi-sync` after either. Never allowlist the helper. The denylist holds it back from publication. Run `--update`. If the `CLAUDE.md` source changed, hand-edit `CLAUDE.global.md`. Repeat until `--check` exits 0. Then `git add -A agents` and commit through `/gitops-workflow`, with the Codex loop on `git diff --cached agents/` |
+     | a list finding | update the allowlist in the repo, or the denylist in dotfiles and run `chezmoi-sync` |
+     | an allowlisted skill or helper mentions a denylisted helper | edit the mention in dotfiles, or move the skill to the denylist. Run `chezmoi-sync` after either. Never allowlist the helper: the denylist holds it back from publication |
+     | drift in `agents/` | run `--update` |
+     | the `CLAUDE.md` source changed | run `--update`, then hand-edit `CLAUDE.global.md` |
+     | the pod Codex model differs from the Mac's | `--update` cannot fix it. Make the `model` line in the Codex `config.toml` heredoc of `apps/claude-telegram/deployment.yaml` match the Mac's `~/.codex/config.toml` |
+     | a model finding that names one file: not valid TOML, no top-level model, or a heredoc count or terminator | repair the file the finding names |
+
+     Repeat until `--check` exits 0. Then run `git add -A agents`. If you edited the deployment, also stage `apps/claude-telegram/deployment.yaml`. Then commit through `/gitops-workflow`, with the Codex loop on `git diff --cached`.
 
      If the exit code is 0, 2, 3, 4, 5 or 70, read reference-skill-review.md § `sync-agents.sh` exit codes other than 1.
      If exit 3 or 4 shows that `origin/main` contains a forbidden file or term, decide on a history rewrite before the next push.
