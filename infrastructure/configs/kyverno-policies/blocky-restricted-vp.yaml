@@ -1,0 +1,120 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: blocky-restricted
+  annotations:
+    policies.kyverno.io/title: Restricted controls for the blocky namespace
+    policies.kyverno.io/category: Pod Security Standards (Restricted)
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Pod Security restricted and baseline forbid hostPort, which Blocky needs for LAN DNS on
+      port 53. This policy enforces the restricted controls in the blocky namespace, ephemeral
+      containers included, with one exception for hostPort 53, so the namespace can relax its Pod
+      Security level to privileged.
+spec:
+  # If the two pod resources use separate resourceRules entries or the policy uses a
+  # namespaceSelector, Kyverno skips Deployment and CronJob rule generation. The policy therefore
+  # selects blocky through request.namespace in matchConditions.
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  matchConditions:
+    - name: blocky-only
+      expression: request.namespace == 'blocky'
+  variables:
+    - name: podContainers
+      expression: object.spec.containers + object.spec.?initContainers.orValue([])
+    - name: allContainers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([]) +
+        object.spec.?ephemeralContainers.orValue([])
+    - name: podSC
+      expression: object.spec.?securityContext.orValue({})
+  validations:
+    - message: "blocky-restricted: HostProcess is not allowed"
+      expression: >-
+        variables.podSC.?windowsOptions.?hostProcess.orValue(false) == false &&
+        variables.allContainers.all(c,
+        c.?securityContext.?windowsOptions.?hostProcess.orValue(false) == false)
+    - message: "blocky-restricted: host namespaces are not allowed"
+      expression: >-
+        object.spec.?hostNetwork.orValue(false) == false &&
+        object.spec.?hostPID.orValue(false) == false &&
+        object.spec.?hostIPC.orValue(false) == false
+    - message: "blocky-restricted: privileged containers are not allowed"
+      expression: >-
+        variables.allContainers.all(c, c.?securityContext.?privileged.orValue(false) == false)
+    - message: "blocky-restricted: every container must drop ALL capabilities"
+      expression: >-
+        variables.allContainers.all(c,
+        c.?securityContext.?capabilities.?drop.orValue([]).exists(x, x == 'ALL'))
+    - message: "blocky-restricted: a container may add only NET_BIND_SERVICE"
+      expression: >-
+        variables.allContainers.all(c,
+        c.?securityContext.?capabilities.?add.orValue([]).all(x, x == 'NET_BIND_SERVICE'))
+    - message: "blocky-restricted: only restricted volume types are allowed"
+      expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+        has(v.configMap) || has(v.csi) || has(v.downwardAPI) || has(v.emptyDir) ||
+        has(v.ephemeral) || has(v.persistentVolumeClaim) || has(v.projected) || has(v.secret))
+    - message: "blocky-restricted: the only allowed hostPort is 53"
+      expression: >-
+        variables.allContainers.all(c,
+        c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) in [0, 53]))
+    - message: "blocky-restricted: probes and lifecycle hooks must not set host"
+      expression: >-
+        variables.podContainers.all(c,
+        [c.?livenessProbe.orValue({}), c.?readinessProbe.orValue({}),
+        c.?startupProbe.orValue({}), c.?lifecycle.?postStart.orValue({}),
+        c.?lifecycle.?preStop.orValue({})].all(h,
+        h.?httpGet.?host.orValue('') == '' && h.?tcpSocket.?host.orValue('') == ''))
+    - message: "blocky-restricted: AppArmor must be RuntimeDefault or Localhost"
+      expression: >-
+        variables.podSC.?appArmorProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost'] &&
+        variables.allContainers.all(c,
+        c.?securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost']) &&
+        object.metadata.?annotations.orValue({}).all(k,
+        !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
+        object.metadata.annotations[k] == 'runtime/default' ||
+        object.metadata.annotations[k].startsWith('localhost/'))
+    - message: "blocky-restricted: SELinux type, user and role are restricted"
+      expression: >-
+        ([variables.podSC] + variables.allContainers.map(c, c.?securityContext.orValue({}))).all(s,
+        s.?seLinuxOptions.?type.orValue('') in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t'] &&
+        s.?seLinuxOptions.?user.orValue('') == '' && s.?seLinuxOptions.?role.orValue('') == '')
+    - message: "blocky-restricted: procMount must be Default"
+      expression: >-
+        variables.allContainers.all(c, c.?securityContext.?procMount.orValue('Default') == 'Default')
+    - message: "blocky-restricted: seccomp must be RuntimeDefault or Localhost"
+      expression: >-
+        variables.podSC.?seccompProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost'] &&
+        variables.allContainers.all(c,
+        c.?securityContext.?seccompProfile.?type.orValue(variables.podSC.?seccompProfile.?type.orValue(''))
+        in ['RuntimeDefault', 'Localhost'])
+    - message: "blocky-restricted: only safe sysctls are allowed"
+      expression: >-
+        variables.podSC.?sysctls.orValue([]).all(s, s.name in ['kernel.shm_rmid_forced',
+        'net.ipv4.ip_local_port_range', 'net.ipv4.ip_unprivileged_port_start',
+        'net.ipv4.tcp_syncookies', 'net.ipv4.ping_group_range', 'net.ipv4.ip_local_reserved_ports',
+        'net.ipv4.tcp_keepalive_time', 'net.ipv4.tcp_fin_timeout', 'net.ipv4.tcp_keepalive_intvl',
+        'net.ipv4.tcp_keepalive_probes', 'net.ipv4.tcp_rmem', 'net.ipv4.tcp_wmem',
+        'net.ipv4.tcp_slow_start_after_idle', 'net.ipv4.tcp_notsent_lowat'])
+    - message: "blocky-restricted: allowPrivilegeEscalation must be false"
+      expression: >-
+        variables.allContainers.all(c,
+        c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false)
+    - message: "blocky-restricted: containers must run as non-root"
+      # If the Pod sets runAsNonRoot: false, Pod Security rejects it even if every container sets true.
+      expression: >-
+        variables.podSC.?runAsNonRoot.orValue(true) == true &&
+        variables.allContainers.all(c,
+        c.?securityContext.?runAsNonRoot.orValue(variables.podSC.?runAsNonRoot.orValue(false)) == true)
+    - message: "blocky-restricted: runAsUser must not be 0"
+      expression: >-
+        variables.podSC.?runAsUser.orValue(1) != 0 &&
+        variables.allContainers.all(c, c.?securityContext.?runAsUser.orValue(1) != 0)
+  validationActions: [Deny]

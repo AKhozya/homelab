@@ -15,3 +15,4 @@ resources:
   - require-drop-all-capabilities-vp.yaml
   - require-networkpolicy-vp.yaml
   - require-readonly-rootfs-vp.yaml
+  - blocky-restricted-vp.yaml

@@ -33,7 +33,7 @@ flowchart TB
         subgraph PLAT["Platform"]
             TRAEFIK["Traefik ingress"]
             AUTH["Authentik SSO"]
-            KYV["Kyverno: 12 policies"]
+            KYV["Kyverno: 13 policies"]
             CERT["cert-manager"]
         end
         subgraph DATA["Databases"]
@@ -66,7 +66,7 @@ flowchart TB
 | Area | What it means here |
 |---|---|
 | Declarative | The repo describes the whole cluster. Flux fetches `main` every 5 minutes and puts back anything changed by hand. |
-| Admission policy | 12 Kyverno policies reject a workload that runs as root, escalates privileges, writes its root filesystem, skips seccomp (the kernel's system-call filter), uses the `:latest` tag or no tag, or sits in an app namespace without a NetworkPolicy. All 12 deny; none only warns. |
+| Admission policy | 13 Kyverno policies reject a workload that runs as root, escalates privileges, writes its root filesystem, skips seccomp (the kernel's system-call filter), uses the `:latest` tag or no tag, or sits in an app namespace without a NetworkPolicy. The 13th, `blocky-restricted`, enforces the restricted Pod Security controls in the `blocky` namespace. All 13 deny; none only warns. |
 | Network | Every app namespace has NetworkPolicies, and Kyverno rejects a workload in an app namespace without one. Each app's policy lists the connections it allows in and out. If NetworkPolicies select a pod for incoming or outgoing traffic, they block connections in that direction unless at least one policy allows them. Each Ingress has a matching NetworkPolicy rule. |
 | No inbound ports | Internet traffic comes in through a Cloudflare Tunnel, which the cluster opens from the inside. The home router forwards nothing. |
 | Databases and backups | Postgres runs a primary and a replica. Every night, jobs export Postgres, MySQL, CouchDB and the app volumes, and a 03:30 job copies the backups to a NAS. A [runbook](docs/disaster-recovery/README.md) covers a full restore. |
@@ -184,7 +184,7 @@ Flux deploys whatever reaches `main`. A check blocks a deploy only if a rule on 
 | Control | What it does |
 |---|---|
 | Pod Security Standards | Every namespace enforces a level, except `default`, `flux-system` and the three `kube-*` system namespaces: `restricted` where the workload allows it, `baseline` or `privileged` where it needs more. [Home Assistant](apps/home-assistant/PSS_EXCEPTION.md) and [Stirling-PDF](apps/stirling-pdf/PSS_EXCEPTION.md) have their exceptions written up. |
-| Kyverno | 12 policies, all `Deny`: non-root, read-only root filesystem, drop all capabilities, seccomp `RuntimeDefault`, resource limits, no `:latest` tag, a NetworkPolicy present, required labels, a non-default ServiceAccount, no host namespaces, no hostPath, no privilege escalation. |
+| Kyverno | 13 policies, all `Deny`: non-root, read-only root filesystem, drop all capabilities, seccomp `RuntimeDefault`, resource limits, no `:latest` tag, a NetworkPolicy present, required labels, a non-default ServiceAccount, no host namespaces, no hostPath, no privilege escalation, and the restricted controls in the `blocky` namespace. |
 | NetworkPolicies | Every app namespace has them. DNS egress comes from one shared component. |
 | SOPS and age | Every secret in the repo is encrypted. CI and a pre-commit hook check that. |
 | Cloudflare Tunnel | The only way in from the internet; no inbound ports. |
