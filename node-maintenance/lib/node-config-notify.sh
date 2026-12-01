@@ -89,11 +89,39 @@ fatal_stderr() {
     sed -E 's/"stderr_lines": *\["//; s/"$//; s/\\"/"/g'
 }
 
+# Comma-separated hosts that the recap counts as failed or unreachable. A rescued task prints a
+# `fatal:` line too (get-url-retry.yml's retries do), but the recap counts it as rescued.
+recap_failed_hosts() {
+  recap_rows | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^(failed|unreachable)=[1-9]/) { print $1; break } }' \
+    | sort -u \
+    | paste -sd, -
+}
+
+# If the recap names no failed host, every host with a fatal line counts. That happens if the run
+# ends before Ansible prints the recap.
 extract_failed_hosts() {
+  local hosts
+  hosts=$(recap_failed_hosts)
+  if [ -n "$hosts" ]; then
+    printf '%s\n' "$hosts"
+    return 0
+  fi
   grep -oE '^(fatal|failed): \[[^]]+\]' "$LOG" 2>/dev/null \
     | sed -E 's/^(fatal|failed): \[([^]]+)\]/\2/' \
     | sort -u \
     | paste -sd, -
+}
+
+# Line number of the last fatal line of a host in $1, or of any host if $1 is empty.
+# The Blocky play runs last, so the last fatal line overall can be a rescued download retry on the
+# CP that comes after a worker's real failure. A delegated task prints `[<host> -> <delegate>]`.
+last_fatal_line() {
+  grep -nE '^(fatal|failed): \[[^]]+\]' "$LOG" 2>/dev/null \
+    | awk -v hosts="$1" '
+        BEGIN { n = split(hosts, list, ","); for (i = 1; i <= n; i++) want[list[i]] = 1 }
+        { match($0, /\[[^]]+\]/); host = substr($0, RSTART + 1, RLENGTH - 2); sub(/ -> .*/, "", host)
+          if (hosts == "" || (host in want)) { split($0, f, ":"); line = f[1] } }
+        END { if (line != "") print line }'
 }
 
 # UTC ISO window from the log's first timestamp (the run start) to now, for
@@ -124,7 +152,7 @@ if [ "$RESULT" != "success" ] || [ "${FAILED:-0}" -gt 0 ]; then
     HOSTS_LINE="🎯 Failed on: <unattributed>  (controller: ${CTRL})"
   fi
 
-  LAST_FATAL=$(grep -nE '^(fatal|failed):' "$LOG" | tail -1 | cut -d: -f1 || true)
+  LAST_FATAL=$(last_fatal_line "$(recap_failed_hosts)")
   TASK_HDR=""
   FATAL_MSG=""
   if [ -n "${LAST_FATAL:-}" ]; then
@@ -151,7 +179,10 @@ if [ "$RESULT" != "success" ] || [ "${FAILED:-0}" -gt 0 ]; then
     printf '\n--- Failing TASK header ---\n%s\n' "${TASK_HDR:-(missing)}"
     printf '\n--- Parsed fatal (host / attempts / cmd / msg) ---\n'
     if [ -n "${LAST_FATAL:-}" ]; then extract_fatal_summary "$LAST_FATAL"; else echo "(no fatal line)"; fi
-    printf '\n--- Full fatal line(s) ---\n'
+    # Rescued download retries can fill the last three fatal lines, so print the selected one too.
+    printf '\n--- Selected fatal line ---\n'
+    if [ -n "${LAST_FATAL:-}" ]; then sed -n "${LAST_FATAL}p" "$LOG"; else echo "(no fatal line)"; fi
+    printf '\n--- Last fatal line(s), any host ---\n'
     grep -nE '^(fatal|failed):' "$LOG" | tail -3
     printf '\n--- Full PLAY RECAP ---\n'
     recap_body

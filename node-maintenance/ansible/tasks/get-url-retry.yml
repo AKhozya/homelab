@@ -1,0 +1,28 @@
+---
+# get_url with 3 retries, 5 s, 10 s and 20 s apart. GitHub sometimes answers a freshly signed release
+# download link with the non-standard status "618 jwt:expired". Each retry requests the github.com
+# URL again, which signs a new link. ansible-core's until/delay waits a fixed time, so this file
+# loops over the attempts instead.
+#
+# Required vars: get_url_retry_url, get_url_retry_dest, get_url_retry_checksum, get_url_retry_mode.
+# Optional: get_url_retry_base_delay (seconds before the first retry; each later retry doubles it),
+# get_url_retry_owner and get_url_retry_group (both root by default).
+
+- name: Reset the download state
+  ansible.builtin.set_fact:
+    _get_url_retry_done: false
+    _get_url_retry_error: ""
+
+# include_tasks evaluates a loop's items before it runs any included task, so a `when` on the
+# include cannot see an earlier attempt's success. Each attempt checks _get_url_retry_done itself.
+- name: "Download {{ get_url_retry_dest | basename }}"
+  ansible.builtin.include_tasks: get-url-attempt.yml
+  loop: "{{ range(4) | list }}"
+  loop_control:
+    loop_var: get_url_retry_index
+    label: "attempt {{ get_url_retry_index + 1 }}"
+
+- name: "Download failed after 4 attempts: {{ get_url_retry_dest | basename }}"
+  ansible.builtin.fail:
+    msg: "{{ _get_url_retry_error }}"
+  when: not _get_url_retry_done

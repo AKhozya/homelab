@@ -1,0 +1,33 @@
+---
+# One attempt of get-url-retry.yml. Include that file, not this one.
+
+- name: Try the download
+  when: not _get_url_retry_done
+  block:
+    # test-get-url-retry.sh reads the wait from this task name.
+    - name: "Wait before the retry (seconds): {{ _get_url_retry_wait }}"
+      ansible.builtin.wait_for:
+        timeout: "{{ _get_url_retry_wait }}"
+      vars:
+        _get_url_retry_wait: "{{ (get_url_retry_base_delay | default(5) | int) * 2 ** (get_url_retry_index - 1) if get_url_retry_index > 0 else 0 }}"
+      when: get_url_retry_index > 0
+      # If wait_for inherits check mode, it returns at once.
+      check_mode: false
+
+    - name: "Download {{ get_url_retry_dest | basename }}"
+      ansible.builtin.get_url:
+        url: "{{ get_url_retry_url }}"
+        dest: "{{ get_url_retry_dest }}"
+        checksum: "{{ get_url_retry_checksum }}"
+        owner: "{{ get_url_retry_owner | default('root') }}"
+        group: "{{ get_url_retry_group | default('root') }}"
+        mode: "{{ get_url_retry_mode }}"
+
+    - name: Record the success
+      ansible.builtin.set_fact:
+        _get_url_retry_done: true
+  rescue:
+    # If every attempt fails, get-url-retry.yml reports the last message.
+    - name: Record the failure
+      ansible.builtin.set_fact:
+        _get_url_retry_error: "{{ ansible_failed_result.msg | default('get_url failed without a message') }}"
