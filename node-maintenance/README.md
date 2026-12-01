@@ -39,7 +39,8 @@ nodes and applies these 15 roles in order:
 | Setting | Value |
 |---|---|
 | Log | `/var/log/node-maintenance/config-latest.log`. The unit rewrites it each run; its `ExecStopPost` copies each run to `config-archive/` and keeps the 50 newest. |
-| Telegram | a message if the run changed anything or failed; silent when nothing changed |
+| Telegram | If the run fails, Telegram sends a failure alert. If the run succeeds with changes, Telegram sends a change report. If the run succeeds with no changes, Telegram sends no message. A rescued download attempt alone does not trigger a failure alert |
+| Reading the log | read the `PLAY RECAP` first. If a host shows `failed=0`, `unreachable=0` and at least one rescue, check the task name above each of its `fatal:` lines. For that host, `Download <filename>` identifies an attempt that `tasks/get-url-retry.yml` retries |
 
 Run it by hand:
 
