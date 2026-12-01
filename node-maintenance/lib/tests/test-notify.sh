@@ -162,5 +162,49 @@ bash "$SCRIPT" exit-code >/dev/null 2>&1
 has "cmd list: bracket inside an argument kept" "cmd: sh -c [ -e /x ] && exit 3" "$NODE_CONFIG_DUMP"
 chk "cmd list: empty stderr_lines adds no stderr line" 0 "$(grep -c '^stderr:' "$NODE_CONFIG_DUMP" | tr -d ' ')"
 
+# --- a rescued retry after a real failure: the alert names the real failure ---
+# Both fatal lines are verbatim from the 2026-12-01 dumps. The Blocky play runs last, so its
+# rescued 618 retry (tasks/get-url-retry.yml) prints after immich-vm's unreachable line.
+: >"$MOCK_TG"
+{
+	echo "=== start: 2026-12-01T15:45:00+00:00 ==="
+	echo "TASK [Gathering Facts] ****"
+	cat "$HERE/fixtures/fatal-unreachable-immich-vm.txt"
+	for _ in 1 2 3; do
+		echo "TASK [blocky_fallback : Download blocky_v0.37.0_Linux_x86_64.tar.gz] ****"
+		cat "$HERE/fixtures/fatal-blocky-618.txt"
+		echo "TASK [blocky_fallback : Record the failure] ****"
+	done
+	echo "PLAY RECAP ****"
+	echo "gmk-k3s-control-plane      : ok=171  changed=0    unreachable=0    failed=0    skipped=32   rescued=3    ignored=0   "
+	echo "immich-vm                  : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   "
+	echo "worker-node                : ok=152  changed=0    unreachable=0    failed=0    skipped=27   rescued=0    ignored=0   "
+} >"$NODE_CONFIG_LOG"
+bash "$SCRIPT" exit-code >/dev/null 2>&1
+has "rescued retry: real host named" "Failed on: immich-vm " "$MOCK_TG"
+has "rescued retry: real task named" "TASK [Gathering Facts]" "$MOCK_TG"
+has "rescued retry: real msg" "Task failed: Data could not be sent to remote host" "$MOCK_TG"
+chk "rescued retry: the retry is not reported" 0 "$(grep -c 'jwt:expired' "$MOCK_TG" | tr -d ' ')"
+# The parsed msg stops at the first escaped quote, so only the raw line carries the whole message.
+# The dump's log tail also holds the line, so read only the selected-line section.
+chk "rescued retry: the dump's selected line is the whole real line" "$(cat "$HERE/fixtures/fatal-unreachable-immich-vm.txt")" \
+	"$(awk '/^--- Selected fatal line ---$/ { getline; print; exit }' "$NODE_CONFIG_DUMP")"
+
+# --- a delegated failure: `[<host> -> <delegate>]` still counts as that host's fatal line ---
+# The fixture is what ansible-core 2.22 prints for a failed task delegated to localhost.
+: >"$MOCK_TG"
+{
+	echo "TASK [probe : Fail on the controller] ****"
+	cat "$HERE/fixtures/fatal-delegated-worker-node.txt"
+	echo "TASK [blocky_fallback : Download blocky_v0.37.0_Linux_x86_64.tar.gz] ****"
+	cat "$HERE/fixtures/fatal-blocky-618.txt"
+	echo "PLAY RECAP ****"
+	echo "gmk-k3s-control-plane      : ok=171  changed=0    unreachable=0    failed=0    skipped=32   rescued=1    ignored=0   "
+	echo "worker-node                : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   "
+} >"$NODE_CONFIG_LOG"
+bash "$SCRIPT" exit-code >/dev/null 2>&1
+has "delegated: real task named" "TASK [probe : Fail on the controller]" "$MOCK_TG"
+chk "delegated: the retry is not reported" 0 "$(grep -c 'jwt:expired' "$MOCK_TG" | tr -d ' ')"
+
 echo "---- $pass passed, $fail failed ----"
 [ "$fail" -eq 0 ]

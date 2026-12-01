@@ -1,0 +1,1 @@
+fatal: [worker-node -> localhost]: FAILED! => {"changed": true, "cmd": ["/usr/bin/false"], "delta": "0:00:00.005377", "end": "2026-12-01 16:28:41.676722", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-12-01 16:28:41.671345", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
