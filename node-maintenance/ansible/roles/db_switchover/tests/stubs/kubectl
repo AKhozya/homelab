@@ -15,7 +15,16 @@
 # to $STUB_K/stall.pids as "<role> <pid>": cmd (this stub), timeout (its parent), child,
 # orphan. A stall creates stall.ready after its records.
 # A key with no .out, .rc or .stall file fails with status 1.
+# Keys: pods, nodes; for `-n databases exec <pod> -c <container> -- <cmd...>`: orc-<read> (any orc
+# pod; the read is raft-health, raft-leader, raft-state, cluster, audit, blocked or master),
+# sql<N> (main-mysql-mysql-<N>) and hap<N> (main-mysql-haproxy-<N>).
+# An exec runs <cmd...> here, as the pod would, with tests/stubs/pod first on PATH and every
+# "/etc/" in its argv rewritten to $STUB_K/pod/etc/, where the harness keeps the pod's secret
+# files. The fake in-pod commands check the credentials and print the .out file. If a .rc file
+# exists, its status replaces the in-pod command's. An .http file holds the HTTP status that the
+# fake curl answers with (tests/stubs/pod/curl).
 set -uo pipefail
+STUBS_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 stall() {
   local i=0
@@ -38,9 +47,45 @@ wait_file() {
   printf ' %s' "$@"
   printf '\n'
 } >>"$STUB_LOG"
+# One line per call with each argument quoted, so argument boundaries and newlines survive.
+{
+  printf '%q ' "$@"
+  printf '\n'
+} >>"$STUB_K/kubectl.argv"
 
+# exec_key ARGV...: the key of an exec call, or nothing.
+exec_key() {
+  local pod=$4 container=$6 last=${!#}
+  if [[ $1 != -n || $2 != databases || $3 != exec || $5 != -c || $7 != -- ]]; then return 0; fi
+  case $container:$pod in
+  orchestrator:main-mysql-orc-[0-9]*)
+    case $last in
+    /api/raft-health) echo orc-raft-health ;;
+    /api/raft-leader) echo orc-raft-leader ;;
+    /api/raft-state) echo orc-raft-state ;;
+    /api/cluster/alias/main-mysql.databases) echo orc-cluster ;;
+    /api/audit-recovery/alias/main-mysql.databases) echo orc-audit ;;
+    /api/blocked-recoveries) echo orc-blocked ;;
+    *) if [[ " $* " == *" -c which-cluster-master "* ]]; then echo orc-master; fi ;;
+    esac
+    ;;
+  mysql:main-mysql-mysql-[0-9]*) echo "sql${pod#main-mysql-mysql-}" ;;
+  haproxy:main-mysql-haproxy-[0-9]*) echo "hap${pod#main-mysql-haproxy-}" ;;
+  esac
+}
+
+is_exec=0
 case "$*" in
 "-n databases get pods -o json") key=pods ;;
+"get nodes -o json") key=nodes ;;
+"-n databases exec "*)
+  key=$(exec_key "$@")
+  is_exec=1
+  if [[ -z $key ]]; then
+    echo "stub kubectl: no key for: $*" >&2
+    exit 1
+  fi
+  ;;
 *)
   echo "stub kubectl: no key for: $*" >&2
   exit 1
@@ -97,8 +142,18 @@ if [[ -e $prefix.gate ]]; then
   wait_file "$STUB_K/orphan.wrote"
 fi
 if [[ -e $prefix.err ]]; then cat "$prefix.err" >&2; fi
-if [[ -e $prefix.out ]]; then cat "$prefix.out"; fi
 rc=0
+if ((is_exec)); then
+  if [[ -e $prefix.out ]]; then
+    shift 7
+    cmd=()
+    for a in "$@"; do cmd+=("${a//\/etc\//$STUB_K/pod/etc/}"); done
+    STUB_POD_OUT="$prefix.out" PATH="$STUBS_DIR/pod:$PATH" "${cmd[@]}"
+    rc=$?
+  fi
+elif [[ -e $prefix.out ]]; then
+  cat "$prefix.out"
+fi
 if [[ -e $prefix.rc ]]; then rc=$(<"$prefix.rc"); fi
 if [[ -e $prefix.post ]]; then sh -c "$(<"$prefix.post")"; fi
 exit "$rc"

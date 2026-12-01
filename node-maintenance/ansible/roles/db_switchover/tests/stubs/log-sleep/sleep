@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stub sleep for single tests. It must still sleep: t_poll_interval checks the elapsed time too.
+set -uo pipefail
+{
+  printf 'sleep'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_LOG"
+exec "$STUB_REAL_SLEEP" "$@"

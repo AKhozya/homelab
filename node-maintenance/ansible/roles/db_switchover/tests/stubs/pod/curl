@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Fake in-pod curl for the orchestrator API: requires `-s --fail -w '\n%{http_code}' -u
+# orchestrator:<secret> <url>` with the server's password, $STUB_ORC_PW, and a URL on
+# 127.0.0.1:3000; logs its argv to $STUB_K/pod-argv. The HTTP status is the content of
+# <the same prefix>.http, 200 if that file is absent. If the status is 400 or more, the fake prints
+# only the -w text and exits 22, as real curl does with --fail. Otherwise it prints $STUB_POD_OUT,
+# then the -w text, and exits 0.
+set -uo pipefail
+{
+  printf 'pod-curl'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_K/pod-argv"
+pw=$STUB_ORC_PW
+if (($# != 7)) || [[ $1 != -s || $2 != --fail || $3 != -w || $4 != '\n%{http_code}' || $5 != -u ||
+  $6 != "orchestrator:$pw" || $7 != http://127.0.0.1:3000/api/* ]]; then
+  printf '{"Code":"ERROR","Message":"Unauthorized"}'
+  exit 0
+fi
+status=200
+if [[ -e ${STUB_POD_OUT%.out}.http ]]; then status=$(<"${STUB_POD_OUT%.out}.http"); fi
+if ((status >= 400)); then
+  printf '\n%s' "$status"
+  exit 22
+fi
+cat "$STUB_POD_OUT"
+printf '\n%s' "$status"

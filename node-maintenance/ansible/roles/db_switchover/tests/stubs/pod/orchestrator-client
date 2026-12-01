@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Fake in-pod orchestrator-client: requires ORCHESTRATOR_AUTH_USER/PASSWORD from the server's
+# password, $STUB_ORC_PW, and `-c which-cluster-master -i main-mysql-mysql-0.main-mysql-mysql.databases:3306`;
+# logs its argv to $STUB_K/pod-argv and prints $STUB_POD_OUT.
+set -uo pipefail
+{
+  printf 'pod-orchestrator-client'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_K/pod-argv"
+pw=$STUB_ORC_PW
+if [[ ${ORCHESTRATOR_AUTH_USER:-} != orchestrator || ${ORCHESTRATOR_AUTH_PASSWORD:-} != "$pw" ]]; then
+  echo "orchestrator-client: 401 Unauthorized" >&2
+  exit 1
+fi
+if (($# != 4)) || [[ $1 != -c || $2 != which-cluster-master || $3 != -i ||
+  $4 != main-mysql-mysql-0.main-mysql-mysql.databases:3306 ]]; then
+  echo "orchestrator-client: unexpected arguments: $*" >&2
+  exit 1
+fi
+cat "$STUB_POD_OUT"

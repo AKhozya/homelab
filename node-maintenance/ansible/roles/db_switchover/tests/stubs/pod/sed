@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fake in-pod sed for the HAProxy list read: requires the exact program and config path; logs
+# its argv to $STUB_K/pod-argv and prints $STUB_POD_OUT.
+set -uo pipefail
+{
+  printf 'pod-sed'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_K/pod-argv"
+if (($# != 3)) || [[ $1 != -n || $2 != '/backend mysql-replicas/,/backend mysql-x/p' || $3 != "$STUB_K/pod/etc/haproxy/mysql/haproxy.cfg" ]]; then
+  echo "sed: unexpected arguments: $*" >&2
+  exit 1
+fi
+cat "$STUB_POD_OUT"
