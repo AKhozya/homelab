@@ -1,0 +1,1 @@
+fatal: [immich-vm]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Data could not be sent to remote host \"192.168.1.231\". Make sure this host can be reached over ssh: ssh: connect to host 192.168.1.231 port 65300: No route to host", "unreachable": true}
