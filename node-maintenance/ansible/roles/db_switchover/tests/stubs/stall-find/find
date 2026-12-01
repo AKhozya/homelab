@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stub find for killed_in_prune: the prune call (it has -mmin) logs "find <pid>" to
+# $STUB_K/stall.pids, creates find.stalled and waits until $STUB_K/release exists (at most
+# 120 s). Any other call runs the real find.
+set -uo pipefail
+for a in "$@"; do
+  if [[ $a == -mmin ]]; then
+    printf 'find %s\n' "$$" >>"$STUB_K/stall.pids"
+    : >"$STUB_K/find.stalled"
+    i=0
+    while [[ ! -e $STUB_K/release ]] && ((i++ < 1200)); do sleep 0.1; done
+    exit 0
+  fi
+done
+exec /usr/bin/find "$@"

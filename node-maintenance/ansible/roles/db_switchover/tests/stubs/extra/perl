@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stub perl for ms_perl_missing: behaves like a missing command.
+exit 127

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stub id: `id -u` prints $STUB_UID (default 0). The harness runs as a normal user.
+set -uo pipefail
+if [[ $* == -u ]]; then
+  printf '%s\n' "${STUB_UID:-0}"
+  exit 0
+fi
+echo "stub id: unsupported: $*" >&2
+exit 1

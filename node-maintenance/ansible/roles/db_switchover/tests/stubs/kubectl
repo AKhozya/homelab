@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Stub kubectl. Logs argv to $STUB_LOG, maps argv to a key, and answers call <n> of that key from
+# $STUB_K/<key>.<n>.* if any such file exists, else from $STUB_K/<key>.*:
+#   .out   stdout          .err   stderr
+#   .rc    exit status (default 0)
+#   .stall  stall until $STUB_K/release exists (at most 120 s). Content words: "ignore-term"
+#           ignores SIGTERM; "child" first starts a child that ignores SIGTERM, keeps stdout
+#           open and stalls the same way
+#   .orphan start a child that keeps stdout open, then answer. Content "late-writer": the child
+#           waits for $STUB_K/attempt2.started, writes 60000 bytes, then creates orphan.wrote;
+#           otherwise it stalls the same way
+#   .gate   create attempt2.started, wait up to 20 s for orphan.wrote, then answer
+#   .post   shell text to run after answering
+# If a wait_file wait expires, it creates $STUB_K/sync-failed; the stall loop has no such file. The stub logs the processes a test checks
+# to $STUB_K/stall.pids as "<role> <pid>": cmd (this stub), timeout (its parent), child,
+# orphan. A stall creates stall.ready after its records.
+# A key with no .out, .rc or .stall file fails with status 1.
+set -uo pipefail
+
+stall() {
+  local i=0
+  while [[ ! -e $STUB_K/release ]] && ((i++ < 1200)); do sleep 0.1; done
+}
+# wait_file FILE: waits up to 20 s for FILE; on expiry creates sync-failed and fails.
+wait_file() {
+  local i=0
+  while [[ ! -e $1 ]]; do
+    if ((i++ >= 200)); then
+      : >"$STUB_K/sync-failed"
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+{
+  printf 'kubectl'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_LOG"
+
+case "$*" in
+"-n databases get pods -o json") key=pods ;;
+*)
+  echo "stub kubectl: no key for: $*" >&2
+  exit 1
+  ;;
+esac
+
+count_file="$STUB_K/$key.count"
+n=0
+if [[ -f $count_file ]]; then n=$(<"$count_file"); fi
+n=$((n + 1))
+printf '%s\n' "$n" >"$count_file"
+
+prefix="$STUB_K/$key"
+for ext in out rc stall err orphan gate post; do
+  if [[ -e "$STUB_K/$key.$n.$ext" ]]; then
+    prefix="$STUB_K/$key.$n"
+    break
+  fi
+done
+
+if [[ ! -e $prefix.out && ! -e $prefix.rc && ! -e $prefix.stall ]]; then
+  echo "stub kubectl: no fixture for key $key call $n" >&2
+  exit 1
+fi
+if [[ -e $prefix.stall ]]; then
+  words=" $(<"$prefix.stall") "
+  if [[ $words == *" ignore-term "* ]]; then trap '' TERM; fi
+  if [[ $words == *" child "* ]]; then
+    (
+      trap '' TERM
+      stall
+    ) &
+    printf 'child %s\n' "$!" >>"$STUB_K/stall.pids"
+  fi
+  printf 'cmd %s\ntimeout %s\n' "$$" "$PPID" >>"$STUB_K/stall.pids"
+  : >"$STUB_K/stall.ready"
+  stall
+  exit 0
+fi
+if [[ -e $prefix.orphan ]]; then
+  if [[ $(<"$prefix.orphan") == late-writer ]]; then
+    (
+      if wait_file "$STUB_K/attempt2.started" && head -c 60000 /dev/zero | tr '\0' x; then
+        : >"$STUB_K/orphan.wrote"
+      fi
+    ) &
+  else
+    stall &
+  fi
+  printf 'orphan %s\n' "$!" >>"$STUB_K/stall.pids"
+fi
+if [[ -e $prefix.gate ]]; then
+  : >"$STUB_K/attempt2.started"
+  wait_file "$STUB_K/orphan.wrote"
+fi
+if [[ -e $prefix.err ]]; then cat "$prefix.err" >&2; fi
+if [[ -e $prefix.out ]]; then cat "$prefix.out"; fi
+rc=0
+if [[ -e $prefix.rc ]]; then rc=$(<"$prefix.rc"); fi
+if [[ -e $prefix.post ]]; then sh -c "$(<"$prefix.post")"; fi
+exit "$rc"

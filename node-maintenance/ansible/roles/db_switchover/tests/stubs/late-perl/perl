@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Stub perl for read_changed_after_check: runs the real perl ($STUB_REAL_PERL). If its last
+# argument is a read-attempt file (read.*), it then overwrites "placeholder13" in that file
+# with "immich-<NUL>vm<NUL><NUL><NUL>", as a child the read left behind could, and creates
+# $STUB_K/late-perl.wrote.
+set -uo pipefail
+"$STUB_REAL_PERL" "$@"
+rc=$?
+last=${!#}
+if [[ ${last##*/} == read.* && -f $last ]]; then
+  # shellcheck disable=SC2016 # Perl code
+  if "$STUB_REAL_PERL" -e 'open(my $f, "+<", $ARGV[0]) or exit 1; local $/; my $d = <$f>;
+      my $i = index($d, "placeholder13"); exit 1 if $i < 0;
+      seek($f, $i, 0); print $f "immich-\0vm\0\0\0"; close $f or exit 1' "$last"; then
+    : >"$STUB_K/late-perl.wrote"
+  fi
+fi
+exit "$rc"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stub systemctl: `show -p ActiveState --value <unit>` prints $STUB_PHASE1 or $STUB_PHASE2.
+# The value FAIL exits 1 with no output; EMPTY prints nothing and exits 0. STALL logs
+# "systemctl <pid>" to $STUB_K/stall.pids, creates systemctl.stalled and waits until
+# $STUB_K/release exists (at most 120 s).
+set -uo pipefail
+{
+  printf 'systemctl'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_LOG"
+
+case "$*" in
+"show -p ActiveState --value node-maintenance-phase1") state=${STUB_PHASE1:-inactive} ;;
+"show -p ActiveState --value node-maintenance-phase2") state=${STUB_PHASE2:-inactive} ;;
+*)
+  echo "stub systemctl: unsupported: $*" >&2
+  exit 1
+  ;;
+esac
+case $state in
+FAIL) exit 1 ;;
+EMPTY) exit 0 ;;
+STALL)
+  printf 'systemctl %s\n' "$$" >>"$STUB_K/stall.pids"
+  : >"$STUB_K/systemctl.stalled"
+  i=0
+  while [[ ! -e $STUB_K/release ]] && ((i++ < 1200)); do sleep 0.1; done
+  ;;
+*) printf '%s\n' "$state" ;;
+esac
