@@ -18,6 +18,36 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-02 — NAS pool outage and SSD cache reattachment
+
+| When | Observed | Source |
+|---|---|---|
+| 2026-11-26 23:20Z | immich-vm NotReady. Its disk is on Pool 1 | cluster monitoring |
+| 2026-11-27 03:31Z | the nightly backup copy to the NAS fails | `backup-replication` Job |
+| 2026-11-27 | Pool 1 shows "A filesystem error was detected. The storage pool is temporarily inaccessible." All six HDDs and both cache SSDs show Normal. The operator runs the UI repair three times and reboots after each attempt. Pool 1 stays inaccessible | operator, ZettOS UI |
+| 2026-12-01 | Zettlab restores the pool through Remote Assistance, without a reboot. Their scrub of the ~335 GB filesystem finds no errors | Zettlab email |
+
+| Cause, as Zettlab reported it | Detail |
+|---|---|
+| a cache SSD hung | the controller of Samsung 990 PRO `S7HDNS0YA10286R` stopped responding on 2026-11-26 and 2026-11-29. After a power cycle, it responded again. SMART was clean, with 0 media errors |
+| a ZettOS storage-service defect | the service turned the SSD drop-out, the restarts and the cache removal into a pool outage, although the cache is a mirror of two SSDs. Zettlab says the fix comes in the next ZettOS release, and advises no cache until then |
+
+| Change on 2026-12-02 | Where |
+|---|---|
+| both 990 PROs run firmware 8B2QJXD7 (was 5B2QJXD7). After the next reboot, `/sys/class/nvme/*/firmware_rev` showed it | the operator ran Samsung's `fumagician` from the official ISO on the NAS with sudo |
+| a read-write SSD cache again: bcache writeback over an md RAID 1 of both 990 PROs. The operator chose this against Zettlab's advice | ZettOS UI, Storage → SSD cache |
+| `writeback_percent` 10 → 1 and `writeback_rate_minimum` 8 → 8192 sectors/s. The dirty-data target drops from 93.1 GB to 9.3 GB, and the lowest requested flush rate rises from 4 KiB/s to 4 MiB/s | [`scripts/nas/bcache-writeback-tune/`](../scripts/nas/bcache-writeback-tune/README.md): a NAS timer that sets both values 2 minutes after boot and every 5 minutes. If you set `writeback_percent` by hand, stop the timer first, or it sets the value back |
+
+| Learned | Detail |
+|---|---|
+| the cache removal on 2026-12-02 stalled at the defaults | the operator saw the UI stop at 14%. 1.1 GB was unwritten, and `writeback_rate_debug` showed a rate of 4.0k/sec against a 93.1 GB target: about 3 days for 1.1 GB. With `writeback_percent` at 0, the 1.1 GB flushed in 45 s, and ZettOS detached the cache 30 s later |
+| the target is not a cap | if writes arrive faster than the flush, more than 9.3 GB can wait on the SSDs. If dirty data remains, bcache needs the cache to run the pool. If one SSD fails, the mirror still holds the data |
+| adding a read-write cache starts a full sync of the new mirror | about 80 minutes at ~200 MB/s for 1 TB. A reboot resumes it from where it stopped |
+| `fumagician` runs `unzip`, which ZettOS does not have | the first run logged `sh: 1: unzip: not found` and still exited 0. With a link `unzip` → `/usr/bin/busybox` early in `PATH`, the second run logged no error and the new firmware loaded |
+| the NAS powers itself back on after a shutdown | `systemctl poweroff` and `systemctl halt` both ended in a boot, the halt within 5–10 s. The ZettOS UI's shutdown sometimes does the same. The hardware watchdog's timeout (`zettlab_watchdog`) does not explain it: with the timeout raised to 300 s, the NAS still came back within 10 s. To move the NAS, power it off and unplug it as soon as its lights and fans go off |
+
+After each ZettOS update, run the check in [`scripts/nas/bcache-writeback-tune/README.md`](../scripts/nas/bcache-writeback-tune/README.md). `nas_watch` cannot see the timer, because the probe does not log in.
+
 ### 2026-11-29 — MySQL failover: orchestrator back on the operator's account
 
 From ps-operator 1.3.0 (merged 2026-10-29), MySQL lost its writable primary after a rolling reboot. The 2026-11-28 outage lasted about 18 hours. On 2026-11-29 the reboot for the UEFI dbx update reproduced it. The cause:
