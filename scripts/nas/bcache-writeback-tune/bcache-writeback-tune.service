@@ -1,0 +1,6 @@
+[Unit]
+Description=Re-apply bcache writeback tuning (homelab)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /etc/homelab/bcache-writeback-tune.sh
