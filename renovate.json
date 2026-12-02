@@ -39,6 +39,14 @@
       "matchStrings": ["blocky_fallback_version:\\s*(?<currentValue>v\\S+)"],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "0xERR0R/blocky"
+    },
+    {
+      "customType": "regex",
+      "description": "vmalert-tool for the CI alert rule tests ships in each vmalert release",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  VMUTILS_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n"],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "victoriametrics/vmalert"
     }
   ],
   "commitMessagePrefix": "chore(deps): ",
@@ -202,6 +210,12 @@
       "description": "The CP DNS fallback takes a Blocky release only after 7 days. Best effort: release age does not prove the cluster ran it",
       "matchDepNames": ["0xERR0R/blocky"],
       "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. If the PR changes VMUTILS_VERSION, it must also update VMUTILS_SHA256 in validate.yaml. An operator chart bump does not move these images",
+      "groupName": "VictoriaMetrics components",
+      "matchPackageNames": ["victoriametrics/victoria-metrics", "victoriametrics/vmalert", "victoriametrics/vmagent"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
     }
   ],
   "timezone": "Europe/London",
@@ -210,6 +224,7 @@
     "docs/**",
     "node-maintenance/ansible/requirements.yml",
     "agents/**",
+    "monitoring/tests/**",
     "README.md",
     "clusters/flux-system/gotk-components.yaml"
   ]
