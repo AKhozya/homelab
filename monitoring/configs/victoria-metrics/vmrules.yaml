@@ -505,8 +505,11 @@ spec:
     #   pod!~"alloy-.*"  alloy reads the host journal through a hostPath, so most of its working set
     #                    is page cache, and raising the limit only raises the cache. AlloyMemoryNearLimit
     #                    watches its RSS instead.
+    #   container!="vmsingle"  clean mapped data-file pages fill vmsingle's working set, and the
+    #                    kernel can reclaim them. The VMSingleMemory* rules below watch its RSS,
+    #                    which holds its heap caches, and its memory stalls.
     - alert: ContainerMemoryNearLimit
-      expr: (container_memory_working_set_bytes{image!="",pod!~"alloy-.*"} / container_spec_memory_limit_bytes) * 100 > 80 and container_spec_memory_limit_bytes > 0
+      expr: (container_memory_working_set_bytes{image!="",pod!~"alloy-.*",container!="vmsingle"} / container_spec_memory_limit_bytes) * 100 > 80 and container_spec_memory_limit_bytes > 0
       for: 15m
       labels:
         severity: warning
@@ -520,7 +523,7 @@ spec:
 
     # Same filters as ContainerMemoryNearLimit.
     - alert: ContainerMemoryCritical
-      expr: (container_memory_working_set_bytes{image!="",pod!~"alloy-.*"} / container_spec_memory_limit_bytes) * 100 > 95 and container_spec_memory_limit_bytes > 0
+      expr: (container_memory_working_set_bytes{image!="",pod!~"alloy-.*",container!="vmsingle"} / container_spec_memory_limit_bytes) * 100 > 95 and container_spec_memory_limit_bytes > 0
       for: 2m
       labels:
         severity: critical
@@ -537,6 +540,38 @@ spec:
       annotations:
         summary: "Alloy {{ $labels.namespace }}/{{ $labels.pod }} RSS near memory limit"
         description: "Alloy RSS is {{ printf \"%.1f\" $value }}% of its memory limit. RSS excludes page cache."
+
+    - alert: VMSingleMemoryNearLimit
+      expr: (container_memory_rss{container="vmsingle",image!=""} / container_spec_memory_limit_bytes) * 100 > 80 and container_spec_memory_limit_bytes > 0
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: "vmsingle {{ $labels.namespace }}/{{ $labels.pod }} RSS near memory limit"
+        description: "vmsingle RSS is {{ printf \"%.1f\" $value }}% of its memory limit. RSS excludes page cache."
+
+    - alert: VMSingleMemoryCritical
+      expr: (container_memory_rss{container="vmsingle",image!=""} / container_spec_memory_limit_bytes) * 100 > 95 and container_spec_memory_limit_bytes > 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "vmsingle {{ $labels.namespace }}/{{ $labels.pod }} RSS critically close to memory limit"
+        description: "vmsingle RSS is {{ printf \"%.1f\" $value }}% of its memory limit. It has stayed above 95% for 2 minutes."
+
+    # A high working set alone is normal for vmsingle. If its tasks stall during reclaim or
+    # writeback, the stall rate shows real memory pressure.
+    - alert: VMSingleMemoryPressure
+      expr: |
+        (container_memory_working_set_bytes{container="vmsingle",image!=""} / container_spec_memory_limit_bytes) * 100 > 95
+          and container_spec_memory_limit_bytes > 0
+          and rate(container_pressure_memory_waiting_seconds_total{container="vmsingle",image!=""}[5m]) > 0.1
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "vmsingle {{ $labels.namespace }}/{{ $labels.pod }} stalls on memory near its memory limit"
+        description: "vmsingle working set is {{ printf \"%.1f\" $value }}% of its memory limit. Its tasks waited on memory for over 10% of the last 5 minutes."
 
     - alert: PodImagePullError
       expr: kube_pod_container_status_waiting_reason{reason=~"ImagePullBackOff|ErrImagePull"} > 0

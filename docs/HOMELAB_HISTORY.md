@@ -18,6 +18,30 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-02 — vmsingle memory alerts use RSS, and pair a high working set with memory stalls
+
+`ContainerMemoryNearLimit` fired for `vmsingle`. Its working set was 86% of the 1500Mi limit, but the process was not short of memory. vmsingle memory-maps its data files, and the cgroup charges the mapped pages to the container. Clean mapped pages count in the working set, so it grows with the store. The kernel can reclaim those pages.
+
+| Measurement, vmsingle on worker-node-2 | Value |
+|---|---|
+| Working set | 1290 MiB, 86% of the limit |
+| Anonymous memory (`memory.stat`) | 752 MiB |
+| Mapped file pages / dirty file pages (`memory.stat`) | 448 MiB / 56 KiB |
+| `memory.events`: times at the limit / OOM kills | 253 / 0 |
+| File refaults in 3 days | about 36 MiB |
+| Daily peak of `container_memory_rss`, last 30 days | 662–844 MiB, no upward trend |
+| Peak rate of `container_pressure_memory_waiting_seconds_total`, last 30 days | 0.003% |
+
+The two working-set rules now skip `container="vmsingle"`. Three rules replace them, the way `AlloyMemoryNearLimit` already replaces them for alloy:
+
+| Alert | Fires if | For | Severity |
+|---|---|---|---|
+| `VMSingleMemoryNearLimit` | RSS > 80% of the limit | 15m | warning |
+| `VMSingleMemoryCritical` | RSS > 95% of the limit | 2m | critical |
+| `VMSingleMemoryPressure` | working set > 95% of the limit and memory stall rate > 10% | 2m | critical |
+
+`monitoring/tests/vmalert/container-memory-vmsingle.yaml` covers each rule, its `for` boundary and the exclusion.
+
 ### 2026-12-02 — `CPUThrottlingHigh` ignores near-idle containers
 
 The alert `CPUThrottlingHigh` fired for the `redis-exporter` sidecar in `redis-replication-0`. The rule divides throttled CFS periods by the periods in which the container was runnable, so a near-idle container has a small denominator.
