@@ -18,6 +18,36 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-02 — `CPUThrottlingHigh` ignores near-idle containers
+
+The alert `CPUThrottlingHigh` fired for the `redis-exporter` sidecar in `redis-replication-0`. The rule divides throttled CFS periods by the periods in which the container was runnable, so a near-idle container has a small denominator.
+
+| Measurement, `redis-exporter` | Value |
+|---|---|
+| CPU use against the 300m limit | 0.5m |
+| Runnable periods per 5 minutes | 13–20 |
+| Ratio while the alert fired | 33% |
+| Sample 5-minute window | 3 throttled of 13 runnable, 0.17 s throttled |
+
+| Change | Reason |
+|---|---|
+| The rule also requires more than 100 runnable periods in the 5-minute window | it drops near-idle containers |
+| `redis-exporter` CPU limit 300m → 500m | a 300m limit allows 30 ms of CPU per 100 ms period. A multi-threaded scrape burst can use more than that within one period |
+
+Four 7-day queries cover the 28 days that end on 2026-12-02. Each asks whether the new expression matched at any 5-minute evaluation. The period counts come from separate queries: a 30-day minimum and maximum for `main-postgres`, and 7-day per-pod maxima for the others.
+
+| Workload | Runnable periods per 5 minutes while above 25% | Matched in 28 days? |
+|---|---|---|
+| `main-postgres` | 886–3186 | yes |
+| `uptime-kuma/setup` | 873 | yes |
+| `redis-exporter` | 13–20 | no |
+| `immich/heal` | 1–4 | no |
+| `config-reloader` | 0–19 | no |
+
+Trade-off: the guard measures activity, not harm. If a low-traffic container throttles on half of 40 runnable periods, it no longer alerts.
+
+The CR change rolls the `redis-replication` StatefulSet, highest ordinal first. If the roles at rollout match those on 2026-12-02, the replica (`-1`) restarts before the master (`-0`). If the master stays down long enough for Sentinel to mark it down, Sentinel can promote the replica.
+
 ### 2026-11-29 — MySQL failover: orchestrator back on the operator's account
 
 From ps-operator 1.3.0 (merged 2026-10-29), MySQL lost its writable primary after a rolling reboot. The 2026-11-28 outage lasted about 18 hours. On 2026-11-29 the reboot for the UEFI dbx update reproduced it. The cause:
