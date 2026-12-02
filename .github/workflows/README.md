@@ -26,10 +26,10 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | `yamllint` | YAML syntax and style | `yamllint .` |
 | `shellcheck` | shell scripts across the repo | inline |
 | `node-script-tests` | offline tests for the node-maintenance scripts and the Cloudflare route sync | the `test-*.sh` scripts under `node-maintenance/**/tests/`; `python3 -m unittest` in `infrastructure/configs/cloudflare/route-sync/tests/` |
-| `alert-rule-tests` | vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against the groups of every VMRule in git | `scripts/ci/vmalert-rule-tests.sh` |
+| `alert-rule-tests` | The `vmsingle`, `vmalert` and `vmagent` image tags match `VMUTILS_VERSION`. The vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against every VMRule group in git | `scripts/ci/vm-version-check.sh`, `scripts/ci/vmalert-rule-tests.sh` |
 | `sops-check` | every Secret manifest is SOPS-encrypted | `scripts/ci/check-sops-encrypted.sh` |
 | `init-resources` | every init container sets resource limits | `scripts/ci/check-init-resources.sh` |
-| `image-pin` | every image is pinned to `major.minor.patch`; the script holds a small allowlist | `scripts/ci/image-pin-audit.sh` |
+| `image-pin` | A tag needs a numeric `major.minor.patch`, with an optional `v` prefix and an optional suffix such as `-alpine`. Two-part tags pass only for `postgres` and `postgresql`. Workload image strings and image-volume references pass with `@sha256:`. In HelmRelease values, the script checks a map that has `imageTag`, or has `tag` and either sits under a key ending in `image` (case-insensitive) or has `repository`. If such a map or an operator CR `image` map supplies a valid `sha256` digest, the script skips the tag check | `scripts/ci/image-pin-audit.sh` |
 | `kubeconform` | manifest schemas in all seven Kustomize roots | inline |
 | `homelab-analysis-drift` | key numbers in `docs/HOMELAB_ANALYSIS.md` still match the repo; warn-only (`continue-on-error: true`) | inline |
 | `helm-render` | every HelmRelease chart renders at its pinned version; kubeconform checks only the HelmRelease resource, not the chart's templates | `scripts/ci/helm-render-check.sh` |

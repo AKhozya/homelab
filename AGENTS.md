@@ -27,7 +27,7 @@ Read cluster state with `kubectl` (+ `jq`); the API is reachable directly from a
   | the one-shot DR restore Jobs | during a restore; never committed, deleted after use | if committed, Flux would re-run a destructive restore every reconcile |
   | `kubectl apply -k infrastructure/coredns/` | if the cluster is fresh, before `flux bootstrap` | Flux's controllers need that DNS to fetch the repo; Flux adopts the objects on its first reconcile |
 
-- **Pin all images** `major.minor.patch-variant`. Floating tags drift silently. Kyverno catches only `:latest`/no-tag. Helm chart-default images (no tag in values) count as pinned via the pinned chart version — don't mirror them into values (renovate-blind bare tags skew on chart bumps).
+- **Pin all images** `major.minor.patch-variant`. Floating tags drift silently. Kyverno catches only `:latest`/no-tag. Helm chart-default images (no tag in values) count as pinned via the pinned chart version — don't mirror them into values (renovate-blind bare tags skew on chart bumps). Exception: the VictoriaMetrics CRs `vmsingle`, `vmalert` and `vmagent` pin `spec.image.tag`, and each tag must equal `VMUTILS_VERSION` in `validate.yaml` (CI checks it). An operator chart bump does not move these images.
 - **DB username = app name.** No direct SQL drops, no force-delete DB pods. Use CRDs (CNPG/Percona) + `kubectl rollout restart`, with two exceptions:
 
   | Workload | Restart by | Why not `rollout restart` |

@@ -4,6 +4,13 @@ metadata:
   name: vmalert
   namespace: monitoring
 spec:
+  # vmsingle, vmalert and vmagent pin one version, and VMUTILS_VERSION in validate.yaml must
+  # equal it (scripts/ci/vm-version-check.sh). If spec.image.tag is absent, the operator selects
+  # its default.
+  image:
+    repository: victoriametrics/vmalert
+    tag: v1.157.0
+    pullPolicy: IfNotPresent
   priorityClassName: homelab-critical
   datasource:
     url: "http://vmsingle-vmsingle.monitoring.svc:8429"

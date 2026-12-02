@@ -12,7 +12,9 @@
 # the container pass could not see: the loki gateway tag drifted a patch behind the same
 # image elsewhere in the repo, and redis-operator's `imageTag` froze the operator on v0.24.0
 # while its chart moved to 0.25.0. Chart-default images (no tag in values) are pinned by the
-# pinned chart version and are correctly invisible here.
+# pinned chart version and are correctly invisible here. An operator CR can give `image` as a
+# map (`repository`, `tag`, `digest`), as the VictoriaMetrics CRs do. The audit checks a
+# Kubernetes image volume's `image.reference` as an image string.
 # SOPS-encrypted files are skipped (no image fields, and decryption is out of band).
 #
 # A ref PASSES if: tag matches ^v?MAJOR.MINOR.PATCH(-variant)? (e.g. 1.2.3, v1.0.46,
@@ -75,7 +77,14 @@ while IFS= read -r -d '' file; do
   # ephemeralContainers[], CronJob jobTemplate nesting and bare Pods. Excluding HelmRelease
   # docs drops values.image false positives; the second pass checks those.
   # A yq error fails the file. Ignoring a yq error would let an unchecked file pass.
-  if ! imgs=$(yq ea 'select(tag == "!!map") | select(.kind != "HelmRelease") | .. | select(tag == "!!map" and has("image")) | .image' "$file") ||
+  # `|` separates the CR map fields: unlike tab, it is not IFS whitespace, so an empty field
+  # keeps its column.
+  # The string queries emit only `!!str` values and no document separators (`-N`), so a
+  # quoted "null" or "---" reaches the tag check as an image name. `explode` resolves YAML
+  # aliases first: an `image: *anchor` is an alias node, which the type filter would drop.
+  if ! imgs=$(yq ea -N 'explode(.) | select(tag == "!!map") | select(.kind != "HelmRelease") | .. | select(tag == "!!map" and has("image")) | .image | select(tag == "!!str")' "$file") ||
+    ! refs=$(yq ea -N 'explode(.) | select(tag == "!!map") | select(.kind != "HelmRelease") | .. | select(tag == "!!map" and has("image")) | .image | select(tag == "!!map") | select(has("reference")) | .reference | select(tag == "!!str")' "$file") ||
+    ! crmaps=$(yq ea 'explode(.) | select(tag == "!!map") | select(.kind != "HelmRelease") | .. | select(tag == "!!map" and has("image")) | .image | select(tag == "!!map") | [(.repository // "" | tostring), (.tag // "" | tostring), (.digest // "" | tostring)] | join("|")' "$file") ||
     ! vals=$(yq ea 'select(tag == "!!map") | select(.kind == "HelmRelease") | .spec.values | .. | select(tag == "!!map") | select((has("tag") and (((path[-1] | tostring | downcase) | test("image$")) or has("repository"))) or has("imageTag")) | [(.repository // "NONE"), (.tag // .imageTag), (.digest // "NONE")] | @tsv' "$file"); then
     echo "FAIL: $file  (yq could not parse the file)"
     found=1
@@ -83,9 +92,7 @@ while IFS= read -r -d '' file; do
   fi
 
   while IFS= read -r img; do
-    # Skip blanks, nulls, and yq's `---` inter-document separators (emitted by `ea`
-    # between matches in a multi-doc file, e.g. gotk-components.yaml).
-    [[ -z "$img" || "$img" == "null" || "$img" == "---" ]] && continue
+    [[ -z "$img" ]] && continue
 
     if [[ "$img" == *"@sha256:"* ]]; then
       continue
@@ -108,7 +115,27 @@ while IFS= read -r -d '' file; do
     fi
 
     check_tag "$file" "$img" "$name_no_tag" "$tag"
-  done <<<"$imgs"
+  done < <(printf '%s\n%s\n' "$imgs" "$refs")
+
+  # If an operator map gives a digest, the audit requires sha256 and ignores the tag. If it gives
+  # neither, the operator supplies its default image, which the pinned operator chart fixes.
+  while IFS='|' read -r crepo ctag cdigest; do
+    if [[ -n "$cdigest" ]]; then
+      if [[ "$cdigest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        continue
+      fi
+      echo "FAIL: $file  image digest '$cdigest'  (not a sha256 digest)"
+      found=1
+      continue
+    fi
+    [[ -z "$ctag" ]] && continue
+    if [[ -z "$crepo" ]]; then
+      echo "FAIL: $file  image tag '$ctag'  (no repository — Renovate cannot resolve a bare tag)"
+      found=1
+      continue
+    fi
+    check_tag "$file" "$crepo:$ctag" "$crepo" "$ctag"
+  done <<<"$crmaps"
 
   # HelmRelease values pass. An image override is a map carrying `tag` that either sits
   # under a key ending in `image` (`image`, `initImage`) or carries `repository`, or any

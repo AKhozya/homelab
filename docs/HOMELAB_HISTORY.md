@@ -18,6 +18,39 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-02 — Pin the VictoriaMetrics components to the CI rule-test tool
+
+CI ran the alert rule tests with vmalert-tool v1.155.0 while the cluster ran v1.157.0. The VictoriaMetrics operator chose the component version, and nothing moved `VMUTILS_VERSION` in `validate.yaml`. Source for the cluster column: the creation times and images of the `vmalert-vmalert` ReplicaSets.
+
+| Date | Event | vmalert in the cluster | CI |
+|---|---|---|---|
+| 2026-10-28 | operator chart 0.68.2 | v1.155.0 | none |
+| 2026-11-19 | rule tests added (`34fa6e68`) | v1.155.0 | v1.155.0 |
+| 2026-11-27 | operator chart 0.69.0 (`c7d7021e`) | v1.157.0 | v1.155.0 |
+
+vmalert-tool embeds vmalert's rule engine and vmsingle's query engine, so both must match it.
+
+| Part | Now |
+|---|---|
+| `vmsingle`, `vmalert`, `vmagent` CRs | pin `spec.image` at v1.157.0, the version the operator already ran |
+| `VMUTILS_VERSION` | v1.157.0; the checksum matches the release's `_checksums.txt` |
+| `scripts/ci/vm-version-check.sh` | fails `alert-rule-tests` if a CR tag differs from `VMUTILS_VERSION` |
+| `scripts/ci/image-pin-audit.sh` | checks an operator CR `image` map as `repository:tag`, and a sha256 `digest` in it. It also checks image-volume `reference` values, resolves YAML aliases first, and fails a quoted `"null"` image as untagged |
+| Renovate `helm-values` manager | reads the three CR tags |
+| Renovate regex manager | reads `VMUTILS_VERSION` as `victoriametrics/vmalert` |
+| Renovate package rule | groups all four in `renovate/victoriametrics-components`; allows only `vX.Y.Z` |
+| Renovate `ignorePaths` | adds `monitoring/tests/**`, because `helm-values` read image strings in the rule-test fixtures |
+| `AGENTS.md` | the chart-default image rule names this exception |
+
+A local Renovate 45.12.1 lookup ran on a copy with all four pins at v1.156.0:
+
+| Configuration | Proposed branches |
+|---|---|
+| with the package rule | one, `renovate/victoriametrics-components`, v1.157.0 for all four |
+| without the package rule | three, one per image |
+
+If `VMUTILS_VERSION` changes, CI requires the matching archive checksum, which Renovate cannot write. An operator chart bump no longer moves these images.
+
 ### 2026-12-02 — vmsingle memory alerts use RSS, and pair a high working set with memory stalls
 
 `ContainerMemoryNearLimit` fired for `vmsingle`. Its working set was 86% of the 1500Mi limit, but the process was not short of memory. vmsingle memory-maps its data files, and the cgroup charges the mapped pages to the container. Clean mapped pages count in the working set, so it grows with the store. The kernel can reclaim those pages.
