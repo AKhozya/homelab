@@ -48,6 +48,17 @@ Trade-off: the guard measures activity, not harm. If a low-traffic container thr
 
 The CR change rolls the `redis-replication` StatefulSet, highest ordinal first. If the roles at rollout match those on 2026-12-02, the replica (`-1`) restarts before the master (`-0`). If the master stays down long enough for Sentinel to mark it down, Sentinel can promote the replica.
 
+During the rollout of `0f4fe0bf` on 2026-12-02, `redis-replication-1` becomes master:
+
+| Time (UTC) | Observed | Source |
+|---|---|---|
+| 19:22:36–19:23:41 | Redis rejects Immich write attempts: about 11,100 `READONLY You can't write against a read only replica` errors | `kubectl logs deploy/immich-server` |
+| 19:23:41 and before | 3 `ECONNREFUSED` to `10.43.191.88:6379`, the ClusterIP of `redis-replication-master` | Immich logs, `kubectl get svc` |
+| 19:23:42.999–19:23:44.011 | the sentinels mark the old master (`redis-replication-0`) objectively down, at quorum 2/2, then 3/2 | sentinel logs |
+| 19:26:52–19:36:52 | no `READONLY` or `ECONNREFUSED` lines in Immich logs | `kubectl logs --since=10m` |
+| 19:36 | the only endpoint of `redis-replication-master` is `redis-replication-1`, which has the label `redis-role=master` | pod label, Service endpoints |
+| 19:35 | the `immich-server` pod is 129 minutes old and has 0 restarts | `kubectl get pods` |
+
 ### 2026-12-02 — NAS pool outage and SSD cache reattachment
 
 | When | Observed | Source |
