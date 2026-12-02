@@ -1567,6 +1567,8 @@ spec:
       # No metrics_path matcher: the VictoriaMetrics operator does not add that label, so upstream's
       # matcher selects nothing. `job` alone identifies the kubelet-cadvisor scrape. metrics_path stays
       # in the `sum without` lists, where an absent label changes nothing.
+      # The `> 100` periods guard drops near-idle containers. If a container has 13 runnable periods per 5m,
+      # 4 throttled periods exceed 25%. The guard can hide a low-traffic container that throttles.
       - alert: CPUThrottlingHigh
         expr: |
           sum without (id, metrics_path, name, image, endpoint, job, node) (
@@ -1581,6 +1583,13 @@ spec:
             )
           )
           > ( 25 / 100 )
+          and on (cluster, namespace, pod, container, instance)
+          sum without (id, metrics_path, name, image, endpoint, job, node) (
+            topk by (cluster, namespace, pod, container, instance) (1,
+              increase(container_cpu_cfs_periods_total{job="kube-prometheus-stack-kubelet"}[5m])
+            )
+          )
+          > 100
         for: 15m
         labels:
           severity: info
