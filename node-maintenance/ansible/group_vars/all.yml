@@ -12,7 +12,7 @@ kubeconfig_path: /etc/rancher/k3s/k3s.yaml
 # The k3s version every node runs. Renovate bumps it (renovate.json, custom manager k3s-io/k3s;
 # its matchStrings reads this line). After a merge the drift-heal queues
 # node-maintenance-rolling-restart.service, which installs it node by node, CP first.
-k3s_version: v1.37.2+k3s1
+k3s_version: v1.37.3+k3s1
 # K3s's bundled iptables binaries on every node, the CP included. The host's
 # xtables-nft v1.8.13 hit the stale-chain iptables-restore conflict that wedges kube-proxy's
 # ClusterIP DNAT on reboot (commit 9d8d57a1). k3s_config also pins IPTABLES_MODE=nft. Both apply
