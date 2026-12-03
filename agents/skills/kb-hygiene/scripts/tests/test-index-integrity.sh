@@ -79,7 +79,7 @@ printf -- '--- %s on fixture (exit %s) ---\n' "$(basename "$SUT")" "$rc"
 
 # Must resolve: both spellings, an anchor, and a link sitting next to a code span.
 for name in "[[plain_topic]]" "[[plain_topic#somewhere]]" "[[under-scored-topic]]" "[[beside-span]]" "[[-dash-slug]]"; do
-  if printf '%s' "$out" | grep -qF "broken-link: $name"; then
+  if grep -qF "broken-link: $name" <<<"$out"; then
     fail "script reports a resolvable link as broken: $name"
   else
     ok "resolves: $name"
@@ -88,7 +88,7 @@ done
 
 # Must ignore: documented syntax inside code spans and fenced blocks.
 for name in "[[span-single]]" "[[span-double]]" "[[inside-fence]]"; do
-  if printf '%s' "$out" | grep -qF "broken-link: $name"; then
+  if grep -qF "broken-link: $name" <<<"$out"; then
     fail "script reads documented syntax as a link: $name"
   else
     ok "ignores code: $name"
@@ -97,7 +97,7 @@ done
 
 # Must still warn. Each of these hid behind a resolver bug.
 for name in "[[no-such-memory]]" "[[phantom]]" "[[unterminated]]"; do
-  if printf '%s' "$out" | grep -qF "broken-link: $name"; then
+  if grep -qF "broken-link: $name" <<<"$out"; then
     ok "warns: $name"
   else
     fail "script missed a broken link: $name"
@@ -117,7 +117,7 @@ set +e
 out4="$("$SUT" "$FIX" 2>&1)"
 rc4=$?
 set -e
-if printf '%s' "$out4" | grep -qF "ORPHAN: scored_topic.md" && [[ "$rc4" -eq 1 ]]; then
+if grep -qF "ORPHAN: scored_topic.md" <<<"$out4" && [[ "$rc4" -eq 1 ]]; then
   ok "reports orphan whose name is a substring of an indexed file"
 else
   fail "script missed the substring orphan or returned the wrong code (rc=$rc4)"
@@ -130,7 +130,7 @@ set +e
 out2="$("$SUT" "$FIX" 2>&1)"
 rc2=$?
 set -e
-if printf '%s' "$out2" | grep -qF "ORPHAN: orphan_topic.md" && [[ "$rc2" -eq 1 ]]; then
+if grep -qF "ORPHAN: orphan_topic.md" <<<"$out2" && [[ "$rc2" -eq 1 ]]; then
   ok "reports orphan, exits 1"
 else
   fail "script missed the orphan or returned the wrong code (rc=$rc2)"
@@ -143,7 +143,7 @@ set +e
 out3="$("$SUT" "$FIX" 2>&1)"
 rc3=$?
 set -e
-if printf '%s' "$out3" | grep -qF "DANGLING: ghost_topic.md" && [[ "$rc3" -eq 1 ]]; then
+if grep -qF "DANGLING: ghost_topic.md" <<<"$out3" && [[ "$rc3" -eq 1 ]]; then
   ok "reports dangling link, exits 1"
 else
   fail "script missed the dangling link or returned the wrong code (rc=$rc3)"

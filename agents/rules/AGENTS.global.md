@@ -231,7 +231,7 @@ If you write or edit Markdown, apply these rules:
 
 ### Plain English
 
-**Write for someone new to the subject.** Stay close to ASD-STE100 (Simplified Technical English) in all text that a person reads, chat replies and scripts included. If you write narration that a person or a synthetic voice speaks in a video, do not apply ASD-STE100 to it.
+**Write for someone new to the subject.** Stay close to ASD-STE100 (Simplified Technical English) in all text that a person reads, chat replies and scripts included. This includes spoken text: interview answers, call scripts, and narration that a person or a synthetic voice speaks in a video. The user reads it to rehearse, and a listener cannot read a sentence twice.
 
 If the text is for use outside the session, load the `avoid-ai-writing` skill (`~/.agents/skills/avoid-ai-writing/SKILL.md`). Apply it before you give the draft to the user or send it yourself. If the skill is missing, tell the user. Text for use outside the session includes:
 
@@ -240,6 +240,7 @@ If the text is for use outside the session, load the `avoid-ai-writing` skill (`
 - a published doc
 - a CV or a cover letter
 - a form answer
+- an interview answer or a call script the user will say
 
 | Rule | Instead of | Write |
 | --- | --- | --- |

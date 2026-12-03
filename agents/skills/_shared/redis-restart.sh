@@ -144,7 +144,7 @@ settled_sentinel() {
   for s in 0 1 2; do
     [ "$(k exec -n "$NS" "redis-sentinel-sentinel-$s" -- redis-cli -p 26379 sentinel get-master-addr-by-name myMaster </dev/null 2>/dev/null | head -1)" = "$mip" ] || return 1
   done
-  k exec -n "$NS" redis-sentinel-sentinel-0 -- redis-cli -p 26379 sentinel ckquorum myMaster </dev/null 2>/dev/null | grep -q '^OK'
+  k exec -n "$NS" redis-sentinel-sentinel-0 -- redis-cli -p 26379 sentinel ckquorum myMaster </dev/null 2>/dev/null | grep '^OK' >/dev/null
 }
 deadline=$((SECONDS + 180))
 until "settled_$1"; do
