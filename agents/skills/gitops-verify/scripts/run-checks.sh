@@ -37,7 +37,7 @@ else
     fi
     if out="$(kubectl apply -f "$REPO/$f" --dry-run=server 2>&1)"; then
       YAML_PASS=$((YAML_PASS + 1))
-    elif echo "$out" | grep -q 'unknown field "sops"'; then
+    elif grep -q 'unknown field "sops"' <<<"$out"; then
       # SOPS overlay — server rejects the sops field, not the manifest (see validate.sh)
       YAML_SKIP=$((YAML_SKIP + 1))
     else

@@ -42,7 +42,7 @@ if [ -n "$FRESH" ]; then
   if [ -n "$NODES" ]; then
     while IFS= read -r ip; do
       [ -z "$ip" ] && continue
-      echo "$INSTANCES" | grep -q "^${ip}:" ||
+      grep -q "^${ip}:" <<<"$INSTANCES" ||
         echo "MISSING series: node $ip absent from up{} — scraped away (check vmagent targets)"
     done <<<"$NODES"
   else

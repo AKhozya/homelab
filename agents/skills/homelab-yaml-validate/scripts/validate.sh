@@ -91,9 +91,9 @@ case "$mode" in
       echo "[PASS] kubectl dry-run=server (incl. Kyverno admission)"
     else
       out="$(kubectl apply -f "$f" --dry-run=server 2>&1 || true)"
-      if echo "$out" | grep -q 'unknown field "sops"'; then
+      if grep -q 'unknown field "sops"' <<<"$out"; then
         echo "[SKIP] kubectl dry-run=server (SOPS overlay — use --kustomize or --flux mode)"
-      elif echo "$out" | grep -q 'field is immutable' && grep -q 'kustomize.toolkit.fluxcd.io/force' "$f"; then
+      elif grep -q 'field is immutable' <<<"$out" && grep -q 'kustomize.toolkit.fluxcd.io/force' "$f"; then
         # Existing resource + immutable field (e.g. Job spec.template) + Flux force:enabled
         # → server dry-run tries an UPDATE and fails, but Flux delete+recreates it.
         # Manifest itself is valid (lower rungs passed). False-positive — treat as PASS.

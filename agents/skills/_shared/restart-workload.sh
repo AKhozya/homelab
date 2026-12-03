@@ -176,7 +176,7 @@ pdb_blocks() {
     fi
     if ! covered="$(printf '%s' "$pods" | jq -r --argjson mine "$mine" \
       '[.items[].metadata.name] | map(select(. as $x | $mine | index($x))) | length' 2>&1)" ||
-      ! printf '%s' "$covered" | grep -qE '^[0-9]+$'; then
+      ! grep -qE '^[0-9]+$' <<<"$covered"; then
       echo "restart-workload: could not intersect PDB $n selector with target pods — refusing" >&2
       return 0
     fi
