@@ -3,7 +3,9 @@ kind: Namespace
 metadata:
   name: blocky
   labels:
-    pod-security.kubernetes.io/enforce: restricted
+    # privileged: restricted and baseline forbid hostPort. The blocky-restricted ValidatingPolicy
+    # enforces the restricted controls here and allows only hostPort 53.
+    pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
