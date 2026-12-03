@@ -4,6 +4,7 @@ metadata:
   name: blocky-dns
   namespace: blocky
   annotations:
+    svccontroller.k3s.cattle.io/priorityclassname: homelab-standard
     # K3s servicelb assigns 1 LB IP per worker node where matching pod runs.
     # With anti-affinity ensuring 1 pod per worker (W1+W2), this Service exposes
     # 192.168.1.129 (W1) AND 192.168.1.126 (W2) — single Service, 2 external IPs.
