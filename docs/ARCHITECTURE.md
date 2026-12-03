@@ -121,7 +121,7 @@ flowchart LR
     CFD -->|"to the Service port"| SVCE["app Service<br/>for example authentik:9000"]
   end
   subgraph INT["LAN: Traefik in the path, middleware applies"]
-    U2["LAN device"] --> BL["Blocky DNS<br/>W1 and W2 LoadBalancer IPs"]
+    U2["LAN device"] --> BL["Blocky DNS<br/>hostPort 53 on W1 and W2"]
     BL --> TR["Traefik :443"]
     TR --> ING["Ingress and middleware<br/>security headers · rate limit · CSP · HTTPS redirect"]
     ING --> SVCI["app Service"]
@@ -185,7 +185,7 @@ the container runs as the image's user, which may be root.
 
 | Control | Scope |
 |---|---|
-| Pod Security Standards | Sets the floor for each namespace: `restricted` where possible, `baseline` or `privileged` only where a workload needs hostPath, host namespaces, extra capabilities or a GPU. [Home Assistant](../apps/home-assistant/PSS_EXCEPTION.md) and [Stirling-PDF](../apps/stirling-pdf/PSS_EXCEPTION.md) have their exceptions written up. |
+| Pod Security Standards | Sets the floor for each namespace: `restricted` where possible, `baseline` or `privileged` only where a workload needs hostPath, host namespaces, hostPort, extra capabilities or a GPU. [Home Assistant](../apps/home-assistant/PSS_EXCEPTION.md) and [Stirling-PDF](../apps/stirling-pdf/PSS_EXCEPTION.md) have their exceptions written up. `blocky` is `privileged` for hostPort 53. The `blocky-restricted` Kyverno policy enforces the restricted controls there and allows only that port. |
 | Kyverno | Checks what PSS cannot: no `:latest` tag or missing tag, resource limits on every container (init containers too), a NetworkPolicy in the namespace. Kyverno CEL `ValidatingPolicy` resources have been the only policy engine since 2026-07-12. |
 | NetworkPolicy ports | Name the container port, not the Service port. |
 

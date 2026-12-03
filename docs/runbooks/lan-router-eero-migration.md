@@ -263,7 +263,7 @@ Sources disagree on two points. Only this test settles them:
 
 1. Power the switch.
 2. Cable the spare eero's free port to the switch.
-3. In the app, `test-eero` → DNS → Custom: .129 and .126. Do it before step 5, so every new lease names Blocky. It also replaces a stale upstream DNS server, such as 192.168.2.1 after stage 0. The eero reaches Blocky after step 5.
+3. In the app, `test-eero` → DNS → Custom: .129 and .127. Do it before step 5, so every new lease names Blocky. It also replaces a stale upstream DNS server, such as 192.168.2.1 after stage 0. The eero reaches Blocky after step 5.
 4. Power off the ZTE. Keep it, with its cables, for rollback. Do it before the cables move: if the cable path between the two `z3us` eeros breaks, they fall back to their wireless link, and that link would join the ZTE's network to the eero's. Two routers would then answer at 192.168.1.1.
 5. Move the three wall cables and the Eufy base station from the ZTE's LAN ports to the switch.
 6. On the Mac:
@@ -282,10 +282,10 @@ Sources disagree on two points. Only this test settles them:
 | the Mac has internet | operator | a website loads |
 | this session answers | operator | a reply within 5 minutes |
 | `route -n get default` on the Mac | Claude | gateway 192.168.1.1 |
-| `ipconfig getpacket` on the Mac's Ethernet | Claude | DNS servers .129 and .126 only |
+| `ipconfig getpacket` on the Mac's Ethernet | Claude | DNS servers .129 and .127 only |
 | `scutil --dns` on the Mac | Claude | no `fe80::1`. If it is listed, turn the Ethernet off and on again: a router advertisement keeps its DNS entry until its lifetime ends |
-| 5 unique lookups through the Mac's system resolver | Claude | all 5 in Blocky's query log, from the Mac's own address |
-| Blocky's query log | Claude | new lookups from several device addresses, not one |
+| 5 unique lookups through the Mac's system resolver | Claude | each of the 5 in Blocky's or the CP fallback's (.127) query log, from the Mac's own address |
+| the query logs of Blocky and the CP fallback | Claude | new lookups from several device addresses, not one |
 | `kubectl get nodes` | Claude | 4 Ready |
 | a ping to 192.168.1.1 from each node | Claude | replies |
 | a ping and SSH to the NAS (.136) | Claude | replies; SSH logs in |
@@ -309,7 +309,7 @@ Sources disagree on two points. Only this test settles them:
 |---|---|
 | the Mac has no internet 10 minutes after step 5 | roll back |
 | a node stays NotReady for 10 minutes | roll back |
-| the system-resolver lookups do not reach Blocky, and setting custom DNS again does not fix it within 10 minutes | roll back |
+| the system-resolver lookups reach neither Blocky nor the CP fallback, and setting custom DNS again does not fix it within 10 minutes | roll back |
 | the tunnel or a public app stays down for 15 minutes | roll back |
 
 **Rollback:**
@@ -430,8 +430,8 @@ If the eero refuses a renew, the node can lose its address until the eero gives 
 | Final check | Who | Pass |
 |---|---|---|
 | the app | operator | one network, three eeros, each online with a wired connection |
-| `ipconfig getpacket` on the Mac | Claude | DNS .129 and .126 only |
-| Blocky's query log | Claude | new lookups from many devices |
+| `ipconfig getpacket` on the Mac | Claude | DNS .129 and .127 only |
+| the query logs of Blocky and the CP fallback | Claude | new lookups from many devices |
 | `kubectl get nodes` | Claude | 4 Ready |
 | the Cloudflare tunnel and public apps | Claude | up. If the tunnel pods are in backoff, wait 5 minutes |
 | the Living Room devices | operator | online again |
