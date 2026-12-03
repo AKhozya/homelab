@@ -139,7 +139,6 @@ SKIP=(
   "linkwarden:sts/meilisearch                # Meilisearch (single replica, no PDB); recycle by hand if needed"
   "loki:sts/loki                             # Loki (Helm STS); recycle via Helm/rollout w/ care"
   "kube-system:ds/svclb-traefik-7834697c     # k3s svclb DaemonSet (node infra); managed by k3s"
-  "kube-system:ds/svclb-blocky-dns-440d309d  # k3s svclb DaemonSet (node infra); managed by k3s"
   "kube-system:ds/svclb-rustdesk-710ac486    # k3s svclb DaemonSet (node infra); managed by k3s"
   "kube-system:ds/svclb-warp-beacon-4e398a2a # k3s svclb DaemonSet (node infra); managed by k3s"
   "kube-system:ds/intel-gpu-plugin           # GPU device plugin DaemonSet (node infra)"
