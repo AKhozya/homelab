@@ -18,6 +18,47 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-03 — Blocky answers LAN DNS on hostPort 53
+
+#1667 (`2d5b5e47`) completes the change in the 2026-11-29 entry:
+
+| Component | Before | After |
+|---|---|---|
+| LAN DNS on W1 and W2 | ServiceLB LoadBalancer (svclb pods) | `hostPort: 53` on the two Blocky pods |
+| `blocky-dns` Service | LoadBalancer | ClusterIP |
+| `blocky` namespace | Pod Security `restricted` | `privileged`; `blocky-restricted` enforces the restricted controls and allows only hostPort 53 |
+
+Source address that Blocky logs for a LAN client, from the dual-stack lab:
+
+| Path | Address in Blocky's log |
+|---|---|
+| IPv6 query through a svclb pod | the svclb pod's address |
+| query to a hostPort pod | the client's own address |
+
+Checks after the merge at 21:24:57Z:
+
+| Check | Result |
+|---|---|
+| DNS probe of 192.168.1.129 (W1), UDP and TCP, every 2 s | fails for one probe cycle while the pods roll, then passes |
+| DNS probe of 192.168.1.126 (W2) | fails for six consecutive probe cycles, then passes |
+| DNS probe of 192.168.1.127 (CP fallback) | passes in every cycle |
+| a lookup from the Mac to 192.168.1.129 | Blocky's query log holds the Mac's own LAN address |
+| server dry-run of a Blocky pod with hostPort 54 | Kyverno denies the pod: "blocky-restricted: the only allowed hostPort is 53" |
+| server dry-run of a Blocky pod with hostPort 53 | the API server admits the pod |
+| CP drift-heal for the merge commit (21:30:27Z): "Install the fallback config" | reports `ok` |
+| `blocky-fallback.service` start time after that drift-heal | stays 2026-11-29 17:29:59 |
+| drift-heal tasks that report `changed` | only "Deploy ufw-heal-post-k3s.sh" on each node, because `2d5b5e47` edits a comment in that script |
+
+Blocky can answer DNS on hostPort 53 before its HTTP readiness check passes. The W1 probe passes from 21:26:42Z onward. At 21:26:46Z, `kubectl` still reports `0/1 Running` for the new W1 pod.
+
+Rollback: #1668 reverts `2d5b5e47` and adds `svccontroller.k3s.cattle.io/priorityclassname: homelab-standard` to the Service. If the Service lacks that annotation, the svclb pods get `system-node-critical`, and the scheduler can preempt both Blocky pods for them. If you need to roll back:
+
+1. Check DNS over UDP and TCP on 192.168.1.127 before you merge #1668. If both workers stop answering during the rollout, LAN clients depend on that fallback.
+2. After the rollback, K3s creates the Blocky svclb DaemonSet again. If `SKIP` omits the DaemonSet, the `cluster-roll.sh` preflight stops before the roll.
+3. Add the DaemonSet's live name to `SKIP` in the dotfiles copy of `cluster-roll.sh`.
+4. Refresh the `agents/` copy.
+5. Confirm that `cluster-roll.sh --dry-run` reports zero orphans before the next roll.
+
 ### 2026-12-02 — Pin the VictoriaMetrics components to the CI rule-test tool
 
 CI ran the alert rule tests with vmalert-tool v1.155.0 while the cluster ran v1.157.0. The VictoriaMetrics operator chose the component version, and nothing moved `VMUTILS_VERSION` in `validate.yaml`. Source for the cluster column: the creation times and images of the `vmalert-vmalert` ReplicaSets.
