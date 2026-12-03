@@ -59,13 +59,8 @@ spec:
               add: ["NET_BIND_SERVICE"]
               drop: ["ALL"]
           ports:
-            # hostPort, not a ServiceLB LoadBalancer: hostPort keeps the LAN client's address.
-            # If the cluster is dual-stack, ServiceLB keeps the IPv4 client address and replaces
-            # the IPv6 client address with its own.
-            # If client-side apply patches these ports, it can merge the TCP and UDP entries.
-            # Flux uses server-side apply.
-            - { containerPort: 53, hostPort: 53, name: dns-tcp, protocol: TCP }
-            - { containerPort: 53, hostPort: 53, name: dns-udp, protocol: UDP }
+            - { containerPort: 53, name: dns-tcp, protocol: TCP }
+            - { containerPort: 53, name: dns-udp, protocol: UDP }
             - { containerPort: 4000, name: http, protocol: TCP }
           resources:
             requests:

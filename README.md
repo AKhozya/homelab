@@ -183,7 +183,7 @@ Flux deploys whatever reaches `main`. A check blocks a deploy only if a rule on 
 
 | Control | What it does |
 |---|---|
-| Pod Security Standards | Every namespace enforces a level, except `default`, `flux-system` and the three `kube-*` system namespaces: `restricted` where the workload allows it, `baseline` or `privileged` where it needs more. [Home Assistant](apps/home-assistant/PSS_EXCEPTION.md) and [Stirling-PDF](apps/stirling-pdf/PSS_EXCEPTION.md) have their exceptions written up. `blocky` is `privileged` for its hostPort 53; a Kyverno policy enforces the restricted controls there. |
+| Pod Security Standards | Every namespace enforces a level, except `default`, `flux-system` and the three `kube-*` system namespaces: `restricted` where the workload allows it, `baseline` or `privileged` where it needs more. [Home Assistant](apps/home-assistant/PSS_EXCEPTION.md) and [Stirling-PDF](apps/stirling-pdf/PSS_EXCEPTION.md) have their exceptions written up. |
 | Kyverno | 13 policies, all `Deny`: non-root, read-only root filesystem, drop all capabilities, seccomp `RuntimeDefault`, resource limits, no `:latest` tag, a NetworkPolicy present, required labels, a non-default ServiceAccount, no host namespaces, no hostPath, no privilege escalation, and the restricted controls in the `blocky` namespace. |
 | NetworkPolicies | Every app namespace has them. DNS egress comes from one shared component. |
 | SOPS and age | Every secret in the repo is encrypted. CI and a pre-commit hook check that. |

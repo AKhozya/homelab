@@ -383,7 +383,7 @@ phase_f_status() {
 # --cni-heal) flushes the built-in nat chains PREROUTING, OUTPUT and POSTROUTING. It keeps the
 # user chains and their rules. kube-proxy re-adds its jumps only in a full sync, which phase H
 # requests if it confirms a missing jump. The portmap plugin runs only when a pod starts (k8s#93091), so its three entry rules stay gone
-# and hostPort traffic (the servicelb svclb pods and the Blocky pods' port 53) loses its DNAT and masquerade.
+# and hostPort traffic (the servicelb svclb pods) loses its DNAT and masquerade.
 # These are the exact rules chain.setup() in portmap_iptables.go writes (rancher/plugins
 # v1.9.1-k3s1, the version k3s v1.37.0+k3s1 bundles; k3s's CNI conflist runs portmap with the
 # default iptables backend):

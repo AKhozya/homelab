@@ -1,7 +1,7 @@
 ---
 # blocky_fallback: a second LAN DNS server on the CP, run by systemd, not Kubernetes. The router's
-# secondary DNS points here, so LAN DNS survives a failure of the cluster's Blocky path (W1's
-# Blocky pod or its hostPort rules). Same version, lists and customDNS as apps/blocky/config.yml.
+# secondary DNS points here, so LAN DNS survives a failure of the cluster's Blocky path (servicelb,
+# kube-proxy, both pods). Same version, lists and customDNS as apps/blocky/config.yml.
 # Wired in node-config.yml on hosts: control_plane. Firewall rule: host_vars/gmk-k3s-control-plane.yml.
 
 - name: Create the Blocky download and install directories
