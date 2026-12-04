@@ -18,6 +18,45 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-04 — CI pins shellcheck 0.12 and adds actionlint
+
+The `shellcheck` job used the runner's own shellcheck, whose version changed with the runner image.
+
+| Change | Detail |
+|---|---|
+| CI shellcheck | v0.12.0, installed from a pinned digest |
+| CI actionlint | v1.7.12, from a pinned digest. It checks every workflow and runs the pinned shellcheck on each `run:` block |
+| pre-commit | adds the actionlint hook; shellcheck-py moves to v0.11.0.1, its newest package |
+
+shellcheck 0.12 adds SC2337: under `pipefail`, `A | grep -q X` can fail on a match. It found 11 cases:
+
+| Fix | Cases |
+|---|---|
+| test a captured value with `grep -q X <<<"$out"` | 10 |
+| the workflow version check uses an anchored Bash regex | 1 |
+
+| Where | Cases | Proof |
+|---|---|---|
+| `ufw-heal-post-k3s.sh`, `firewall-preflight.sh` | 8 | the 47 heal-harness scenarios for both scripts give the same output as before |
+| `ufw-heal-post-k3s.sh` | | no scenario reached the post-enable verify or a reload that exits 0 with a skip message. The new scenario `ufw-heal-post-k3s--phase-b-enable-recovers` reaches both |
+| `ufw-heal-post-k3s.sh` | | the old script gives the same output on the new scenario |
+| both firewall scripts | | inverting any of the 8 tests changes a scenario's output |
+| `firewall-preflight.sh` | | the `ufw status` test keeps its exit-code check: `status_out=$(ufw status) && grep …` |
+| `claude-telegram-build.yml` | 2 | restoring `echo "$INPUT" \| grep -qE …` makes actionlint fail. The version check now uses `[[ "$INPUT" =~ ^…$ ]]`, which also rejects a value with a second line |
+| `test-get-url-retry.sh` | 1 | the test passes, and a wrong expected message makes it fail |
+
+shellcheck 0.12 also flagged SC2115 (`rm -f "$STUBS"/*` with an unchecked variable) in `test-node-script-lib.sh`; it now uses `${STUBS:?}`.
+
+Renovate now tracks the yq, kubeconform, shellcheck, actionlint and yamllint pins in `validate.yaml`, and the pre-commit hooks. For the four tools in the first lookup row, the regex manager reads the digest line below the version. The `github-release-attachments` datasource supplies the new digest. `ACTIONLINT_VERSION` keeps its `v`: without it, the digest lookup asked GitHub for tag `1.7.11` and got 404.
+
+| Local Renovate lookup, each pin set one release back | Result |
+|---|---|
+| yq, kubeconform, shellcheck, actionlint | each proposed the next release, with the digest the GitHub API reports for that asset |
+| actionlint in `validate.yaml` and pre-commit; yamllint in pip and pre-commit | each pair shares one branch |
+| shellcheck-py | its tags have four numbers; without a regex versioning rule, Renovate found no update |
+
+A local lookup does not write the file, so the first real Renovate PR is the first proof of the digest edit. kustomize stays untracked, because it must match kustomize-controller. `VMUTILS_SHA256` still needs a manual copy.
+
 ### 2026-12-04 — Six review-rubric rules become a CI check
 
 A review of the qlty linter catalogue found six `.claude/review-invariants.md` rules that a script can check. `scripts/ci/check-manifest-conventions.sh` now checks them in the `manifest-conventions` job, which `ci-ok` requires, and in a pre-commit hook. The rubric drops the parts the check covers.

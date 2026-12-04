@@ -24,7 +24,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | Job | Checks | Script |
 |---|---|---|
 | `yamllint` | YAML syntax and style | `yamllint .` |
-| `shellcheck` | shell scripts across the repo | inline |
+| `shellcheck` | shellcheck `-S warning` on every `*.sh` and `*.bash` file in git. actionlint on every workflow, which runs the same shellcheck on each `run:` block | inline |
 | `node-script-tests` | offline tests for the node-maintenance scripts and the Cloudflare route sync | the `test-*.sh` scripts under `node-maintenance/**/tests/`; `python3 -m unittest` in `infrastructure/configs/cloudflare/route-sync/tests/` |
 | `alert-rule-tests` | The `vmsingle`, `vmalert` and `vmagent` image tags match `VMUTILS_VERSION`. The vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against every VMRule group in git | `scripts/ci/vm-version-check.sh`, `scripts/ci/vmalert-rule-tests.sh` |
 | `sops-check` | every Secret manifest is SOPS-encrypted | `scripts/ci/check-sops-encrypted.sh` |
@@ -35,6 +35,18 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | `homelab-analysis-drift` | key numbers in `docs/HOMELAB_ANALYSIS.md` still match the repo; warn-only (`continue-on-error: true`) | inline |
 | `helm-render` | every HelmRelease chart renders at its pinned version; kubeconform checks only the HelmRelease resource, not the chart's templates | `scripts/ci/helm-render-check.sh` |
 | `ci-ok` | every job above except `homelab-analysis-drift` succeeded; the ruleset requires this check | inline |
+
+The `env` block of `validate.yaml` pins each downloaded tool to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. A local lookup returned the expected new digests; the first real Renovate PR is the first proof that the PR rewrites the line. If a digest is wrong, the install step fails.
+
+| Tool | Pin | Renovate |
+|---|---|---|
+| yq, kubeconform, shellcheck | `YQ_VERSION`, `KUBECONFORM_VERSION`, `SHELLCHECK_VERSION` | version and digest, one PR per tool |
+| actionlint | `ACTIONLINT_VERSION` and the `.pre-commit-config.yaml` hook | version and digest; one PR moves both pins |
+| yamllint | the `pip install` line (no digest) and the `.pre-commit-config.yaml` hook | one PR moves both |
+| vmalert-tool | `VMUTILS_VERSION` | version only, with the VictoriaMetrics images; copy `VMUTILS_SHA256` by hand. `alert-rule-tests` checks the versions match |
+| kustomize | `KUSTOMIZE_VERSION` | not tracked: it must match the kustomize API that kustomize-controller embeds |
+
+The pre-commit shellcheck hook runs the shellcheck that shellcheck-py bundles, which can be older than `SHELLCHECK_VERSION`. The actionlint hook runs whatever shellcheck it finds on `PATH`. So a warning that only the newer shellcheck reports can first appear in CI.
 
 ## gitleaks.yaml
 
