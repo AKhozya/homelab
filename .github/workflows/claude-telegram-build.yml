@@ -52,7 +52,8 @@ jobs:
           INPUT: ${{ github.event.inputs.version }}
         run: |
           if [ -n "$INPUT" ]; then
-            if ! echo "$INPUT" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # grep accepts a matching line even if the input contains another line.
+            if ! [[ "$INPUT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::version must be major.minor.patch (e.g. 1.25.0), got '$INPUT'"
               exit 1
             fi
@@ -82,7 +83,7 @@ jobs:
           if INSPECT=$(docker manifest inspect "${REGISTRY}/${IMAGE_NAME}:${NEXT}" 2>&1); then
             echo "::error::Image ${REGISTRY}/${IMAGE_NAME}:${NEXT} already exists. Re-run with a new version input."
             exit 1
-          elif ! echo "$INSPECT" | grep -qiE 'manifest unknown|no such manifest'; then
+          elif ! grep -qiE 'manifest unknown|no such manifest' <<<"$INSPECT"; then
             echo "::error::Registry lookup for ${NEXT} failed: ${INSPECT}"
             exit 1
           fi

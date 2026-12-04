@@ -33,7 +33,7 @@ mkdir -p "$STUBS"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$STUBS/$1" && chmod +x "$STUBS/$1"; }
 with_stub() { PATH="$STUBS:$PATH" "$@"; }
 reset() {
-	rm -f "$STUBS"/* "$T"/cat-calls
+	rm -f "${STUBS:?}"/* "$T"/cat-calls
 	rm -rf "$T/d" && mkdir -p "$T/d" && printf 'old\n' >"$T/d/f.prom"
 }
 

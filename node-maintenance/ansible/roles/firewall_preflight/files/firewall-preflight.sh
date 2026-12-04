@@ -230,13 +230,13 @@ phase_probe_ufw_status() {
 # No chain/target/match"; flush-all clears them. Pattern observed 2026-05-02
 # W1 incident.
 phase_ufw_state_recover() {
-    local enabled_conf
+    local enabled_conf status_out
     enabled_conf=$(grep -E '^ENABLED=' /etc/ufw/ufw.conf 2>/dev/null | cut -d= -f2)
     if [ "$enabled_conf" != "yes" ]; then
         log "ufw-state: ENABLED=${enabled_conf:-unset} — skip recover"
         return 0
     fi
-    if /usr/sbin/ufw status 2>/dev/null | grep -qi "Status: active"; then
+    if status_out=$(/usr/sbin/ufw status 2>/dev/null) && grep -qi "Status: active" <<<"$status_out"; then
         log "ufw-state: ENABLED=yes + active — ok"
         return 0
     fi
@@ -244,7 +244,7 @@ phase_ufw_state_recover() {
     /lib/ufw/ufw-init flush-all >/dev/null 2>&1 || log "ufw-state: flush-all errored (continuing)"
     local out
     out=$(/usr/sbin/ufw --force enable 2>&1)
-    if echo "$out" | grep -qi "Firewall is active"; then
+    if grep -qi "Firewall is active" <<<"$out"; then
         log "ufw-state: ufw re-enabled"
     else
         log "ufw-state: ufw re-enable failed — $out"

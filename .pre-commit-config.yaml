@@ -40,13 +40,20 @@ repos:
         args: ['--strict']
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.10.0.1
+    # The bundled shellcheck can be older than CI's SHELLCHECK_VERSION in validate.yaml.
+    rev: v0.11.0.1
     hooks:
       # No path anchor — shell also lives in apps/, .backup/ and .claude/hooks/,
       # and a directory allowlist would miss them.
       - id: shellcheck
         args: ['-S', 'warning']
         files: \.(sh|bash)$
+
+  - repo: https://github.com/rhysd/actionlint
+    # Renovate moves this rev and ACTIONLINT_VERSION in validate.yaml in one PR. The hook builds actionlint with Go.
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
 
   - repo: local
     hooks:

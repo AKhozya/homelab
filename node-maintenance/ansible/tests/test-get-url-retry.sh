@@ -78,7 +78,9 @@ run_case() {
 		grep -q '^TASK \[Download failed after 4 attempts: asset.bin\]' "$dir/out" ||
 			fail "the final failure task did not run"
 		# The alert reads the last fatal line, so it must carry GitHub's message, not a generic one.
-		grep -E '^fatal:' "$dir/out" | tail -n 1 | grep -q 'HTTP Error 618: jwt:expired' ||
+		local last_fatal
+		last_fatal=$(grep -E '^fatal:' "$dir/out" | tail -n 1 || true)
+		grep -q 'HTTP Error 618: jwt:expired' <<<"$last_fatal" ||
 			fail "the last fatal line lacks the 618 message"
 	fi
 
