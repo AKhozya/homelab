@@ -18,6 +18,28 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-04 — Six review-rubric rules become a CI check
+
+A review of the qlty linter catalogue found six `.claude/review-invariants.md` rules that a script can check. `scripts/ci/check-manifest-conventions.sh` now checks them in the `manifest-conventions` job, which `ci-ok` requires, and in a pre-commit hook. The rubric drops the parts the check covers.
+
+| Gate | Objects checked on 2026-12-04 |
+|---|---|
+| HelmRelease non-zero upgrade retries or `RetryOnFailure` | 12 |
+| Deployment `revisionHistoryLimit: 2`; for the 4 Flux controllers, the check renders `clusters/flux-system` with kustomize and reads the patched value | 24 |
+| Job TTL and Flux `force: enabled` | 8 |
+| rate-limit Middleware `period` | 3 |
+| no `commonLabels`, `namePrefix`, `nameSuffix` | 52 kustomizations |
+| no upstream `job` or `metrics_path` matchers | 165 rule expressions and 244 dashboard query strings |
+
+Every gate passed on `main`.
+
+| Item | Detail |
+|---|---|
+| Guards | the script fails if a gate checks zero objects. For the HelmRelease, Deployment and Job gates, it also fails if the count differs from the number of `kind:` lines that `git grep` finds |
+| Tests | offline tests in `scripts/ci/tests/` run before the check. They use stored copies of real files, some trimmed. Each of 53 mutants of the script made a test fail |
+| yq | CI moves from v4.44.3 to v4.54.3, the version the mutants ran on |
+| kustomize | a composite action, `.github/actions/install-kustomize`, installs the pinned binary for this job and for `kubeconform` |
+
 ### 2026-12-03 — Blocky answers LAN DNS on hostPort 53
 
 #1667 (`2d5b5e47`) completes the change in the 2026-11-29 entry:

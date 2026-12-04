@@ -1,0 +1,16 @@
+name: Install kustomize
+description: Install the kustomize binary that the calling workflow pins in KUSTOMIZE_VERSION and KUSTOMIZE_SHA256. The binary goes to ~/.local/bin, which the step adds to PATH.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        : "${KUSTOMIZE_VERSION:?set KUSTOMIZE_VERSION in the workflow env}" "${KUSTOMIZE_SHA256:?set KUSTOMIZE_SHA256 in the workflow env}"
+        mkdir -p "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        dl=$(mktemp -d)
+        curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" -o "$dl/kustomize.tgz"
+        echo "${KUSTOMIZE_SHA256}  $dl/kustomize.tgz" | sha256sum -c -
+        tar xzf "$dl/kustomize.tgz" -C "$HOME/.local/bin" kustomize
+        "$HOME/.local/bin/kustomize" version

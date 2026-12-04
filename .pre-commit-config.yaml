@@ -71,6 +71,13 @@ repos:
         pass_filenames: false
         files: \.ya?ml$
 
+      - id: manifest-conventions
+        name: manifest conventions
+        entry: scripts/ci/check-manifest-conventions.sh
+        language: script
+        pass_filenames: false
+        files: (\.ya?ml|(^|/)Kustomization)$
+
       # Content secret scan (gitleaks) — the gate sops-check can't be: it scans
       # ARBITRARY staged content for plaintext credentials/keys, not just that
       # designated *-secret.yaml files are encrypted. Config: .gitleaks.toml.
