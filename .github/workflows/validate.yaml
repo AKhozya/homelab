@@ -32,8 +32,8 @@ env:
   # checksums file. Bump a digest together with its version, or the install step fails.
   KUSTOMIZE_SHA256: 029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d
   KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
-  YQ_VERSION: v4.44.3
-  YQ_SHA256: a2c097180dd884a8d50c956ee16a9cec070f30a7947cf4ebf87d5f36213e9ed7
+  YQ_VERSION: v4.54.3
+  YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
   # A commit, not `main`: an upstream push would otherwise change the CRD schemas this
   # job validates against. If a CRD gains fields, update the catalog commit.
   DATREE_CATALOG_SHA: ad3b08c5045129d7bb1eeffd8e61719b2c8dd1e2
@@ -138,6 +138,17 @@ jobs:
       # digest. The script holds the allowlist for upstreams that publish two-part tags.
       - run: scripts/ci/image-pin-audit.sh .
 
+  manifest-conventions:
+    name: manifest conventions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-yq
+      - uses: ./.github/actions/install-kustomize
+      - name: Offline tests for the check
+        run: scripts/ci/tests/test-check-manifest-conventions.sh
+      - run: scripts/ci/check-manifest-conventions.sh
+
   kubeconform:
     name: kubeconform (${{ matrix.root }})
     runs-on: ubuntu-latest
@@ -158,7 +169,8 @@ jobs:
           - monitoring/controllers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install kustomize + kubeconform + yq
+      - uses: ./.github/actions/install-kustomize
+      - name: Install kubeconform
         run: |
           set -euo pipefail
           # Pinned binaries to a runner-writable dir on PATH.
@@ -166,10 +178,6 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           dl=$(mktemp -d)
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" -o "$dl/kustomize.tgz"
-          echo "${KUSTOMIZE_SHA256}  $dl/kustomize.tgz" | sha256sum -c -
-          tar xzf "$dl/kustomize.tgz" -C "$HOME/.local/bin" kustomize
-          "$HOME/.local/bin/kustomize" version
           curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" -o "$dl/kubeconform.tgz"
           echo "${KUBECONFORM_SHA256}  $dl/kubeconform.tgz" | sha256sum -c -
           tar xzf "$dl/kubeconform.tgz" -C "$HOME/.local/bin" kubeconform
@@ -257,7 +265,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [yamllint, shellcheck, node-script-tests, alert-rule-tests, sops-check, init-resources, image-pin, kubeconform, helm-render]
+    needs: [yamllint, shellcheck, node-script-tests, alert-rule-tests, sops-check, init-resources, image-pin, manifest-conventions, kubeconform, helm-render]
     runs-on: ubuntu-latest
     steps:
       - name: Every job succeeded

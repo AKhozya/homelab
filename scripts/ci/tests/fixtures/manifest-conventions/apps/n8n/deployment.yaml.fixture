@@ -1,0 +1,143 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: n8n
+  namespace: n8n
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  # Recreate, not RollingUpdate: during a rolling update two n8n mains share one database, so
+  # both run schedules and the new one runs migrations while the old one still runs.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: n8n
+  template:
+    metadata:
+      labels:
+        app: n8n
+    spec:
+      serviceAccountName: n8n
+      automountServiceAccountToken: false
+      priorityClassName: homelab-standard
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-database-crd
+          image: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
+          envFrom:
+            - secretRef:
+                name: n8n-env
+          env:
+            # Overrides DB_POSTGRESDB_HOST from n8n-env so this check connects to main-postgres-rw directly.
+            - name: DB_POSTGRESDB_HOST
+              value: main-postgres-rw.databases.svc.cluster.local
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for Database CRD to create ${DB_POSTGRESDB_DATABASE}..."
+              MAX_RETRIES=60
+              RETRY_COUNT=0
+
+              until pg_isready -h "$DB_POSTGRESDB_HOST" -p "$DB_POSTGRESDB_PORT" -U "$DB_POSTGRESDB_USER" -d "$DB_POSTGRESDB_DATABASE" > /dev/null 2>&1; do
+                RETRY_COUNT=$((RETRY_COUNT + 1))
+                if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
+                  echo "ERROR: Database not created by CRD after ${MAX_RETRIES} attempts"
+                  exit 1
+                fi
+                echo "Waiting for Database CRD (attempt $RETRY_COUNT/$MAX_RETRIES)..."
+                sleep 2
+              done
+
+              echo "Database ${DB_POSTGRESDB_DATABASE} is ready!"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: n8n
+          image: n8nio/n8n:3.4.3
+          ports:
+            - containerPort: 5678
+              name: http
+          envFrom:
+            - secretRef:
+                name: n8n-env
+          env:
+            # Pre-migrate storage path before n8n v3 renames binaryData → storage
+            - name: N8N_MIGRATE_FS_STORAGE_PATH
+              value: "true"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 5678
+            initialDelaySeconds: 60
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5678
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            # /healthz answers {status:'ok'} unconditionally — it never touches the database.
+            # /healthz/readiness returns 503 unless `connected && migrated && fullyReady`
+            # (abstract-server.js in the 2.31.6 image). On 2026-07-25 n8n sat 1/1 Ready for
+            # 8 hours serving 503s after its Postgres pool gave up on a transient blip,
+            # because readiness was on /healthz. Liveness and startup deliberately stay on
+            # /healthz: a database dependency in liveness turns a Postgres failover into a
+            # CrashLoopBackOff, and in startup it would fail the pod before the DB is up.
+            httpGet:
+              path: /healthz/readiness
+              port: 5678
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "448Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          volumeMounts:
+            - name: n8n-data
+              mountPath: /home/node/.n8n
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: /home/node/.cache
+      volumes:
+        - name: n8n-data
+          persistentVolumeClaim:
+            claimName: n8n-data-pvc
+        - name: tmp
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}

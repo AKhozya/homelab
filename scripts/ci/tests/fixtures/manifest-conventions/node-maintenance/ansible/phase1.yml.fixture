@@ -1,0 +1,155 @@
+---
+- name: Node maintenance — Phase 1 (control-plane self-update)
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  tasks:
+
+    # ── PREFLIGHT ──────────────────────────────────────────────
+    - name: Preflight — no active backup/replication job
+      ansible.builtin.shell: |
+        set -o pipefail
+        kubectl --kubeconfig={{ kubeconfig_path }} get jobs -A -o json \
+          | jq -r '[.items[] | select(.metadata.name | test("backup|replication")) | select((.status.active // 0) > 0)] | length'
+      args:
+        executable: /bin/bash
+      register: active_backups
+      changed_when: false
+      check_mode: false
+      # A failed read must block the reboot. jq prints nothing for empty input, and '' | int is 0.
+      failed_when: >-
+        active_backups.rc != 0
+        or (active_backups.stdout | trim) is not match('^[0-9]+$')
+        or (active_backups.stdout | int) > 0
+      tags: [preflight]
+
+    - name: Preflight — collect / and /var disk space (df-based, avoids ansible_mounts conditional quirks)
+      ansible.builtin.shell: |
+        set -o pipefail
+        root_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+        var_gb=$(df -BG --output=avail /var 2>/dev/null | tail -1 | tr -dc '0-9')
+        echo "root_gb=$root_gb var_gb=${var_gb:-$root_gb}"
+      args:
+        executable: /bin/bash
+      register: disk_check
+      changed_when: false
+      check_mode: false
+      tags: [preflight]
+
+    - name: Preflight — assert disk space thresholds
+      ansible.builtin.assert:
+        that:
+          - "(disk_check.stdout | regex_search('root_gb=(\\d+)', '\\\\1') | first | int) >= (min_free_root_gb | int)"
+          - "(disk_check.stdout | regex_search('var_gb=(\\d+)', '\\\\1') | first | int) >= (min_free_var_gb | int)"
+        fail_msg: "Disk preflight failed: {{ disk_check.stdout }}"
+      tags: [preflight]
+
+    - name: Preflight — Flux kustomizations all Ready
+      # Kustomizations reconcile every 60s and report Ready=Unknown while in
+      # flight. Unknown is indeterminate rather than healthy, so the check
+      # requires every Ready condition to be True and retries instead. Keep the
+      # delay coprime with the 60s interval: a shared factor samples only
+      # 60/gcd distinct phases, so a healthy cluster can fail every attempt and
+      # abort the reboot.
+      ansible.builtin.shell: |
+        set -o pipefail
+        kubectl --kubeconfig={{ kubeconfig_path }} get kustomization -n flux-system -o json \
+          | jq -e '[.items[] | select(.status.conditions[]? | select(.type=="Ready") | .status != "True")] | length == 0'
+      args:
+        executable: /bin/bash
+      register: flux_ready
+      until: flux_ready.rc == 0
+      retries: 20
+      delay: 7
+      changed_when: false
+      check_mode: false
+      tags: [preflight]
+
+    # Physical workers only. immich-vm lives on the NAS and is down more often. If it is
+    # unreachable, phase2's PLAY 1b alerts and skips it, so it must not block the weekly
+    # update of the other three nodes.
+    - name: Preflight — physical workers reachable
+      ansible.builtin.command: >-
+        ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile=/etc/node-maintenance/known_hosts
+            -p 65300 -i {{ state_dir }}/.ssh/id_ed25519
+            node-maintenance@{{ item }} true
+      loop: "{{ groups['workers'] | difference(groups['virtual']) | map('extract', hostvars, 'ansible_host') | list }}"
+      changed_when: false
+      check_mode: false
+      tags: [preflight]
+
+    # ── NOTIFY START ──────────────────────────────────────────
+    - name: Telegram — run starting
+      ansible.builtin.include_tasks: tasks/telegram.yml
+      vars:
+        tg_message: "🔧 Node maintenance phase 1 starting on {{ ansible_facts['hostname'] }}. Log:
+          /var/log/node-maintenance/phase1-{{ '%d-%m-%Y' | strftime(ansible_facts['date_time'].epoch | int) }}.log"
+
+    # ── SILENCE TRANSIENT ALERTS (via kubectl exec + amtool in alertmanager pod) ──
+    # amtool is bundled in the alertmanager image; busybox wget lacks --method=DELETE
+    # which the silences DELETE endpoint requires, so amtool handles both add and expire.
+    - name: Find alertmanager pod
+      ansible.builtin.shell: |
+        kubectl --kubeconfig={{ kubeconfig_path }} -n monitoring \
+          get pods -l app.kubernetes.io/name=alertmanager \
+          -o jsonpath='{.items[0].metadata.name}'
+      args:
+        executable: /bin/bash
+      register: am_pod
+      changed_when: false
+      check_mode: false
+
+    - name: "Silence transient alerts, duration minutes: {{ silence_duration_seconds // 60 }}"
+      ansible.builtin.shell: |
+        kubectl --kubeconfig={{ kubeconfig_path }} -n monitoring exec "{{ am_pod.stdout }}" -c alertmanager -- \
+          amtool --alertmanager.url=http://localhost:9093 silence add \
+            --duration={{ silence_duration_seconds }}s \
+            --comment="Auto-silence during scheduled node update run" \
+            'alertname=~"{{ silence_alertnames }}"'
+      args:
+        executable: /bin/bash
+      register: silence_response
+      changed_when: false
+
+    - name: Persist silence ID
+      ansible.builtin.copy:
+        dest: "{{ silence_id_file }}"
+        content: "{{ silence_response.stdout | trim }}"
+        mode: '0600'
+        owner: root
+        group: root
+      when: silence_response.stdout | length > 0
+
+
+    # ── UPGRADE ───────────────────────────────────────────────
+    - name: Upgrade AUR packages via yay (phase1.service runs the repo upgrade before the play)
+      ansible.builtin.shell: "{{ yay_aur_cmd }}"
+      register: yay_result
+      changed_when: "'there is nothing to do' not in yay_result.stdout"
+
+    - name: Persist package update log
+      ansible.builtin.copy:
+        dest: "{{ updated_packages_log }}"
+        content: "{{ yay_result.stdout }}"
+        mode: '0644'
+        owner: root
+        group: root
+
+    # The CP's yay is fail-fast (no rescue), so reaching here means it succeeded. Emitted anyway
+    # so node_pkg_upgrade_success exists for every node and the alert has no blind spot.
+    - name: Record package-upgrade outcome
+      ansible.builtin.include_tasks: tasks/pkg-upgrade-metric.yml
+      vars:
+        pkg_upgrade_ok: true
+
+    # ── STAGE PHASE 2 ─────────────────────────────────────────
+    - name: Create phase2-pending flag
+      ansible.builtin.file:
+        path: "{{ flag_file }}"
+        state: touch
+        mode: '0600'
+        owner: root
+        group: root
