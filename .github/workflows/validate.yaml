@@ -19,8 +19,8 @@ concurrency:
 env:
   # Renovate's regex managers for KUBECONFORM, YQ, SHELLCHECK, ACTIONLINT and AST_GREP read the
   # *_SHA256 line directly below each *_VERSION line and update both, so keep those pairs adjacent.
-  KUBECONFORM_VERSION: v0.6.7
-  KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   # Must match what kustomize-controller embeds, or CI renders a different tree
   # than the cluster does. Re-derive it on any Flux bump: the controller's go.mod
   # names a sigs.k8s.io/kustomize/api version, and the kustomize CLI release built
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
-      - run: pip install yamllint==1.35.1
+      - run: pip install yamllint==1.38.0
       - run: yamllint .
 
   shellcheck:
