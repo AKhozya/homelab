@@ -18,6 +18,53 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-04 — NAS shutdown panics if immich-vm has started since boot
+
+Zettlab's 2026-12-04 email attributes the NAS's return after a shutdown to a kernel panic:
+
+| Step | What happens |
+|---|---|
+| 1 | immich-vm starts and takes the iGPU (`0000:00:02.0`) from `i915` through `vfio-pci` |
+| 2 | `weston`, which draws the front LCD for `zettos-lcd-display.service`, still holds a DRM framebuffer on that GPU. The unbind corrupts the kernel's framebuffer list |
+| 3 | at a shutdown, systemd stops `weston`, which closes its DRM file. The kernel detects the list corruption in `drm_fb_release` and reports a BUG |
+| 4 | ZettOS sets `kernel.panic_on_oops=1` and `kernel.panic=3`, so the BUG becomes a panic. The NAS reboots 3 s after the panic |
+
+If immich-vm has started since the last boot, each of these shutdown methods ends in a panic and a boot, according to Zettlab:
+
+- Shut Down in the web UI
+- `systemctl poweroff`
+- `systemctl halt`
+- a short press of the power button, which starts the same systemd shutdown
+
+| Source | Evidence |
+|---|---|
+| Zettlab, through Remote Assistance | the `weston` → `drm_fb_release` panic in the EFI pstore dumps of the 2026-12-02 attempts at 17:16, 17:27 and 17:31 UTC, and of several earlier reboots |
+| Zettlab, in their lab | the same panic on a D6 Ultra |
+| Zettlab | GPU passthrough for virtual machines is not yet an officially supported ZettOS feature |
+| Zettlab | the NAS stayed off after the 17:34:53 UTC shutdown because immich-vm had not started during that boot |
+| our read of the NAS, 2026-12-04 | `kernel.panic` 3 and `panic_on_oops` 1 |
+| our read of the NAS, 2026-12-04 | `0000:00:02.0` on `vfio-pci` |
+| our read of the NAS, 2026-12-04 | `weston.service`, `weston.socket` and `zettos-lcd-display.service` active and enabled |
+| our read of the NAS, 2026-12-04 | 17 folders in `/var/lib/systemd/pstore/`. Their modification times run from 2026-11-21 16:30 to 2026-12-02 17:32 UTC. Only root can read the files, so we did not read the crash text |
+| `last -x`, read 2026-12-04 | a clean `shutdown` record at 2026-12-02 17:34:53 |
+| our read of the NAS, 2026-12-04 | one pstore folder with the modification time 2026-11-26 23:20 UTC |
+| Zettlab's 2026-12-02 log read | the ZettOS 1.14.2 install at 2026-11-26 23:19 UTC |
+
+The last two times are close, but that does not show what caused the pool outage.
+
+| Decision or step | Detail |
+|---|---|
+| keep the LCD (operator, 2026-12-04) | Zettlab's workaround stops, disables and masks the three units, which leaves the front LCD blank |
+| to move the NAS | shut it down, then unplug it as soon as its lights and fans go off. After `systemctl halt`, the operator saw the NAS power on 5–10 s after its lights went out |
+
+Before a planned restart, flush the SSD cache. That reduces the unwritten data at risk if the NAS panics:
+
+1. Stop `bcache-writeback-tune.timer` and `bcache-writeback-tune.service`.
+2. Set `writeback_percent` to 0.
+3. Wait until `state` is `clean`.
+4. Shut down immich-vm as in the cold restart of the [VM lifecycle rules](../apps/immich/gpu-node/README.md#lifecycle-rules-from-live-incidents-july-2026): `virsh -c qemu:///system shutdown --mode acpi 0398541a-c088-48cd-b16a-4b45d31a92f3`. Then wait until `virsh -c qemu:///system domstate 0398541a-c088-48cd-b16a-4b45d31a92f3` reports `shut off`.
+5. Restart the NAS immediately. The next scheduled `immich-vm-heal` run may start the VM again. Later writes can leave dirty data on the SSDs again.
+
 ### 2026-12-04 — CI lints the shell embedded in YAML
 
 The `shellcheck` job read only `*.sh` and `*.bash` files and workflow `run:` blocks. Shell inside manifests and composite actions went unchecked. `scripts/ci/check-embedded-shell.sh` now extracts that shell and runs shellcheck on it in its own dialect, then runs the ast-grep rules in `scripts/ci/ast-grep/`.
@@ -262,7 +309,7 @@ During the rollout of `0f4fe0bf` on 2026-12-02, `redis-replication-1` becomes ma
 | the target is not a cap | if writes arrive faster than the flush, more than 9.3 GB can wait on the SSDs. If dirty data remains, bcache needs the cache to run the pool. If one SSD fails, the mirror still holds the data |
 | adding a read-write cache starts a full sync of the new mirror | about 80 minutes at ~200 MB/s for 1 TB. A reboot resumes it from where it stopped |
 | `fumagician` runs `unzip`, which ZettOS does not have | the first run logged `sh: 1: unzip: not found` and still exited 0. With a link `unzip` → `/usr/bin/busybox` early in `PATH`, the second run logged no error and the new firmware loaded |
-| the NAS powers itself back on after a shutdown | `systemctl poweroff` and `systemctl halt` both ended in a boot, the halt within 5–10 s. The ZettOS UI's shutdown sometimes does the same. The hardware watchdog's timeout (`zettlab_watchdog`) does not explain it: with the timeout raised to 300 s, the NAS still came back within 10 s. To move the NAS, power it off and unplug it as soon as its lights and fans go off |
+| the NAS powers itself back on after a shutdown | `systemctl poweroff` and `systemctl halt` both ended in a boot. The ZettOS UI's shutdown sometimes does the same. The hardware watchdog's timeout (`zettlab_watchdog`) does not explain it: with the timeout raised to 300 s, the NAS still came back within 10 s. The cause is a kernel panic at shutdown: see [the 2026-12-04 NAS entry](#2026-12-04--nas-shutdown-panics-if-immich-vm-has-started-since-boot) |
 
 After each ZettOS update, run the check in [`scripts/nas/bcache-writeback-tune/README.md`](../scripts/nas/bcache-writeback-tune/README.md). `nas_watch` cannot see the timer, because the probe does not log in.
 
