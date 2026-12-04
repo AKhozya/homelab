@@ -82,6 +82,14 @@
     },
     {
       "customType": "regex",
+      "description": "ast-grep pin and digest in validate.yaml env; its tags carry no v",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  AST_GREP_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)\\n  AST_GREP_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "ast-grep/ast-grep"
+    },
+    {
+      "customType": "regex",
       "description": "yamllint pin that CI installs with pip",
       "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
       "matchStrings": ["\\n      - run: pip install yamllint==(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"],

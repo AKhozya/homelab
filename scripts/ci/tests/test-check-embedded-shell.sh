@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# The fixtures are stored copies of real repo files, so a valid change to a live file cannot break a
+# test. Their .fixture suffix keeps the check run on the repo from reading them.
+# If an edit matches zero or several places, the case fails, so a test cannot pass on an unedited file.
+#
+# Usage: test-check-embedded-shell.sh [repo-root]
+set -euo pipefail
+
+root=$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd)
+check=$root/scripts/ci/check-embedded-shell.sh
+fixtures=$root/scripts/ci/tests/fixtures/embedded-shell
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# If TMPDIR is inside a repo, a case without .git would otherwise find and stage that repo.
+export GIT_CEILING_DIRECTORIES=$work
+
+pass=0
+fail=0
+case_dir=""
+drop_after_add=""
+
+# new_repo [path ...]: a git repo holding the named fixtures, by repo path (default: all of them).
+new_repo() {
+	case_dir=$(mktemp -d "$work/case.XXXXXX")
+	git -C "$case_dir" init -q
+	local paths=("$@") f
+	if [ "${#paths[@]}" -eq 0 ]; then
+		mapfile -t paths < <(cd "$fixtures" && find . -name '*.fixture' | sed -e 's|^\./||' -e 's|\.fixture$||')
+	fi
+	for f in "${paths[@]}"; do
+		mkdir -p "$case_dir/$(dirname "$f")"
+		cp "$fixtures/$f.fixture" "$case_dir/$f"
+	done
+}
+
+edit() {
+	python3 -I -c '
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+n = s.count(old)
+if n != 1:
+    sys.exit(f"edit: {old!r} occurs {n} times in {p}")
+open(p, "w").write(s.replace(old, new))
+' "$case_dir/$1" "$2" "$3"
+}
+
+# If drop_after_add names a file, the case deletes it after staging, so git still lists it.
+expect() {
+	local name=$1 want=$2 needle=$3 path=${4:-$PATH} got out
+	git -C "$case_dir" add -A
+	if [ -n "${drop_after_add:-}" ]; then
+		rm "$case_dir/$drop_after_add"
+		drop_after_add=""
+	fi
+	set +e
+	out=$(PATH=$path "$check" "$case_dir" 2>&1)
+	got=$?
+	set -e
+	if [ "$got" -eq "$want" ] && { [ -z "$needle" ] || grep -qF -- "$needle" <<<"$out"; }; then
+		pass=$((pass + 1))
+		echo "ok   $name"
+	else
+		fail=$((fail + 1))
+		echo "FAIL $name: exit $got (want $want), output:"
+		sed 's/^/     /' <<<"$out"
+	fi
+}
+
+home=apps/homepage/deployment.yaml
+trivy=monitoring/configs/trivy-scan/cronjob.yaml
+immich=apps/immich/release.yaml
+pvc=infrastructure/configs/backup/pvc-backup-cronjob.yaml
+n8n=apps/n8n/user-provision-script.yaml
+mealie=apps/mealie/user-provision-script.yaml
+action=.github/actions/install-yq/action.yml
+sh_file=scripts/ci/vm-version-check.sh
+coredns=infrastructure/coredns/daemonset.yaml
+# scripts/analyze-update.sh before 3f73ffd1
+incident_line='UPDATE_TYPE=$(echo "$PR_TITLE" | grep -iq "major" && echo "major" || echo "$PR_TITLE" | grep -iq "minor" && echo "minor" || echo "patch")'
+home_head=$'            - sh\n            - -c\n            - |\n              set -eu\n'
+trivy_sh_line=$'                  rc=0\n'
+immich_line='echo "Waiting for Database CRD to create ${DB_DATABASE_NAME}..."'
+n8n_line='echo "Starting n8n user provisioning..."'
+action_line='chmod +x "$HOME/.local/bin/yq"'
+
+new_repo
+expect "the real files pass" 0 "checked 9 embedded scripts (6 inline) and 1 shell files"
+
+new_repo
+edit "$home" "$home_head" "$home_head"$'              echo "$unset_value"\n'
+expect "a warning in an inline sh -c script fails, with its file and path" 1 "::error file=$home::document 0, spec.template.spec.initContainers.0, script line 2:"
+
+new_repo
+edit "$home" $'            - -c\n            - |\n              set -eu\n' $'            - -ec\n            - |\n              set -eu\n              echo "$unset_value"\n'
+expect "a flag cluster such as -ec still marks the script" 1 "SC2154"
+
+new_repo
+edit "$home" $'            - -c\n            - |\n              set -eu\n' $'            - -ce\n            - |\n              set -eu\n              echo "$unset_value"\n'
+expect "a flag cluster with c before another option (-ce) still marks the script" 1 "SC2154"
+
+new_repo
+edit "$home" $'            - sh\n            - -c\n            - |\n              set -eu\n' $'            - sh\n            - -o\n            - pipefail\n            - -c\n            - |\n              set -eu\n              echo "$unset_value"\n'
+expect "an -o value before -c is not read as the script" 1 "SC2154"
+
+new_repo
+edit "$trivy" $'              command: ["/bin/sh", "-c"]\n              args:\n' $'              command: ["/bin/sh", "-c"]\n              x-args:\n'
+expect "sh -c without a script fails" 1 "runs sh -c without a script"
+
+new_repo
+edit "$coredns" 'args: ["-conf", "/etc/coredns/Corefile"]' $'command: ["python3", "-c", "print(1)"]\n          args: ["-conf", "/etc/coredns/Corefile"]'
+expect "another program's -c passes" 0 "checked 9 embedded scripts (6 inline)"
+
+add_list() {
+	edit "$coredns" '          args: ["-conf", "/etc/coredns/Corefile"]' \
+		"          x-test:"$'\n'"            command: $1"$'\n'"          args: [\"-conf\", \"/etc/coredns/Corefile\"]"
+}
+
+new_repo
+add_list '["/bin/sh", "/scripts/run.sh"]'
+expect "a shell that runs a file is not an inline script" 0 "checked 9 embedded scripts (6 inline)"
+
+new_repo
+add_list '["/bin/sh", "-c", ""]'
+expect "an empty script is a script" 0 "checked 10 embedded scripts (7 inline)"
+
+new_repo
+add_list '["bash", "-c", "echo \"$0\"", "bash"]'
+expect "the shell name passed as \$0 is not a wrapper" 0 "checked 10 embedded scripts (7 inline)"
+
+new_repo
+edit "$coredns" '          args: ["-conf", "/etc/coredns/Corefile"]' $'          x-test:\n            command: /bin/sh\n            args: ["-c", "echo \\"$unset_value\\""]\n          args: ["-conf", "/etc/coredns/Corefile"]'
+expect "the check reads a string command as one item" 1 "x-test, script line 1:"
+
+new_repo
+edit "$coredns" '          args: ["-conf", "/etc/coredns/Corefile"]' $'          x-test:\n            command: ["/bin/sh", "-c"]\n            args: \'echo "$unset_value"\'\n          args: ["-conf", "/etc/coredns/Corefile"]'
+expect "the check reads a string args as one item" 1 "x-test, script line 1:"
+
+new_repo
+add_list '["test", "-x", "/bin/sh"]'
+expect "a shell path as another program's argument passes" 0 "checked 9 embedded scripts (6 inline)"
+
+new_repo
+add_list '["python3", "-c", "import sys", "sh"]'
+expect "a -c before a later sh item is not a wrapper" 0 "checked 9 embedded scripts (6 inline)"
+
+new_repo
+add_list '["bash", "--rcfile", "/etc/bashrc", "-c", "echo \"$unset_value\""]'
+expect "the check reports the script warning after --rcfile FILE" 1 "x-test, script line 1:"
+
+new_repo
+edit "$coredns" '          args: ["-conf", "/etc/coredns/Corefile"]' $'          x-test:\n            args: ["-c", "echo hi"]\n          args: ["-conf", "/etc/coredns/Corefile"]'
+expect "args that start with -c under no command fail" 1 "x-test starts its args with a shell c option under no command"
+
+new_repo
+edit "$coredns" '          args: ["-conf", "/etc/coredns/Corefile"]' $'          x-test:\n            command: []\n            args: ["-ec", "echo hi"]\n          args: ["-conf", "/etc/coredns/Corefile"]'
+expect "args that start with -ec under an empty command fail" 1 "x-test starts its args with a shell c option under no command"
+
+new_repo
+add_list '["tini", "--", "sh", "/scripts/run.sh", "-c"]'
+expect "the check ignores -c after the script path" 0 "checked 9 embedded scripts (6 inline)"
+
+new_repo
+add_list '["env", "-u", "sh", "bash", "-c", "echo hi"]'
+expect "the check reads every shell item after a wrapper" 1 "x-test has sh or bash with a c option after another program"
+
+new_repo
+add_list '["report\t1"]'
+expect "the check keeps the record fields if an item holds a tab" 0 "checked 9 embedded scripts (6 inline)"
+
+new_repo
+add_list '["tini", "--", "/bin/sh", "-fc", "echo hi"]'
+expect "a wrapper before sh -fc fails" 1 "x-test has sh or bash with a c option after another program"
+
+new_repo
+printf '%s\n' 'command: [sh, -c, '"'"'echo "$unset_value"'"'"']' >"$case_dir/values.yaml"
+expect "a map at the document root keeps its fields" 1 "::error file=values.yaml::document 0, (root), script line 1:"
+
+new_repo
+printf '%s\n' 'command: [env, sh, -c, x]' >"$case_dir/values.yaml"
+expect "a wrapper at the document root names the file" 1 "::error file=values.yaml::document 0, (root) has sh or bash with a c option after another program"
+
+new_repo
+edit "$trivy" "$trivy_sh_line" "$trivy_sh_line"$'                  grep -q x <<<"$HOME"\n'
+expect "a here-string in a /bin/sh script carried in args fails as sh" 1 "SC3011"
+
+new_repo
+edit "$mealie" $'    #!/bin/bash\n' $'    #!/bin/bash\n    grep -q x <<<"$HOME"\n'
+expect "a here-string in a ConfigMap script with a bash shebang passes" 0 ""
+
+new_repo
+edit "$n8n" "    $n8n_line" "    grep -q x <<<\"\$HOME\""$'\n'"    $n8n_line"
+expect "a here-string in a ConfigMap script with a sh shebang fails" 1 "::error file=$n8n::document 0, data.provision-user.sh"
+
+new_repo
+edit "$n8n" "  provision-user.sh: |" "  provision-user.bash: |"
+edit "$n8n" "    $n8n_line" "    grep -q x <<<\"\$HOME\""$'\n'"    $n8n_line"
+expect "a ConfigMap key ending in .bash is read, in its shebang's dialect" 1 "::error file=$n8n::document 0, data.provision-user.bash"
+
+new_repo
+edit "$n8n" "    $n8n_line" $'    f() { local x=1; echo "$x"; }\n    f\n'"    $n8n_line"
+expect "local in a sh script passes (SC3043 is off)" 0 ""
+
+new_repo
+edit "$immich" "$immich_line" $'echo "$unset_value"\n                  '"$immich_line"
+expect "a warning in a HelmRelease values script fails" 1 "::error file=$immich::"
+
+new_repo
+edit "$action" "$action_line" $'echo "$unset_value"\n        '"$action_line"
+expect "a warning in a composite action step fails" 1 "::error file=$action::document 0, runs.steps.0"
+
+new_repo
+edit "$action" "    - shell: bash" "    - shell: pwsh"
+expect "a composite step under another shell fails" 1 "runs under shell 'pwsh'"
+
+new_repo
+edit "$pvc" $'                  # shellcheck disable=SC2010 # log display only; a name with a newline would only garble this listing\n' ""
+expect "the SC2010 directive is what keeps the backup listing clean" 1 "SC2010"
+
+new_repo
+edit "$home" "$home_head" "$home_head"$'              true && echo a || echo b && echo c\n'
+expect "an and-or elif chain in an embedded script fails" 1 "script line 2: \`A && B || C && D\` is not if/elif"
+
+new_repo
+edit "$home" "$home_head" "$home_head"$'              [ -n "$HOME" ] && echo a || echo b\n'
+expect "a two-branch and-or passes" 0 ""
+
+new_repo
+edit "$sh_file" $'set -euo pipefail\n' $'set -euo pipefail\ntrue && echo a || echo b && echo c\n'
+expect "an and-or elif chain in a *.sh file fails" 1 "title=and-or-elif"
+
+new_repo
+edit "$sh_file" $'set -euo pipefail\n' $'set -euo pipefail\n'"$incident_line"$'\n'
+expect "the 3f73ffd1 incident line fails" 1 "title=and-or-elif"
+
+new_repo
+drop_after_add=$sh_file
+expect "a shell file in git but not in the working tree stops the run" 2 "setup: $sh_file is in git but not in the working tree"
+
+new_repo
+edit "$home" "$home_head" "$home_head"$'              echo "x && y || z && w"\n'
+expect "an and-or chain inside a string passes" 0 ""
+
+new_repo
+edit "$home" $'            - sh\n            - -c\n' $'            - env\n            - sh\n            - -c\n'
+expect "a shell behind a wrapper fails, with its file and path" 1 "::error file=$home::document 0, spec.template.spec.initContainers.0 has sh or bash with a c option after another program"
+
+new_repo "$n8n" "$mealie"
+expect "no inline script fails" 1 "found no inline sh -c or bash -c script"
+
+new_repo
+edit "$home" "kind: Deployment" $'kind: Deployment\nbad: [unclosed'
+expect "a YAML parse error stops the run and names the file" 2 "::error file=$home::yq could not parse"
+
+new_repo
+shim=$work/shim
+mkdir -p "$shim"
+for t in bash env yq shellcheck git base64 mktemp find sort cat wc tr awk seq dirname rm mkdir; do
+	ln -sf "$(command -v "$t")" "$shim/$t"
+done
+# fake_ast_grep <case pattern>: exit 8 if an argument matches the pattern, else run the real ast-grep.
+# The check passes extracted scripts by absolute path and repo files by relative path.
+fake_ast_grep() {
+	# rm first: the link points at the real binary, and a write would go through the link.
+	rm -f "$shim/ast-grep"
+	printf '#!/bin/sh\nfor a in "$@"; do case "$a" in %s) exit 8 ;; esac; done\nexec %s "$@"\n' \
+		"$1" "$(command -v ast-grep)" >"$shim/ast-grep"
+	chmod +x "$shim/ast-grep"
+}
+fake_ast_grep '/*.sh | /*.bash'
+expect "an ast-grep error on an extracted script stops the run" 2 "setup: ast-grep exited 8 on document" "$shim"
+
+new_repo
+fake_ast_grep '[!/]*.sh'
+expect "an ast-grep error on the *.sh files stops the run" 2 "setup: ast-grep exited 8 on the *.sh files" "$shim"
+
+new_repo
+rm -f "$shim/shellcheck" "$shim/ast-grep"
+printf '#!/bin/sh\nexit 3\n' >"$shim/shellcheck"
+chmod +x "$shim/shellcheck"
+ln -s "$(command -v ast-grep)" "$shim/ast-grep"
+expect "a shellcheck error stops the run" 2 "setup: shellcheck exited 3" "$shim"
+
+new_repo
+rm -f "$shim/shellcheck" "$shim/yq"
+ln -s "$(command -v shellcheck)" "$shim/shellcheck"
+# The parse check runs yq with the expression `true`; each extraction expression reads document_index.
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *document_index*) exit 3 ;; esac; done\nexec %s "$@"\n' \
+	"$(command -v yq)" >"$shim/yq"
+chmod +x "$shim/yq"
+expect "a yq error during extraction stops the run" 2 "setup: yq failed on an extraction expression" "$shim"
+
+echo "---- $pass passed, $fail failed ----"
+[ "$fail" -eq 0 ]

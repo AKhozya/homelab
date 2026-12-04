@@ -18,6 +18,24 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-04 — CI lints the shell embedded in YAML
+
+The `shellcheck` job read only `*.sh` and `*.bash` files and workflow `run:` blocks. Shell inside manifests and composite actions went unchecked. `scripts/ci/check-embedded-shell.sh` now extracts that shell and runs shellcheck on it in its own dialect, then runs the ast-grep rules in `scripts/ci/ast-grep/`.
+
+| Source | Scripts on 2026-12-04 |
+|---|---|
+| `sh -c` and `bash -c` items in command/args lists | 36 |
+| ConfigMap keys ending in `.sh` or `.bash` | 4 |
+| composite action steps | 2 |
+
+| Change | Detail |
+|---|---|
+| finding | one SC2010 (`ls \| grep`) in `pvc-backup-cronjob.yaml`. The listing only goes to the job log, so a directive with that reason disables it |
+| ast-grep rule `and-or-elif` | fails `A && B \|\| C && D`, the rubric's `3f73ffd1` incident form, which shellcheck does not report. It also runs over every `*.sh` and `*.bash` file; it matches nothing in the repo today |
+| shells the check cannot read | these fail the run: `sh` or `bash` with a c option after another program (`tini -- sh -c`), `sh -c` with no script, and args that start with `-c` under no command. The script header lists the limits |
+| CI | ast-grep 0.51.3 from a pinned digest; Renovate tracks it like the other tools |
+| pre-commit | an `embedded-shell` hook; it needs `ast-grep` on `PATH` |
+
 ### 2026-12-04 — CI pins shellcheck 0.12 and adds actionlint
 
 The `shellcheck` job used the runner's own shellcheck, whose version changed with the runner image.
