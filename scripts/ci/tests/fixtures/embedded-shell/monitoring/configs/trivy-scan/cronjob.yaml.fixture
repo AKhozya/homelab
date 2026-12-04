@@ -1,0 +1,140 @@
+# Monthly image-CVE scan — replaced the always-on trivy-operator (2026-07-14).
+# Rationale: the operator burned ~650Mi RAM 24/7 to re-scan images that only
+# change when Renovate bumps them; 88 VulnerabilityReports on upstream images
+# this repo does not build = noise. This job prints a per-image table to stdout (Loki
+# captures it) for review during the monthly security scan cadence.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: trivy-scan
+  namespace: trivy-scan
+spec:
+  # Monthly at 08:00 UTC. NOT 04:00: the node security scan runs 04:00 and the
+  # weekly upgrade+rolling-reboot window is Sat 04:30 UTC — when the scan day
+  # lands on a Saturday a 04:00 start gets its ~2h scan pod killed mid-run by
+  # the reboot cascade. 08:00 clears both.
+  schedule: "0 8 1 * *"
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: trivy-scan  # require-labels (Kyverno); NP uses podSelector {} so unaffected
+        spec:
+          serviceAccountName: trivy-scan
+          restartPolicy: Never
+          priorityClassName: homelab-batch
+          # Pod-level seccomp baseline — satisfies require-seccomp-runtimedefault
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # Collects the unique image set into /work/images.txt for the scan
+            # container. rancher/kubectl is shell-less (scratch-style, no way to
+            # redirect to a file) — rancher/shell = bash + kubectl, k3s ecosystem.
+            - name: list-images
+              image: rancher/shell:v0.9.1
+              command: ["/bin/bash", "-c"]
+              # pipefail + non-empty guard: a kubectl/RBAC failure must fail the
+              # init container, not hand trivy an empty list (a silent zero-image
+              # "success").
+              args:
+                - >-
+                  set -euo pipefail;
+                  kubectl get pods -A -o
+                  jsonpath='{range .items[*]}{range .spec.initContainers[*]}{.image}{"\n"}{end}{range .spec.containers[*]}{.image}{"\n"}{end}{end}'
+                  | sort -u > /work/images.txt;
+                  [ -s /work/images.txt ];
+                  echo "collected $(wc -l < /work/images.txt) unique images"
+              env:
+                # kubectl writes discovery cache under $HOME — point it at the
+                # writable emptyDir (root fs is read-only)
+                - name: HOME
+                  value: /work
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65534
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: trivy
+              image: aquasec/trivy:0.77.0
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  # --timeout 15m: trivy default 5m FATALs mid-analysis on large
+                  # layers (smoke 2026-07-14: 3/81 images, scipy/prisma .so files)
+                  rc=0
+                  total=$(wc -l < /work/images.txt)
+                  n=0
+                  while IFS= read -r img; do
+                    n=$((n + 1))
+                    echo "=== [${n}/${total}] ${img} ==="
+                    trivy image --scanners vuln --severity CRITICAL,HIGH \
+                      --ignore-unfixed --format table --quiet \
+                      --timeout 15m "${img}" || rc=1
+                  done < /work/images.txt
+                  exit "${rc}"
+              env:
+                - name: TRIVY_CACHE_DIR
+                  value: /tmp/trivy-cache
+                # Authenticated Docker Hub pulls (200/6h vs 100 anonymous per node
+                # IP; ~40 of ~80 cluster images are docker.io). config.json keychain
+                # scopes the credential to index.docker.io only — TRIVY_USERNAME env
+                # would send it to every registry.
+                - name: DOCKER_CONFIG
+                  value: /etc/docker-cfg
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65534
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                # 1Gi headroom: trivy peaks scanning large images (immich ~1.5GB)
+                limits:
+                  cpu: 1000m
+                  memory: 1Gi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+                - name: dockerhub-config
+                  mountPath: /etc/docker-cfg
+                  readOnly: true
+          volumes:
+            - name: work
+              emptyDir:
+                sizeLimit: 16Mi
+            # trivy-db (~700Mi on disk) + per-image analysis cache
+            - name: tmp
+              emptyDir:
+                sizeLimit: 5Gi
+            - name: dockerhub-config
+              secret:
+                secretName: trivy-dockerhub

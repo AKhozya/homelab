@@ -267,6 +267,7 @@ spec:
                   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
                   echo "📁 Current Backups"
                   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+                  # shellcheck disable=SC2010 # log display only; a name with a newline would only garble this listing
                   ls -lh /backup/ | grep "^d" || echo "No backups found"
                   echo ""
                   du -sh /backup/* 2>/dev/null | tail -5 || echo "No backup sizes to show"

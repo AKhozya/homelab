@@ -85,6 +85,14 @@ repos:
         pass_filenames: false
         files: (\.ya?ml|(^|/)Kustomization)$
 
+      # Needs yq, shellcheck and ast-grep on PATH (brew install ast-grep).
+      - id: embedded-shell
+        name: embedded shell and ast-grep rules
+        entry: scripts/ci/check-embedded-shell.sh
+        language: script
+        pass_filenames: false
+        files: (\.ya?ml|\.sh|\.bash)$
+
       # Content secret scan (gitleaks) — the gate sops-check can't be: it scans
       # ARBITRARY staged content for plaintext credentials/keys, not just that
       # designated *-secret.yaml files are encrypted. Config: .gitleaks.toml.

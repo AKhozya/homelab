@@ -1,0 +1,8 @@
+# The rubric's incident form (scripts/analyze-update.sh, 3f73ffd1). The two-branch A && B || C stays a
+# review item: in this repo it is a guard or an `&& echo 1 || echo 0` idiom, not if/else misuse.
+id: and-or-elif
+language: bash
+severity: error
+message: "`A && B || C && D` is not if/elif: && and || group left to right, so D can run after B. Use if/elif/else."
+rule:
+  pattern: $A && $B || $C && $D
