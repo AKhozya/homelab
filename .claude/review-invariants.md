@@ -90,6 +90,30 @@ For any pre-commit reviewer (the opposite-family peer loop in AGENTS.md). The re
   `jq -e 'type == "object" and (.items | type) == "array"'` (exits 4 on empty, 1 on false; a real
   `.items: []` still passes, because "none" is an answer and `""` is not). Checking only the
   command's exit status is not enough.
+- **A later successful input can hide an earlier jq runtime error from an exit-status check.** If
+  jq reads a stream of JSON values and the filter raises a runtime error on any value but the last,
+  jq reports the error on stderr. It then skips the rest of that value and goes on. The table
+  shows the exit status for jq 1.8.2. In jq 1.7.1, `src/main.c` uses the same logic.
+
+  | Flag | Exit status after a runtime error on an earlier input |
+  |---|---|
+  | none | If the last input raises an error, 5. Otherwise **0**. |
+  | `-e` | If the last input raises an error, 5. If no input both emits output and finishes without an error, 4. Otherwise jq reads the final output of the latest such input: if it is `null` or `false`, 1; otherwise **0**. |
+
+  A single `kubectl get -o json` List is one value, so this rule does not apply to it. Examples of a
+  stream:
+  - NDJSON
+  - `yq -o=json` over multi-document YAML
+  - a pipe from `jq -c '.[]'`
+
+  Reviewer check on any jq that reads a stream: does an error on any value fail the check? Either
+  of these does:
+  - `-s` with a filter that visits every element
+  - a test that fails on jq's error text
+
+  If the bad document comes first or in the middle, yq v4.54.3 exits 1. (2026-12-04: a gate
+  prototype skipped every Ansible list document with an error and still passed. The audit that day
+  found no exposed call in this repo or in the shell scripts of `~/.agents/skills`.)
 - **`set -e` is suppressed inside a function invoked as a condition** (`if pred; then`), and for
   everything it calls — failures fall through to the function's final `return`. Compounding it, a
   helper that `exit 1`s inside `var="$(helper)"` only kills the subshell and leaves the caller
