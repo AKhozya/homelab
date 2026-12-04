@@ -43,7 +43,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | in YAML outside `agents/`, `node-maintenance/ansible/` and `.github/workflows/`: `sh -c` and `bash -c` scripts in command/args lists, ConfigMap `.sh` and `.bash` keys, steps of composite actions under `.github/actions/` | yes | yes |
 | ansible `shell:` tasks, extensionless scripts, objects a Helm chart renders | no | no |
 
-The `env` block of `validate.yaml` pins each downloaded tool to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. A local lookup returned the expected new digests; the first real Renovate PR is the first proof that the PR rewrites the line. If a digest is wrong, the install step fails.
+The `env` block of `validate.yaml` pins each downloaded tool to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. Renovate PR #1682 (kubeconform v0.6.7 to v0.8.0) rewrote both lines, and CI passed with the new digest. If a digest is wrong, the install step fails.
 
 | Tool | Pin | Renovate |
 |---|---|---|
