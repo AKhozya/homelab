@@ -10,6 +10,8 @@ spec:
     tag: v1.157.0
     pullPolicy: IfNotPresent
   priorityClassName: homelab-critical
+  # Set here, not on the Deployment, for the reason given in vmalert.yaml.
+  revisionHistoryLimitCount: 2
   serviceScrapeSelector: {}
   podScrapeSelector: {}
   nodeScrapeSelector: {}
