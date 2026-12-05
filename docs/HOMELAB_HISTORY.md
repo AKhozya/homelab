@@ -18,6 +18,18 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-05 — The k3s v1.37.3 bump left the CI schema version and three docs behind
+
+Renovate's `52ec5b4f` (2026-12-03) moved `k3s_version` to `v1.37.3+k3s1`. On 2026-12-05 all 4 nodes reported that version; which run installed it is not recorded here, because the drift-heal queues the rolling restart and that unit skips while `phase2-pending` exists, so the weekly reboot is not necessarily the one that did it. Renovate edits only the pin, so everything that tracks it by hand stayed at the old version:
+
+| Change | Effect |
+|---|---|
+| `KUBERNETES_VERSION` in `validate.yaml`, and its default in `scripts/ci/helm-render-check.sh` | CI still targeted 1.37.2 when all 4 nodes reported 1.37.3. kubeconform picks its schemas by that version, and `helm template --kube-version` renders charts against it. The comment on the variable already required both to move with any k3s upgrade. `yannh/kubernetes-json-schema` publishes `v1.37.3-standalone-strict`, confirmed before the bump |
+| ANALYSIS's cluster line, and the `SECRETS_ROTATION.md` header | said `v1.37.2+k3s1` and `v1.37.1+k3s1`. `267b0f19` is the precedent for moving that header's version without touching its `Last Updated` date |
+| the three `INSTALL_K3S_VERSION` literals in `docs/setup/K3S_SETUP.md` | two patches behind at `v1.37.1+k3s1`. They are now the `<k3s_version>` placeholder, matching the `<node-token>` placeholder in the same command, so these three stop needing an edit per bump |
+
+A stale schema version is the quiet half of this: CI can pass against the older schemas without revealing the drift. The loud half is a false rejection of a manifest or chart the live version accepts, which shows up as a failed job. Even a green run proves less than it looks, because kubeconform runs with `-ignore-missing-schemas`, which reports a resource whose schema is absent as skipped while the job still succeeds.
+
 ### 2026-12-04 — NAS shutdown panics if immich-vm has started since boot
 
 Zettlab's 2026-12-04 email attributes the NAS's return after a shutdown to a kernel panic:

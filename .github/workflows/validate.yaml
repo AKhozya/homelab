@@ -30,7 +30,7 @@ env:
   # Schema version for kubeconform (yannh/kubernetes-json-schema). Keep it at the live k3s
   # version: update it with any k3s upgrade, together with the KUBERNETES_VERSION default in
   # scripts/ci/helm-render-check.sh.
-  KUBERNETES_VERSION: "1.37.2"
+  KUBERNETES_VERSION: "1.37.3"
   # The SHA-256 of the linux amd64 asset, from the release's checksums file. Renovate does not
   # track kustomize, so bump this digest by hand together with KUSTOMIZE_VERSION.
   KUSTOMIZE_SHA256: 029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d
