@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Fake in-pod orchestrator-client: requires ORCHESTRATOR_AUTH_USER/PASSWORD from the server's
-# password, $STUB_ORC_PW, and `-c which-cluster-master -i main-mysql-mysql-0.main-mysql-mysql.databases:3306`;
-# logs its argv to $STUB_K/pod-argv and prints $STUB_POD_OUT.
+# password, $STUB_ORC_PW, and either `-c which-cluster-master -i
+# main-mysql-mysql-0.main-mysql-mysql.databases:3306` or the takeover `-c
+# graceful-master-takeover-auto -i main-mysql-mysql-<N>.main-mysql-mysql.databases:3306`; logs its
+# argv to $STUB_K/pod-argv and prints $STUB_POD_OUT. An accepted takeover sets the stub stage to
+# "taken" (stubs/kubectl).
 set -uo pipefail
 {
   printf 'pod-orchestrator-client'
@@ -13,9 +16,16 @@ if [[ ${ORCHESTRATOR_AUTH_USER:-} != orchestrator || ${ORCHESTRATOR_AUTH_PASSWOR
   echo "orchestrator-client: 401 Unauthorized" >&2
   exit 1
 fi
-if (($# != 4)) || [[ $1 != -c || $2 != which-cluster-master || $3 != -i ||
-  $4 != main-mysql-mysql-0.main-mysql-mysql.databases:3306 ]]; then
-  echo "orchestrator-client: unexpected arguments: $*" >&2
-  exit 1
+if (($# == 4)) && [[ $1 == -c && $2 == which-cluster-master && $3 == -i &&
+  $4 == main-mysql-mysql-0.main-mysql-mysql.databases:3306 ]]; then
+  cat "$STUB_POD_OUT"
+  exit 0
 fi
-cat "$STUB_POD_OUT"
+if (($# == 4)) && [[ $1 == -c && $2 == graceful-master-takeover-auto && $3 == -i &&
+  $4 =~ ^main-mysql-mysql-[0-9]+\.main-mysql-mysql\.databases:3306$ ]]; then
+  printf 'taken\n' >"$STUB_K/stage"
+  cat "$STUB_POD_OUT"
+  exit 0
+fi
+echo "orchestrator-client: unexpected arguments: $*" >&2
+exit 1

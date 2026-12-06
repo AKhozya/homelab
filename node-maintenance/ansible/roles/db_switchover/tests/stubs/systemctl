@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Stub systemctl: `show -p ActiveState --value <unit>` prints $STUB_PHASE1 or $STUB_PHASE2.
 # The value FAIL exits 1 with no output; EMPTY prints nothing and exits 0. STALL logs
-# "systemctl <pid>" to $STUB_K/stall.pids, creates systemctl.stalled and waits until
-# $STUB_K/release exists (at most 120 s).
+# "systemctl <pid>" and "timeout <pid>" (the nearest timeout ancestor) to $STUB_K/stall.pids,
+# creates systemctl.stalled and stall.ready, and waits until $STUB_K/release exists. After 1200
+# polls of 0.1 s without it (120 s on an idle machine, longer under load), it creates sync-failed
+# and exits 1.
 set -uo pipefail
 {
   printf 'systemctl'
@@ -23,9 +25,27 @@ FAIL) exit 1 ;;
 EMPTY) exit 0 ;;
 STALL)
   printf 'systemctl %s\n' "$$" >>"$STUB_K/stall.pids"
+  # The timeout that bounds this call, so a test watcher can end the stall through it.
+  p=$PPID
+  while [[ -n $p && $p -gt 1 ]]; do
+    case $(ps -o command= -p "$p" 2>/dev/null) in
+    *timeout\ --foreground*)
+      printf 'timeout %s\n' "$p" >>"$STUB_K/stall.pids"
+      break
+      ;;
+    esac
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+  done
   : >"$STUB_K/systemctl.stalled"
+  : >"$STUB_K/stall.ready"
   i=0
-  while [[ ! -e $STUB_K/release ]] && ((i++ < 1200)); do sleep 0.1; done
+  while [[ ! -e $STUB_K/release ]]; do
+    if ((i++ >= 1200)); then
+      : >"$STUB_K/sync-failed"
+      exit 1
+    fi
+    sleep 0.1
+  done
   ;;
 *) printf '%s\n' "$state" ;;
 esac

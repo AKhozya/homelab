@@ -1,0 +1,86 @@
+{
+  "apiVersion": "v1",
+  "items": [
+    {
+      "addressType": "IPv4",
+      "apiVersion": "discovery.k8s.io/v1",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.42.1.172"
+          ],
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "nodeName": "worker-node",
+          "targetRef": {
+            "kind": "Pod",
+            "name": "main-mysql-mysql-1",
+            "namespace": "databases",
+            "uid": "b71ed770-e8b2-4918-9338-f8c218870ade"
+          }
+        }
+      ],
+      "kind": "EndpointSlice",
+      "metadata": {
+        "annotations": {
+          "endpoints.kubernetes.io/last-change-trigger-time": "2026-11-30T18:25:00Z"
+        },
+        "creationTimestamp": "2025-12-16T22:21:27Z",
+        "generateName": "main-mysql-mysql-primary-",
+        "generation": 18,
+        "labels": {
+          "app.kubernetes.io/component": "database",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "mysql",
+          "app.kubernetes.io/part-of": "percona-server",
+          "endpointslice.kubernetes.io/managed-by": "endpointslice-controller.k8s.io",
+          "kubernetes.io/service-name": "main-mysql-mysql-primary"
+        },
+        "name": "main-mysql-mysql-primary-ntfdr",
+        "namespace": "databases",
+        "ownerReferences": [
+          {
+            "apiVersion": "v1",
+            "blockOwnerDeletion": true,
+            "controller": true,
+            "kind": "Service",
+            "name": "main-mysql-mysql-primary",
+            "uid": "c33cb409-b414-47ac-a1cf-7f0dd8941bc2"
+          }
+        ],
+        "resourceVersion": "250130349",
+        "uid": "4802d56d-a377-42f7-ad33-f87e3eddd091"
+      },
+      "ports": [
+        {
+          "name": "mysql-admin",
+          "port": 33062,
+          "protocol": "TCP"
+        },
+        {
+          "name": "mysqlx",
+          "port": 33060,
+          "protocol": "TCP"
+        },
+        {
+          "name": "mysql",
+          "port": 3306,
+          "protocol": "TCP"
+        },
+        {
+          "name": "http",
+          "port": 6450,
+          "protocol": "TCP"
+        }
+      ]
+    }
+  ],
+  "kind": "List",
+  "metadata": {
+    "resourceVersion": ""
+  }
+}

@@ -87,8 +87,27 @@ WORK_DIR=''
 # sets it; a caller that sources the script without init_env gets the production 2 s.
 POLL_US=2000000
 
+# 1 once finish or guard_exit has started the call's one result line.
+PLANNED_EXIT=0
+# The caller's stdout, saved by main before dispatch: a signal handled while a helper runs with fd 1
+# redirected (to a file or /dev/null) must still print the result line to the caller.
+RESULT_FD=1
+# The first TERM, INT or HUP after the traps are set; sig_check acts on it at the next checkpoint.
+SIG_PENDING=''
+# The row-5 line, status and step-log text, set before finish_recorded's append, so the guard
+# logs and prints that line. RECORDED_APPEND_STARTED is 1 once append_result recorded has started;
+# until then the guard appends the line itself.
+RECORDED_LINE=''
+RECORDED_STATUS=0
+RECORDED_LOG=''
+RECORDED_APPEND_STARTED=0
+
 # shellcheck disable=SC2329 # called by the EXIT trap
 on_exit() {
+  local rc=$?
+  if ((${MOVE_GUARDED:-0} && ! PLANNED_EXIT)); then
+    guard_exit "the call exited with status $rc outside its result line"
+  fi
   if [[ -n $WORK_DIR ]]; then nolock rm -rf "$WORK_DIR" 2>/dev/null || true; fi
 }
 trap on_exit EXIT
@@ -126,8 +145,9 @@ clean_text() { # TEXT: one line, no double quotes, so it fits inside reason="...
   printf '%s' "${s//$'\r'/ }"
 }
 
+# A failed stderr write (a full or closed stderr) must not end the call through set -e.
 emit() {
-  printf '%s\n' "$1" >&2
+  printf '%s\n' "$1" 1>&2 2>/dev/null || true
   if ((LOG_OPEN)); then
     { printf '%s\n' "$1" >&7; } 2>/dev/null || true
   else
@@ -158,13 +178,25 @@ open_log() {
   PENDING_LOG=()
 }
 
+# result_text RESULT CODE STEP REASON FROM TO: the result line, without its newline, in
+# RESULT_TEXT. The results file and stdout get the same text.
+result_text() {
+  local reason
+  reason=$(clean_text "$4")
+  printf -v RESULT_TEXT 'result=%s run=%s db=%s worker=%s from=%s to=%s step=%s reason_code=%s reason="%s"' \
+    "$1" "$NM_RUN_ID" "$CTX_DB" "$WORKER" "$5" "$6" "$3" "$2" "$reason"
+}
+
+# finish RESULT CODE STEP REASON STATUS [FROM [TO]]: the call's only planned exit after dispatch.
 finish() {
   local result=$1 code=$2 step=$3 reason=$4 status=$5 from=${6:-} to=${7:-} decision
   decision=$result
   if [[ $result == moved ]]; then decision=move; fi
   log_step "$step" "$decision" "$code: $reason"
-  printf 'result=%s run=%s db=%s worker=%s from=%s to=%s step=%s reason_code=%s reason="%s"\n' \
-    "$result" "$NM_RUN_ID" "$CTX_DB" "$WORKER" "$from" "$to" "$step" "$code" "$(clean_text "$reason")"
+  result_text "$result" "$code" "$step" "$reason" "$from" "$to"
+  # Set before the printf: a signal that arrives from here on leaves this line the only one.
+  PLANNED_EXIT=1
+  printf '%s\n' "$RESULT_TEXT" 1>&"$RESULT_FD"
   exit "$status"
 }
 
@@ -280,9 +312,11 @@ ensure_work_dir() {
 }
 
 # A failed stat counts as a failed listing (MK_OK=0). A glob cannot tell an unreadable
-# directory from an empty one, and NUL-delimited names keep a newline inside a name.
+# directory from an empty one, and NUL-delimited names keep a newline inside a name. read -d ''
+# ends the loop on EOF and on a read error alike, so the listing counts only if the loop consumed
+# every byte of the list: each record's length plus its NUL, counted in the C locale.
 list_markers() {
-  local dir="$DBSW_STATE_DIR/db-switchover-stop" list path name mt
+  local dir="$DBSW_STATE_DIR/db-switchover-stop" list lfd path name mt size consumed=0 LC_ALL=C
   MK_OK=0
   MK_OWN=0
   MK_NAMES=()
@@ -290,32 +324,57 @@ list_markers() {
   if [[ ! -d $dir ]] || ! ensure_work_dir; then return 0; fi
   list="$WORK_DIR/markers"
   if ! nolock find -H "$dir" -mindepth 1 -maxdepth 1 -print0 >"$list" 2>/dev/null; then return 0; fi
+  # The loop, the regular-file test and the size read all use one open fd, so replacing the list
+  # by path cannot change which file supplies the size. WORK_DIR is a private mktemp -d directory
+  # that only root can write, so a list replaced between find and this open is outside the threat
+  # model. set -e is off if publish_metric runs in a condition, so a failed open must return here.
+  if ! { exec {lfd}<"$list"; } 2>/dev/null; then return 0; fi
   while IFS= read -r -d '' path; do
+    consumed=$((consumed + ${#path} + 1))
     name=${path##*/}
     if [[ $name == .* ]]; then continue; fi
     if ! mt="$(unlocked stat -c %Y -- "$path" 2>/dev/null)" || [[ ! $mt =~ ^[0-9]+$ ]]; then
       MK_OWN=0
       MK_NAMES=()
       MK_MTIMES=()
+      exec {lfd}<&-
       return 0
     fi
     if [[ $name == "$NM_RUN_ID" ]]; then MK_OWN=1; fi
     MK_NAMES+=("$name")
     MK_MTIMES+=("$mt")
-  done <"$list"
+  done <&"$lfd" || {
+    exec {lfd}<&-
+    return 0
+  }
+  # Only a regular file's size counts its bytes: a FIFO or a directory can match the count by chance.
+  # Bash tests /dev/fd/N as the open fd N; stat -L follows Linux's /dev/fd/N link to that file.
+  if [[ ! -f /dev/fd/$lfd ]] || ! size="$(unlocked stat -L -c %s -- "/dev/fd/$lfd" 2>/dev/null)" ||
+    [[ $size != "$consumed" ]]; then
+    exec {lfd}<&-
+    MK_OWN=0
+    MK_NAMES=()
+    MK_MTIMES=()
+    return 0
+  fi
+  exec {lfd}<&-
   MK_OK=1
 }
 
 # write_marker TEXT: link(2) fails if any entry, a directory included, has the marker's name,
 # so no writer replaces a marker or links into a directory. Plain ln would do the latter.
+# WM_LINKED is 1 only if this call linked the marker, so a rollback removes no marker it did not
+# write.
 write_marker() {
   local dir="$DBSW_STATE_DIR/db-switchover-stop" tmp
   local marker="$dir/$NM_RUN_ID"
+  WM_LINKED=0
   if tmp="$(unlocked mktemp "$dir/.tmp-XXXXXX" 2>/dev/null)"; then
     # shellcheck disable=SC2016 # Perl code
     if printf 'run=%s\nworker=%s\n%s\n' "$NM_RUN_ID" "$WORKER" "$1" >"$tmp" 2>/dev/null &&
       nolock chmod 0640 "$tmp" 2>/dev/null &&
-      nolock perl -e 'link($ARGV[0], $ARGV[1]) or exit 1' "$tmp" "$marker" 2>/dev/null; then
+      withlock perl -e 'link($ARGV[0], $ARGV[1]) or exit 1' "$tmp" "$marker" 2>/dev/null; then
+      WM_LINKED=1
       nolock rm -f "$tmp" 2>/dev/null || true
       log_note marker "wrote the stop marker $marker"
       return 0
@@ -330,10 +389,41 @@ write_marker() {
   return 1
 }
 
-# publish_metric: the listing and the replacement run under the metric lock, so an older
+# marker_back: after the publication that follows a removal of this run's marker, sets MB_BACK to
+# 1 if the marker is back, else 0, and MB_HOW to the evidence. PUB_LISTED is 1 after any listing,
+# an incomplete one included, so PUB_OWN counts only if PUB_OK is 1 too. Otherwise a probe
+# decides, and only a confirmed absence counts as gone: a failed lookup counts as back, but it
+# shows no marker, so MB_UNSURE names the failed check and the callers do not say "is back".
+marker_back() {
+  MB_UNSURE=''
+  if ((PUB_LISTED && PUB_OK)); then
+    MB_BACK=$PUB_OWN MB_HOW="in the final listing"
+    return 0
+  fi
+  MS_STATE=unknown
+  marker_state "$DBSW_STATE_DIR/db-switchover-stop/$NM_RUN_ID"
+  MB_BACK=1 MB_HOW="after the final publication, which gave no complete listing (lookup: $MS_STATE)"
+  if [[ $MS_STATE == absent ]]; then MB_BACK=0; fi
+  if [[ $MS_STATE == unknown ]]; then MB_UNSURE="the final publication gave no complete listing, and the lookup failed"; fi
+}
+
+# final_listed NAME: the last publication gave a complete listing, and it names NAME. A failed
+# lookup shows no marker, so only such a listing lets a message say that the marker stays.
+final_listed() {
+  local n
+  if ((! PUB_LISTED || ! PUB_OK)); then return 1; fi
+  for n in "${MK_NAMES[@]}"; do
+    if [[ $n == "$1" ]]; then return 0; fi
+  done
+  return 1
+}
+
+# publish_metric [after]: the listing and the replacement run under the metric lock, so an older
 # observation cannot overwrite a newer one. Check 3 also stops on what this later listing sees,
-# so PUB_LISTED, PUB_OK and PUB_OWN keep its result.
+# so PUB_LISTED, PUB_OK and PUB_OWN keep its result. "after" marks the publication that follows a
+# removal of this run's marker; the guard publishes only if that one has not started.
 publish_metric() {
+  if [[ ${1:-} == after ]]; then PUB_DONE_AFTER=1; fi
   local lockf="$DBSW_METRIC_FILE.lock" tmp active=0 since=0 mt
   PUB_LISTED=0
   if ! { exec 8>>"$lockf"; } 2>/dev/null; then
@@ -390,21 +480,38 @@ publish_metric() {
 # ---------------------------------------------------------------- reads
 
 # unlocked CMD...: call it only as the first command of a subshell, `(unlocked cmd ...)` or
-# `$(unlocked cmd ...)`. It closes that shell's copy of the lock fd, then becomes CMD, so a
-# command that outlives this process, such as a read left running after a SIGKILL, cannot hold
-# the maintenance lock. Closing the fd on CMD alone, or in a nested `$(nolock ...)`, leaves the
-# waiting shell's copy open.
+# `$(unlocked cmd ...)`. It closes that shell's copy of the lock fd and of the caller's stdout,
+# then replaces the subshell with CMD, so a command that outlives this process, such as a read
+# left running after a SIGKILL, holds neither. Closing the fd on CMD alone, or in a nested
+# `$(nolock ...)`, leaves the waiting shell's copy open.
 unlocked() {
   if ((BASH_SUBSHELL == 0)); then
     echo "db-switchover.sh: unlocked called outside a subshell" >&2
     exit 3
   fi
   if [[ -n $LOCK_FD ]]; then exec {LOCK_FD}>&-; fi
+  # A command left running after the script ends must not hold the caller's stdout open.
+  if ((RESULT_FD != 1)); then exec {RESULT_FD}>&-; fi
   exec "$@"
 }
 
 # nolock CMD...: runs an external command without the lock fd, outside $(...).
 nolock() { (unlocked "$@"); }
+
+# keeplock CMD...: call it only as the first command of a subshell, `(keeplock cmd ...)`. It
+# closes that shell's copy of the caller's stdout and becomes CMD, but keeps the lock fd: a link or
+# an rm of a stop marker left running after a SIGKILL may still create or unlink it, so a later
+# call must not take the lock and use the marker path until that command has ended.
+keeplock() {
+  if ((BASH_SUBSHELL == 0)); then
+    echo "db-switchover.sh: keeplock called outside a subshell" >&2
+    exit 3
+  fi
+  if ((RESULT_FD != 1)); then exec {RESULT_FD}>&-; fi
+  exec "$@"
+}
+
+withlock() { (keeplock "$@"); }
 
 # run_bounded LIMIT OUT ERR CMD...: runs CMD without the lock fd under
 # `timeout --foreground -k 5 <seconds left until LIMIT>`, stdout to OUT, stderr to ERR ("-"
@@ -743,6 +850,8 @@ snap_pods() {
   done <<<"$lines"
   if ((${#S_NAME[@]} != 2)); then snap_fail "found ${#S_NAME[@]} MySQL pods, want 2" || return 1; fi
   if ((${#S_HAP[@]} != 2)); then snap_fail "found ${#S_HAP[@]} HAProxy pods, want 2" || return 1; fi
+  if [[ ${S_NAME[0]} == "${S_NAME[1]}" ]]; then snap_fail "the pod list names the MySQL pod ${S_NAME[0]} twice" || return 1; fi
+  if [[ ${S_HAP[0]} == "${S_HAP[1]}" ]]; then snap_fail "the pod list names the HAProxy pod ${S_HAP[0]} twice" || return 1; fi
   if [[ -z $S_ORC ]]; then
     snap_fail "no Running and Ready orchestrator pod runs on a node other than '${WORKER}'" || return 1
   fi
@@ -828,33 +937,43 @@ snap_orc() {
   fi
 }
 
-snap_haproxy() {
-  local j list line n names
+# parse_hap_list: the server lines of the mysql-replicas list in READ_OUT. HL_N counts them,
+# HL_NAME1 and HL_ADDR1 hold the first one's name and address, HL_LIST every name. pin.sh
+# replica_servers reads field 2, the server name: the pod IP with dashes. Field 3 is the address
+# HAProxy connects to.
+parse_hap_list() {
+  local list line
   local -a srv
+  HL_N=0 HL_NAME1='' HL_ADDR1='' HL_LIST=''
+  # shellcheck disable=SC2016 # an awk program, not shell
+  list=$(unlocked awk '$1 == "backend" { f = ($2 == "mysql-replicas"); next } f && $1 == "server" { print $2, $3 }' <<<"$READ_OUT") || return 1
+  mapfile -t srv <<<"$list"
+  for line in "${srv[@]}"; do
+    if [[ -z $line ]]; then continue; fi
+    if ((HL_N == 0)); then
+      HL_NAME1=${line%% *}
+      HL_ADDR1=${line#* }
+    fi
+    HL_N=$((HL_N + 1))
+    HL_LIST+="${HL_LIST:+ }${line%% *}"
+  done
+}
+
+snap_haproxy() {
+  local j
   for j in 0 1; do
     snap_read "the mysql-replicas list of ${S_HAP[j]}" valid_hap_list kubectl -n databases exec "${S_HAP[j]}" -c haproxy -- \
       sed -n '/backend mysql-replicas/,/backend mysql-x/p' /etc/haproxy/mysql/haproxy.cfg || return 1
-    # pin.sh replica_servers reads field 2, the server name: the pod IP with dashes. Field 3 is
-    # the address HAProxy connects to.
-    # shellcheck disable=SC2016 # an awk program, not shell
-    if ! list=$(unlocked awk '$1 == "backend" { f = ($2 == "mysql-replicas"); next } f && $1 == "server" { print $2, $3 }' <<<"$READ_OUT"); then
+    if ! parse_hap_list; then
       snap_fail "cannot parse the mysql-replicas list of ${S_HAP[j]}"
       return 1
     fi
-    mapfile -t srv <<<"$list"
-    n=0
-    names=''
-    for line in "${srv[@]}"; do
-      if [[ -z $line ]]; then continue; fi
-      if ((n == 0)); then
-        S_HAPNAME1[j]=${line%% *}
-        S_HAPADDR1[j]=${line#* }
-      fi
-      n=$((n + 1))
-      names+="${names:+ }${line%% *}"
-    done
-    S_HAPN[j]=$n
-    S_HAPLIST[j]=$names
+    S_HAPN[j]=$HL_N
+    S_HAPLIST[j]=$HL_LIST
+    if ((HL_N > 0)); then
+      S_HAPNAME1[j]=$HL_NAME1
+      S_HAPADDR1[j]=$HL_ADDR1
+    fi
   done
 }
 
@@ -1188,6 +1307,713 @@ mysql_catchup() {
   done
 }
 
+# ---------------------------------------------------------------- the move (Task 1 steps 5.4-5.14)
+
+readonly TAKEOVER_RE='^(main-mysql-mysql-[0-9]+)\.main-mysql-mysql\.databases:3306$'
+# The pods and the orc pod of the last snapshot. The steps after the marker read into P_* and
+# HP_*, never into the snapshot's S_* arrays, so these stay as the takeover found them.
+MV_OLD='' MV_NEW='' MV_OLD_IP='' MV_NEW_IP='' MV_W=-1 MV_R=-1 MV_ORC='' MV_STARTED=0
+MV_FROM='' MV_TO='' MV_REASON='' RESULTS_FILE=''
+MV_HAP=()
+MV_DELETED=()
+P_RO=() P_SRO=() P_SRC=() P_IO=() P_APP=() HP_LIST=()
+# MOVE_GUARDED is 1 from the moment move_marker sets the TERM, INT and HUP traps: from there,
+# finish is the only planned exit, and any other exit goes through guard_exit.
+MOVE_GUARDED=0
+# The step the move is in, for the guard's line.
+MV_STEP=move-marker
+# The guard's phase: pre-moved from the traps on, rollback right before the step-5.6 rollback's rm,
+# post-moved once the step-5.11 append has succeeded, cleaned once every other run's marker is
+# gone. The script saves MV_MOVED_LINE after the moved append succeeds; the guard reads it only
+# in cleaned, which comes later.
+MV_PHASE='' MV_MOVED_LINE=''
+PUB_DONE_AFTER=0 PUB_LISTED=0 PUB_OK=0 PUB_OWN=0 MB_UNSURE=''
+MS_STATE=unknown
+declare -A HP_UID=() HP_READY=() HP_LIVE=() HP_IP=()
+
+# marker_state PATH: sets MS_STATE to present, absent or unknown. Only the word perl prints after
+# its lstat counts, so a failed fork, a failed redirection or a killed perl is unknown, and every
+# caller treats unknown as present. unlocked is the substitution's first command: a nested shell
+# that waits for perl would keep the lock and the caller's stdout open.
+marker_state() {
+  local out
+  # shellcheck disable=SC2016 # Perl code
+  out=$(unlocked perl -e 'if (lstat $ARGV[0]) { print "present" } elsif ($!{ENOENT}) { print "absent" } else { exit 2 }' "$1" 2>/dev/null) || out=''
+  case $out in
+  present | absent) MS_STATE=$out ;;
+  *) MS_STATE=unknown ;;
+  esac
+}
+
+# guard_exit REASON: every exit after the guard is armed other than finish. The line comes from
+# the recorded row-5 line, else from the phase and a probe of this run's marker; only the stop rows
+# append. Only cleaned with this run's marker absent gives moved: in post-moved another run's
+# marker may stay. The line goes to the caller before the missing publication, so a failure in
+# the publication cannot leave the caller without it; a SIGPIPE at the print ends the call there.
+guard_exit() {
+  local line status=20 append=1 pub=0
+  PLANNED_EXIT=1
+  if [[ -n $RECORDED_LINE ]]; then
+    line=$RECORDED_LINE status=$RECORDED_STATUS append=0
+    log_step "$MV_STEP" stop "$RECORDED_LOG; $1" || true
+    if ((! RECORDED_APPEND_STARTED)); then
+      RESULT_TEXT=$RECORDED_LINE
+      append_result || true
+    fi
+  else
+    MS_STATE=unknown
+    marker_state "$DBSW_STATE_DIR/db-switchover-stop/$NM_RUN_ID" || true
+    if [[ $MS_STATE == absent && $MV_PHASE == cleaned ]]; then
+      log_step "$MV_STEP" move "moved: this run's marker is gone; $1" || true
+      RESULT_TEXT=$MV_MOVED_LINE status=0 append=0
+    elif [[ $MS_STATE == absent && $MV_PHASE == rollback ]]; then
+      log_step "$MV_STEP" skip "metric-unpublished: this run's marker is gone; $1" || true
+      result_text skip metric-unpublished move-metric "$MV_ROLLBACK_REASON" "$MV_OLD" "" || true
+      status=10 append=0
+    elif [[ $MS_STATE == absent && $MV_PHASE == pre-moved ]]; then
+      log_step "$MV_STEP" stop "marker-unpersisted: the stop marker of run $NM_RUN_ID is absent: $1" || true
+      result_text stop marker-unpersisted "$MV_STEP" "the stop marker of run $NM_RUN_ID is absent: $1" "$MV_FROM" "$MV_TO" || true
+      status=21
+    else
+      log_step "$MV_STEP" stop "unplanned-exit: $1" || true
+      result_text stop unplanned-exit "$MV_STEP" "$1" "$MV_FROM" "$MV_TO" || true
+    fi
+    line=$RESULT_TEXT
+  fi
+  if ((append)); then append_result || true; fi
+  # The publication follows the line chosen, even if the print returns an error: the marker is
+  # gone either way. If SIGPIPE ends the call at the print, the publication does not run.
+  if ((status == 0 || status == 10)) && ((! PUB_DONE_AFTER)); then pub=1; fi
+  if ! printf '%s\n' "$line" 1>&"$RESULT_FD" 2>/dev/null; then status=1; fi
+  if ((pub)); then publish_metric || true; fi
+  if [[ -n $WORK_DIR ]]; then nolock rm -rf "$WORK_DIR" 2>/dev/null || true; fi
+  exit "$status"
+}
+
+# The handlers only record the signal. The move acts on it at named checkpoints (sig_check), each
+# before a planned outcome has started, so a handler never runs a result line in the middle of a
+# step.
+# shellcheck disable=SC2329 # called by the TERM, INT and HUP traps
+on_signal() { SIG_PENDING=${SIG_PENDING:-$1}; }
+
+set_sig_traps() {
+  trap 'on_signal TERM' TERM
+  trap 'on_signal INT' INT
+  trap 'on_signal HUP' HUP
+}
+
+sig_check() {
+  if [[ -n $SIG_PENDING ]] && ((! PLANNED_EXIT)); then guard_exit "the call received SIG$SIG_PENDING"; fi
+}
+
+# move_stop STEP REASON: after the marker write, every failure is a stop (exit 20, postcondition).
+move_stop() { finish stop postcondition "$1" "$2" 20 "$MV_FROM" "$MV_TO"; }
+
+append_result() {
+  if [[ ${1:-} == recorded ]]; then RECORDED_APPEND_STARTED=1; fi
+  { printf '%s\n' "$RESULT_TEXT" >>"$RESULTS_FILE"; } 2>/dev/null
+}
+
+# finish_recorded RESULT CODE STEP REASON STATUS FROM TO: finish, after appending the same line
+# to the results file. A failed append is logged and does not change the exit.
+finish_recorded() {
+  local appended=1
+  result_text "$1" "$2" "$3" "$4" "$6" "$7"
+  RECORDED_LINE=$RESULT_TEXT RECORDED_STATUS=$5 RECORDED_LOG="$2: $4"
+  append_result recorded || appended=0
+  if ((! appended)); then log_note "$3" "cannot append the stop line to $RESULTS_FILE"; fi
+  finish "$@"
+}
+
+# move_pause BOUND STEP WHAT LAST: the pause between two polls of a step after the marker, as
+# mysql_catchup pauses. Stops the call if the overall deadline or BOUND has passed after it.
+move_pause() {
+  local limit=$1 left_us
+  if ((DBSW_DEADLINE_AT < limit)); then limit=$DBSW_DEADLINE_AT; fi
+  left_us=$(usec_left "$limit")
+  if ((left_us > POLL_US)); then left_us=$POLL_US; fi
+  if ((left_us > 0)); then nolock sleep "$(fmt_usec "$left_us")"; fi
+  if (($(epoch) >= DBSW_DEADLINE_AT)); then
+    move_stop "$2" "the overall deadline passed during the $3 wait; last poll: $4"
+  fi
+  if (($(epoch) >= $1)); then move_stop "$2" "the $3 bound ended; last poll: $4"; fi
+}
+
+# move_read_status LABEL: maps the last read_cmd result to P_STATUS (ok, cannot-read, cut or
+# deadline) and P_WHY; fails unless the read is ok. A read the step bound cut means the bound ended.
+move_read_status() {
+  if [[ $READ_RESULT == ok ]]; then return 0; fi
+  if [[ $READ_RESULT == deadline ]]; then
+    P_STATUS=deadline
+  elif ((READ_CUT)); then
+    P_STATUS='cut'
+  else
+    P_STATUS=cannot-read
+  fi
+  P_WHY="cannot read $1"
+  return 1
+}
+
+# shellcheck disable=SC2329
+valid_endpointslices() {
+  nolock jq -e -s 'length == 1 and (.[0] | type == "object" and (.items | type) == "array"
+    and all(.items[]; type == "object" and (.addressType | type) == "string"
+      and (.endpoints == null or ((.endpoints | type) == "array" and all(.endpoints[]; type == "object"
+        and (.addresses | type) == "array" and all(.addresses[]; type == "string")
+        and (.conditions == null or (.conditions | type) == "object")
+        and (.targetRef == null or ((.targetRef | type) == "object"
+          and (.targetRef.name == null or (.targetRef.name | type) == "string"))))))))' \
+    >/dev/null 2>&1 <<<"$1"
+}
+
+# hap_delete deletes a HAProxy pod by the UID the script read, so the UID must be a string. If a
+# list names a MySQL or HAProxy pod twice, hap_pods would keep only the last entry, so the
+# validator refuses the list and read_cmd retries it.
+# shellcheck disable=SC2329
+valid_move_pods() {
+  valid_snap_pods "$1" || return 1
+  nolock jq -e '[.items[] | select(.metadata.labels["app.kubernetes.io/instance"] == "main-mysql")]
+    | all(.[]; (.metadata.uid | type) == "string" and .metadata.uid != "")
+    and ([.[] | select(.metadata.labels["app.kubernetes.io/component"] == "proxy"
+        or .metadata.labels["app.kubernetes.io/component"] == "database") | .metadata.name]
+      | length == (unique | length))' >/dev/null 2>&1 <<<"$1"
+}
+
+# post_reads BOUND: the reads that postconditions 1-4 need (step 5.8 and the final check): the SQL
+# row of each MySQL pod, orchestrator's master through the takeover's orc pod, and the primary
+# Service's EndpointSlices. Then evaluates the postconditions in order. Sets P_STATUS (ok; wait if
+# a postcondition does not hold; two-writers; or a failed read's status) and P_WHY.
+post_reads() {
+  local bound=$1 i pod ep
+  P_STATUS=ok P_WHY=''
+  for i in 0 1; do
+    pod=${S_NAME[i]}
+    READ_LABEL="the SQL state of $pod" read_cmd "$bound" valid_sql_row \
+      kubectl -n databases exec "$pod" -c mysql -- \
+      bash -c "$IN_POD" in-pod "$MYSQL_PW_FILE" -uroot -N -B -e "$STATE_SQL"
+    move_read_status "the SQL state of $pod" || return 0
+    IFS=$'\t' read -r "P_RO[i]" "P_SRO[i]" "P_SRC[i]" "P_IO[i]" "P_APP[i]" _ _ _ <<<"$READ_OUT"
+  done
+  if [[ ${P_RO[0]} == 0 && ${P_SRO[0]} == 0 && ${P_RO[1]} == 0 && ${P_SRO[1]} == 0 ]]; then
+    P_STATUS=two-writers
+    P_WHY="both MySQL servers are writable"
+    return 0
+  fi
+  READ_LABEL="the orchestrator master from $MV_ORC" read_cmd "$bound" valid_orc_master \
+    kubectl -n databases exec "$MV_ORC" -c orchestrator -- bash -c "$ORC_WRAP" orc -c which-cluster-master -i "$ORC_ANY_INSTANCE"
+  move_read_status "the orchestrator master from $MV_ORC" || return 0
+  P_MASTER=${READ_OUT%%.*}
+  READ_LABEL="the EndpointSlices of main-mysql-mysql-primary" read_cmd "$bound" valid_endpointslices \
+    kubectl -n databases get endpointslices -l kubernetes.io/service-name=main-mysql-mysql-primary -o json
+  move_read_status "the EndpointSlices of main-mysql-mysql-primary" || return 0
+  # Only IPv4 slices count, so an IPv6 slice after the dual-stack rollout changes nothing.
+  # shellcheck disable=SC2016 # a jq program, not shell
+  if ! ep=$(unlocked jq -r --arg ip "$MV_NEW_IP" --arg pod "$MV_NEW" '[.items[] | select(.addressType == "IPv4") | .endpoints[]?]
+      | ((length == 1 and .[0].addresses == [$ip] and .[0].targetRef.name == $pod and .[0].conditions.ready == true) | tostring),
+        (map("\(.targetRef.name // "-")=\(.addresses | join(","))/ready=\(.conditions.ready | tostring)") | join(" ")
+          | if . == "" then "none" else . end)' 2>/dev/null <<<"$READ_OUT"); then
+    P_STATUS=cannot-read
+    P_WHY="cannot parse the EndpointSlices of main-mysql-mysql-primary"
+    return 0
+  fi
+  P_ENDPOINTS=${ep#*$'\n'}
+  if [[ $P_MASTER != "$MV_NEW" ]]; then
+    P_STATUS='wait'
+    P_WHY="postcondition 1: orchestrator names $P_MASTER as master, want $MV_NEW"
+  elif [[ ${P_RO[MV_R]} != 0 || ${P_SRO[MV_R]} != 0 || ${P_RO[MV_W]} != 1 || ${P_SRO[MV_W]} != 1 ]]; then
+    P_STATUS='wait'
+    P_WHY="postcondition 2: $MV_NEW has read_only=${P_RO[MV_R]} super_read_only=${P_SRO[MV_R]}, $MV_OLD has read_only=${P_RO[MV_W]} super_read_only=${P_SRO[MV_W]}"
+  elif [[ ${P_IO[MV_W]} != ON || ${P_APP[MV_W]} != ON ]] || ! is_pod_fqdn "${P_SRC[MV_W]}" "$MV_NEW"; then
+    P_STATUS='wait'
+    P_WHY="postcondition 3: $MV_OLD replicates from '${P_SRC[MV_W]}' with IO=${P_IO[MV_W]} SQL=${P_APP[MV_W]}, want $MV_NEW with IO and SQL ON"
+  elif [[ ${ep%%$'\n'*} != true ]]; then
+    P_STATUS='wait'
+    P_WHY="postcondition 4: the IPv4 endpoints of main-mysql-mysql-primary are '$P_ENDPOINTS', want one ready $MV_NEW=$MV_NEW_IP"
+  fi
+}
+
+# hap_pods BOUND: the namespace pod list. HP_UID, HP_READY and HP_LIVE hold each HAProxy pod's
+# UID, Ready state and deletion state; a pod absent from a valid list has no entry (NotFound).
+# HP_IP holds each MySQL pod's IP ("-" if it has none).
+hap_pods() {
+  local lines comp name uid ready live ip
+  READ_LABEL="the pod list" read_cmd "$1" valid_move_pods kubectl -n databases get pods -o json
+  move_read_status "the pod list" || return 1
+  # shellcheck disable=SC2016 # a jq program, not shell
+  if ! lines=$(unlocked jq -r '.items[] | select(.metadata.labels["app.kubernetes.io/instance"] == "main-mysql"
+      and (.metadata.labels["app.kubernetes.io/component"] == "proxy"
+        or .metadata.labels["app.kubernetes.io/component"] == "database"))
+    | [.metadata.labels["app.kubernetes.io/component"], .metadata.name, .metadata.uid,
+       (if any(.status.conditions[]?; .type == "Ready" and .status == "True") then "ready" else "not-ready" end),
+       (if .metadata.deletionTimestamp == null then "live" else "deleting" end),
+       (if (.status.podIP // "") == "" then "-" else .status.podIP end)] | @tsv' 2>/dev/null <<<"$READ_OUT"); then
+    P_STATUS=cannot-read
+    P_WHY="cannot parse the pod list"
+    return 1
+  fi
+  HP_UID=() HP_READY=() HP_LIVE=() HP_IP=()
+  while IFS=$'\t' read -r comp name uid ready live ip; do
+    if [[ -z $name ]]; then continue; fi
+    if [[ $comp == database ]]; then
+      HP_IP["$name"]=$ip
+      continue
+    fi
+    HP_UID["$name"]=$uid
+    HP_READY["$name"]=$ready
+    HP_LIVE["$name"]=$live
+  done <<<"$lines"
+}
+
+# hap_list_ok POD BOUND: POD's mysql-replicas list names exactly the old master, in term 3's
+# format. Sets P_STATUS and P_WHY if not.
+hap_list_ok() {
+  local want=${MV_OLD_IP//./-}
+  local addr=$want$HAP_ADDR_SUFFIX
+  READ_LABEL="the mysql-replicas list of $1" read_cmd "$2" valid_hap_list kubectl -n databases exec "$1" -c haproxy -- \
+    sed -n '/backend mysql-replicas/,/backend mysql-x/p' /etc/haproxy/mysql/haproxy.cfg
+  move_read_status "the mysql-replicas list of $1" || return 1
+  if ! parse_hap_list; then
+    P_STATUS=cannot-read
+    P_WHY="cannot parse the mysql-replicas list of $1"
+    return 1
+  fi
+  if ((HL_N != 1)) || [[ $HL_NAME1 != "$want" || $HL_ADDR1 != "$addr" ]]; then
+    P_STATUS='wait'
+    P_WHY="$1 mysql-replicas lists $HL_N server(s) '$HL_LIST', first at '$HL_ADDR1'; want one server '$want' at '$addr' ($MV_OLD)"
+    return 1
+  fi
+}
+
+was_deleted() { # UID
+  local u
+  for u in "${MV_DELETED[@]}"; do
+    if [[ $u == "$1" ]]; then return 0; fi
+  done
+  return 1
+}
+
+# Step 5.4: an empty append proves the results file opens before anything changes.
+move_record_check() {
+  if ! { : >>"$RESULTS_FILE"; } 2>/dev/null; then
+    finish skip record-unwritable move-record-check "cannot open $RESULTS_FILE for append" 10 "$MV_OLD"
+  fi
+  log_note move-record-check "$RESULTS_FILE opens for append"
+}
+
+# Step 5.5: the marker holds the state before the takeover.
+move_marker() {
+  local text
+  state_lines
+  printf -v text '%s\n' "${STATE_LINES[@]}"
+  # From here a signal no longer has its default action: the handler records it, and the guard
+  # covers any exit but finish. If the write fails, the planned exit 21 ends the call and the
+  # signal is not acted on. If it succeeds, the first checkpoint acts on the signal.
+  set_sig_traps
+  MV_PHASE=pre-moved
+  MOVE_GUARDED=1
+  if ! write_marker "${text%$'\n'}"; then
+    finish stop marker-unpersisted move-marker "cannot write the stop marker for run $NM_RUN_ID" 21 "$MV_OLD"
+  fi
+  sig_check
+}
+
+readonly MV_ROLLBACK_REASON="cannot publish the stop metric; nothing changed and the marker is removed"
+
+# Step 5.6, with row 3 of "Local write failures": without a published metric the move does not
+# start, and the script removes only the marker this call wrote. If the marker may stay and the
+# final publication's listing is complete, that listing decides the line. If that listing does
+# not show the marker, the line says so and still stops (absent). If no complete listing decides,
+# the line says that the marker stays only if a check showed it (seen). If no check showed it,
+# the line names the failed check (failed).
+move_publish() {
+  local marker="$DBSW_STATE_DIR/db-switchover-stop/$NM_RUN_ID" removed=0 seen=0 absent=0 failed=''
+  if publish_metric; then
+    if ((! PUB_OK)); then
+      finish stop marker-unpersisted move-metric "the publication could not list the marker directory, so the stop marker of run $NM_RUN_ID is not confirmed" 21 "$MV_OLD"
+    fi
+    if ((! PUB_OWN)); then
+      finish stop marker-unpersisted move-metric "the publication did not list the stop marker of run $NM_RUN_ID" 21 "$MV_OLD"
+    fi
+    sig_check
+    return 0
+  fi
+  if ((! WM_LINKED)); then
+    failed="this call did not write it"
+    # The failed publication's listing is newer than write_marker's check, which found the marker.
+    if ((PUB_LISTED && PUB_OK && ! PUB_OWN)); then
+      failed+=", and the listing of the failed publication does not show it"
+      log_note move-metric "this call did not write $marker, and the listing of the failed publication does not show it"
+    else
+      seen=1
+      log_note move-metric "this call did not write $marker, so it stays"
+    fi
+  else
+    MV_PHASE=rollback
+    # A child killed after its unlink exits with a signal status, so the probe decides.
+    if ! withlock rm -- "$marker" 2>/dev/null; then log_note move-metric "rm of $marker exited non-zero"; fi
+    marker_state "$marker"
+    if [[ $MS_STATE == absent ]]; then
+      removed=1
+      log_note move-metric "removed the stop marker $marker that this call wrote"
+    elif [[ $MS_STATE == present ]]; then
+      seen=1 failed="the lookup after its rm shows the marker"
+      log_note move-metric "cannot remove the stop marker $marker: the lookup after its rm shows it"
+    else
+      failed="the lookup after its rm failed"
+      log_note move-metric "cannot look up the stop marker $marker after its rm"
+    fi
+  fi
+  if ! publish_metric after; then log_note move-metric "the publication after the rollback failed"; fi
+  if ((removed)); then
+    marker_back
+    if ((! MB_BACK)); then finish skip metric-unpublished move-metric "$MV_ROLLBACK_REASON" 10 "$MV_OLD"; fi
+    if [[ -n $MB_UNSURE ]]; then
+      log_note move-metric "cannot confirm that the stop marker $marker is gone: $MB_UNSURE"
+      finish stop marker-present move-metric "cannot publish the stop metric, and cannot confirm that the stop marker $marker is gone: $MB_UNSURE" 20 "$MV_OLD"
+    fi
+    log_note move-metric "the stop marker $marker is back $MB_HOW"
+    seen=1
+  elif ((PUB_LISTED && PUB_OK)); then
+    seen=0
+    if final_listed "$NM_RUN_ID"; then seen=1; else absent=1; fi
+  fi
+  if ((seen)); then
+    finish stop marker-present move-metric "cannot publish the stop metric, and the stop marker $marker stays" 20 "$MV_OLD"
+  fi
+  if ((absent)); then
+    finish stop marker-present move-metric "cannot publish the stop metric; the final listing does not show the stop marker $marker, but $failed, so the script stops" 20 "$MV_OLD"
+  fi
+  finish stop marker-present move-metric "cannot publish the stop metric, and cannot confirm that the stop marker $marker is gone: $failed" 20 "$MV_OLD"
+}
+
+# Step 5.7: the takeover runs once. Its reply and stderr can hold what the authenticated client
+# echoes, so they go to files and never to the log; the log gets the exit status only.
+move_takeover() {
+  local limit started out err raw line
+  MV_FROM=$MV_OLD
+  limit=$(($(epoch) + DBSW_TAKEOVER_WAIT))
+  if ((DBSW_DEADLINE_AT < limit)); then limit=$DBSW_DEADLINE_AT; fi
+  log_note takeover "takeover bound_at=$limit"
+  if ! ensure_work_dir || ! out=$(unlocked mktemp "$WORK_DIR/takeover.XXXXXX" 2>/dev/null) ||
+    ! err=$(unlocked mktemp "$WORK_DIR/takeover.XXXXXX" 2>/dev/null); then
+    move_stop takeover "cannot create a temp file; the takeover did not start"
+  fi
+  started=$(epoch)
+  # Open window: a signal after this checkpoint and before run_bounded forks lets the takeover
+  # start; bash cannot block a signal across a fork. The checkpoint after the reply acts on it.
+  sig_check
+  run_bounded "$limit" "$out" "$err" kubectl -n databases exec "$MV_ORC" -c orchestrator -- \
+    bash -c "$ORC_WRAP" orc -c graceful-master-takeover-auto -i "$MV_OLD$MYSQL_FQDN_SUFFIX:3306"
+  if ((! RUN_STARTED)); then move_stop takeover "no time left to start the takeover"; fi
+  log_note takeover "the takeover through $MV_ORC exited with status $RUN_RC after $(($(epoch) - started))s"
+  if ((RUN_RC != 0)); then move_stop takeover "the takeover failed or timed out: status $RUN_RC"; fi
+  # The "." keeps the trailing newlines that $(...) would drop; a NUL byte makes the reply invalid.
+  # shellcheck disable=SC2016 # Perl code
+  raw=$(unlocked perl -e 'open(my $f, "<", $ARGV[0]) or exit 1; local $/; my $s = <$f>;
+      $s = "" unless defined $s; exit 1 if $s =~ /\0/; print $s, "."' "$out" 2>/dev/null) || raw=''
+  line=${raw%.}
+  line=${line%$'\n'}
+  # =~ anchors ^ and $ to the whole string, so a reply of two lines does not match.
+  if [[ $line =~ $TAKEOVER_RE ]]; then MV_TO=${BASH_REMATCH[1]}; fi
+  if [[ -z $MV_TO ]]; then
+    move_stop takeover "the takeover exited 0, but its reply is not one line <pod>$MYSQL_FQDN_SUFFIX:3306"
+  fi
+  if [[ $MV_TO != "$MV_NEW" ]]; then
+    move_stop takeover "the takeover reply names $MV_TO, not the replica $MV_NEW"
+  fi
+  sig_check
+}
+
+# Step 5.8: poll postconditions 1-4 until they hold or DBSW_ENDPOINT_WAIT ends.
+move_endpoint_wait() {
+  local started bound poll=0
+  started=$(epoch)
+  bound=$((started + DBSW_ENDPOINT_WAIT))
+  log_note endpoint "endpoint bound_at=$bound"
+  while true; do
+    sig_check
+    poll=$((poll + 1))
+    post_reads "$bound"
+    case $P_STATUS in
+    ok)
+      log_note endpoint "postconditions 1-4 hold after $(($(epoch) - started))s and $poll poll(s)"
+      return 0
+      ;;
+    two-writers) move_stop endpoint "poll $poll: $P_WHY" ;;
+    deadline) move_stop endpoint "poll $poll: $P_WHY: the overall deadline passed" ;;
+    cut) move_stop endpoint "the endpoint bound of ${DBSW_ENDPOINT_WAIT}s ended during poll $poll ($P_WHY)" ;;
+    esac
+    log_step endpoint wait "poll $poll: $P_WHY; $((bound - $(epoch)))s of ${DBSW_ENDPOINT_WAIT}s left"
+    move_pause "$bound" endpoint endpoint "$P_WHY"
+  done
+}
+
+# hap_poll_end BOUND POLL WHAT: after a HAProxy poll that did not finish its wait.
+hap_poll_end() {
+  case $P_STATUS in
+  deadline) move_stop haproxy "poll $2 $3: $P_WHY: the overall deadline passed" ;;
+  cut) move_stop haproxy "the HAProxy bound of ${DBSW_HAPROXY_WAIT}s ended during poll $2 $3 ($P_WHY)" ;;
+  esac
+  log_step haproxy wait "poll $2 $3: $P_WHY; $(($1 - $(epoch)))s of ${DBSW_HAPROXY_WAIT}s left"
+  move_pause "$1" haproxy HAProxy "$P_WHY"
+}
+
+# hap_delete POD UID BOUND (step 5.9.2): once, bound to UID, so a pod that was replaced since
+# the read is not deleted (the API server answers 409).
+hap_delete() {
+  local opts out err limit note
+  # shellcheck disable=SC2016 # a jq program, not shell
+  if ! ensure_work_dir || ! opts=$(unlocked mktemp "$WORK_DIR/delete.XXXXXX" 2>/dev/null) ||
+    ! out=$(unlocked mktemp "$WORK_DIR/delete.XXXXXX" 2>/dev/null) ||
+    ! err=$(unlocked mktemp "$WORK_DIR/delete.XXXXXX" 2>/dev/null) ||
+    ! nolock jq -n --arg uid "$2" '{kind: "DeleteOptions", apiVersion: "v1", preconditions: {uid: $uid}}' >"$opts" 2>/dev/null; then
+    move_stop haproxy "cannot write the DeleteOptions for $1; nothing deleted"
+  fi
+  limit=$3
+  if ((DBSW_DEADLINE_AT < limit)); then limit=$DBSW_DEADLINE_AT; fi
+  # The same open window as before the takeover.
+  sig_check
+  run_bounded "$limit" "$out" "$err" kubectl delete --raw "/api/v1/namespaces/databases/pods/$1" -f "$opts"
+  if ((! RUN_STARTED)); then move_stop haproxy "no time left to delete $1"; fi
+  if ((RUN_RC != 0)); then
+    note=$(unlocked head -c 200 "$err" 2>/dev/null) || note=''
+    move_stop haproxy "the delete of $1 uid=$2 failed with status $RUN_RC: $note"
+  fi
+  MV_DELETED+=("$2")
+  log_note haproxy "deleted $1 uid=$2"
+}
+
+# Step 5.9: each HAProxy pod in turn, in name order, within one DBSW_HAPROXY_WAIT bound.
+move_haproxy() {
+  local started bound j pod other uid poll t0
+  started=$(epoch)
+  bound=$((started + DBSW_HAPROXY_WAIT))
+  log_note haproxy "haproxy bound_at=$bound"
+  for j in 0 1; do
+    pod=${MV_HAP[j]}
+    other=${MV_HAP[1 - j]}
+    t0=$(epoch)
+    poll=0
+    while true; do
+      sig_check
+      poll=$((poll + 1))
+      if hap_pods "$bound"; then
+        if [[ -z ${HP_UID["$other"]:-} ]]; then
+          P_STATUS='wait' P_WHY="the other HAProxy pod $other is not in the pod list"
+        elif [[ ${HP_READY["$other"]} != ready || ${HP_LIVE["$other"]} != live ]]; then
+          P_STATUS='wait' P_WHY="the other HAProxy pod $other is ${HP_READY["$other"]} and ${HP_LIVE["$other"]}"
+        elif [[ -z ${HP_UID["$pod"]:-} ]]; then
+          P_STATUS='wait' P_WHY="$pod is not in the pod list"
+        else
+          uid=${HP_UID["$pod"]}
+          break
+        fi
+      fi
+      hap_poll_end "$bound" "$poll" "before the delete of $pod"
+    done
+    hap_delete "$pod" "$uid" "$bound"
+    poll=0
+    while true; do
+      sig_check
+      poll=$((poll + 1))
+      if hap_pods "$bound"; then
+        uid=${HP_UID["$pod"]:-}
+        if [[ -z $uid ]]; then
+          P_STATUS='wait' P_WHY="$pod is not in the pod list yet"
+        elif was_deleted "$uid"; then
+          P_STATUS='wait' P_WHY="$pod still has the deleted UID $uid"
+        elif [[ ${HP_READY["$pod"]} != ready || ${HP_LIVE["$pod"]} != live ]]; then
+          P_STATUS='wait' P_WHY="the new $pod uid=$uid is ${HP_READY["$pod"]} and ${HP_LIVE["$pod"]}"
+        elif hap_list_ok "$pod" "$bound"; then
+          break
+        fi
+      fi
+      hap_poll_end "$bound" "$poll" "after the delete of $pod"
+    done
+    log_note haproxy "$pod is back with uid=$uid, Ready, and lists $MV_OLD, after $(($(epoch) - t0))s"
+  done
+  log_note haproxy "both HAProxy pods refreshed after $(($(epoch) - started))s"
+}
+
+# Step 5.10: postconditions 1-6 once, on fresh reads.
+move_final_check() {
+  local j pod i ip
+  post_reads ''
+  case $P_STATUS in
+  ok) ;;
+  deadline) move_stop final-check "$P_WHY: the overall deadline passed" ;;
+  *) move_stop final-check "$P_WHY" ;;
+  esac
+  if ! hap_pods ''; then move_stop final-check "$P_WHY"; fi
+  # The EndpointSlice and HAProxy checks compare against the snapshot IPs, so a MySQL pod that was
+  # recreated with another IP would pass them while the routes still name the old address.
+  for pod in "$MV_NEW" "$MV_OLD"; do
+    if [[ $pod == "$MV_NEW" ]]; then ip=$MV_NEW_IP; else ip=$MV_OLD_IP; fi
+    if [[ ${HP_IP["$pod"]:-absent} != "$ip" ]]; then
+      move_stop final-check "the pod IP of $pod is '${HP_IP["$pod"]:-absent}', not the snapshot IP '$ip'"
+    fi
+  done
+  for j in 0 1; do
+    pod=${MV_HAP[j]}
+    if [[ -z ${HP_UID["$pod"]:-} ]]; then move_stop final-check "postcondition 5: $pod is not in the pod list"; fi
+    if [[ ${HP_READY["$pod"]} != ready || ${HP_LIVE["$pod"]} != live ]] || was_deleted "${HP_UID["$pod"]}"; then
+      move_stop final-check "postcondition 5: $pod uid=${HP_UID["$pod"]} is ${HP_READY["$pod"]} and ${HP_LIVE["$pod"]}; deleted UIDs: ${MV_DELETED[*]}"
+    fi
+  done
+  for j in 0 1; do
+    if ! hap_list_ok "${MV_HAP[j]}" ''; then move_stop final-check "postcondition 5: $P_WHY"; fi
+    HP_LIST[j]=$HL_LIST
+  done
+  for i in 0 1; do
+    log_note move-after "state: mysql pod=${S_NAME[i]} read_only=${P_RO[i]} super_read_only=${P_SRO[i]} source=${P_SRC[i]} io=${P_IO[i]} sql=${P_APP[i]}"
+  done
+  log_note move-after "state: mysql orchestrator pod=$MV_ORC master=$P_MASTER"
+  log_note move-after "state: mysql primary endpoints=$P_ENDPOINTS"
+  for j in 0 1; do
+    pod=${MV_HAP[j]}
+    log_note move-after "state: mysql haproxy pod=$pod uid=${HP_UID["$pod"]} mysql-replicas=${HP_LIST[j]}"
+  done
+  log_note move-after "state: postgres not read: Task 2 adds the Postgres state block"
+}
+
+# c_sort_names: C_SORTED is MK_NAMES in C (byte) order, so the removal order does not depend on
+# directory order. An insertion sort in bash starts no process that could hold the lock.
+c_sort_names() {
+  local LC_ALL=C name i
+  C_SORTED=()
+  for name in "${MK_NAMES[@]}"; do
+    i=${#C_SORTED[@]}
+    while ((i > 0)) && [[ ${C_SORTED[i - 1]} > $name ]]; do
+      C_SORTED[i]=${C_SORTED[i - 1]}
+      i=$((i - 1))
+    done
+    C_SORTED[i]=$name
+  done
+}
+
+# Steps 5.12-5.14: other runs' markers first and this run's marker last, so a failed removal
+# leaves this run's marker in place; then one publication. If a removal fails and the final
+# publication's listing is complete, that listing decides the line. If that listing shows no
+# marker, the line says so and still stops (absent). If no complete listing decides, the line says
+# that a stop marker stays only if a check showed one that the cleanup left (seen). If no check
+# showed one, the line names the failed check (failed).
+move_cleanup() {
+  local dir="$DBSW_STATE_DIR/db-switchover-stop" name removed=1 seen=0 absent=0 failed=''
+  list_markers
+  if ((! MK_OK)); then
+    log_note cleanup "cannot list $dir, so the cleanup removes no stop marker"
+    removed=0 failed="the cleanup listing failed"
+  elif ((! MK_OWN)); then
+    log_note cleanup "the cleanup listing does not show this run's marker"
+  fi
+  if ((removed)); then
+    c_sort_names
+    for name in "${C_SORTED[@]}"; do
+      if [[ $name == "$NM_RUN_ID" ]]; then continue; fi
+      # A child killed after its unlink exits with a signal status, so the probe decides.
+      if ! withlock rm -- "$dir/$name" 2>/dev/null; then log_note cleanup "rm of the stop marker of run $name exited non-zero"; fi
+      marker_state "$dir/$name"
+      if [[ $MS_STATE != absent ]]; then
+        if [[ $MS_STATE == present ]]; then
+          seen=1 failed="the lookup after the rm of the stop marker of run $name shows it"
+          log_note cleanup "cannot remove the stop marker of run $name: the lookup after its rm shows it"
+        else
+          failed="the lookup of the stop marker of run $name failed"
+          log_note cleanup "cannot look up the stop marker of run $name after its rm"
+        fi
+        # This run's marker stays if the cleanup listing showed it: the loop ends before its rm.
+        if ((MK_OWN)); then
+          seen=1
+          log_note cleanup "the cleanup listing showed this run's marker, so this run's marker stays"
+        fi
+        removed=0
+        break
+      fi
+      log_note cleanup "removed the stop marker of run $name"
+    done
+  fi
+  if ((removed)); then
+    MV_PHASE=cleaned
+    sig_check
+    if ! withlock rm -- "$dir/$NM_RUN_ID" 2>/dev/null; then log_note cleanup "rm of the stop marker of run $NM_RUN_ID exited non-zero"; fi
+    marker_state "$dir/$NM_RUN_ID"
+    if [[ $MS_STATE == absent ]]; then
+      log_note cleanup "removed the stop marker of run $NM_RUN_ID"
+    else
+      if [[ $MS_STATE == present ]]; then
+        seen=1 failed="the lookup after the rm of the stop marker of run $NM_RUN_ID shows it"
+        log_note cleanup "cannot remove the stop marker of run $NM_RUN_ID: the lookup after its rm shows it"
+      else
+        failed="the lookup after the rm of the stop marker of run $NM_RUN_ID failed"
+        log_note cleanup "cannot look up the stop marker of run $NM_RUN_ID after its rm"
+      fi
+      removed=0
+    fi
+  fi
+  if ! publish_metric after; then
+    log_note cleanup "the metric publication after the cleanup failed; the next start republishes"
+  fi
+  if ((removed)); then
+    marker_back
+    if ((! MB_BACK)); then finish moved moved move "$MV_REASON" 0 "$MV_FROM" "$MV_TO"; fi
+    if [[ -n $MB_UNSURE ]]; then
+      log_note cleanup "cannot confirm that the stop marker of run $NM_RUN_ID is gone: $MB_UNSURE"
+      finish_recorded stop marker-not-removed cleanup "moved and recorded, but cannot confirm that the stop markers in $dir are gone: $MB_UNSURE" 20 "$MV_FROM" "$MV_TO"
+    fi
+    log_note cleanup "the stop marker of run $NM_RUN_ID is back $MB_HOW"
+    seen=1
+  elif ((PUB_LISTED && PUB_OK)); then
+    seen=0
+    if ((${#MK_NAMES[@]} > 0)); then seen=1; else absent=1; fi
+  fi
+  if ((seen)); then
+    finish_recorded stop marker-not-removed cleanup "moved and recorded, but a stop marker stays in $dir" 20 "$MV_FROM" "$MV_TO"
+  fi
+  if ((absent)); then
+    finish_recorded stop marker-not-removed cleanup "moved and recorded; the final listing shows no stop marker in $dir, but $failed, so the script stops" 20 "$MV_FROM" "$MV_TO"
+  fi
+  finish_recorded stop marker-not-removed cleanup "moved and recorded, but cannot confirm that the stop markers in $dir are gone: $failed" 20 "$MV_FROM" "$MV_TO"
+}
+
+cmd_mysql_move() {
+  prune_logs
+  mysql_catchup
+  check_headroom
+  MV_STARTED=$(epoch)
+  MV_W=$E_W MV_R=$E_R
+  MV_OLD=${S_NAME[E_W]} MV_NEW=${S_NAME[E_R]} MV_OLD_IP=${S_IP[E_W]} MV_NEW_IP=${S_IP[E_R]}
+  MV_ORC=$S_ORC MV_HAP=("${S_HAP[@]}") MV_FROM=$MV_OLD
+  RESULTS_FILE="$DBSW_LOG_DIR/results/$NM_RUN_ID.log"
+  log_state move-before
+  move_record_check
+  MV_STEP=move-marker
+  move_marker
+  MV_STEP=move-metric
+  move_publish
+  MV_STEP=takeover
+  move_takeover
+  MV_STEP=endpoint
+  move_endpoint_wait
+  MV_STEP=haproxy
+  move_haproxy
+  MV_STEP=final-check
+  sig_check
+  move_final_check
+  MV_STEP=move-record
+  # Step 5.11: the moved line goes to the results file first, then to stdout unchanged.
+  MV_REASON="moved the MySQL primary from $MV_FROM to $MV_TO in $(($(epoch) - MV_STARTED))s"
+  sig_check
+  result_text moved moved move "$MV_REASON" "$MV_FROM" "$MV_TO"
+  if ! append_result; then
+    finish stop record-failed move-record "moved, but cannot append the result line to $RESULTS_FILE" 20 "$MV_FROM" "$MV_TO"
+  fi
+  MV_MOVED_LINE=$RESULT_TEXT
+  MV_PHASE=post-moved
+  log_note move-record "appended the result line to $RESULTS_FILE"
+  MV_STEP=cleanup
+  move_cleanup
+}
+
 # ---------------------------------------------------------------- dispatch
 
 # check 6: takes the maintenance lock in this process and holds it until the process exits.
@@ -1195,7 +2021,11 @@ take_lock() {
   local wait=$1 rc
   if ! { exec {LOCK_FD}>>"$DBSW_LOCK_FILE"; } 2>/dev/null; then refuse dispatch-lock "lock error: cannot open $DBSW_LOCK_FILE"; fi
   log_note dispatch-lock "waiting up to ${wait}s for $DBSW_LOCK_FILE"
-  if flock -E 75 -w "$wait" "$LOCK_FD"; then rc=0; else rc=$?; fi
+  # The waiting flock must not keep the caller's stdout. {RESULT_FD}>&- closes it for flock alone;
+  # if RESULT_FD is still 1, it would close flock's stdout instead, so that case keeps it.
+  if ((RESULT_FD == 1)); then
+    if flock -E 75 -w "$wait" "$LOCK_FD"; then rc=0; else rc=$?; fi
+  elif flock -E 75 -w "$wait" "$LOCK_FD" {RESULT_FD}>&-; then rc=0; else rc=$?; fi
   if ((rc == 75)); then refuse dispatch-lock "lock busy: $DBSW_LOCK_FILE held for ${wait}s"; fi
   if ((rc != 0)); then refuse dispatch-lock "lock error: flock exited with status $rc"; fi
   log_note dispatch-lock "holding $DBSW_LOCK_FILE"
@@ -1334,16 +2164,6 @@ check_headroom() {
   fi
 }
 
-cmd_mysql_move() {
-  prune_logs
-  mysql_catchup
-  check_headroom
-  log_state move-before
-  log_note move "not implemented: step 5.4"
-  echo "db-switchover.sh: not implemented: step 5.4" >&2
-  exit 2
-}
-
 cmd_mysql_check() {
   read_snapshot ''
   if [[ $S_STATUS == deadline ]]; then
@@ -1398,14 +2218,30 @@ cmd_report() {
 }
 
 cmd_clear_stop() {
-  local marker="$DBSW_STATE_DIR/db-switchover-stop/$CLEAR_ID"
+  local marker="$DBSW_STATE_DIR/db-switchover-stop/$CLEAR_ID" first rm_ok=1
   if [[ -z $DBSW_LOCK_HELD ]]; then take_lock "$LOCK_WAIT_MAX"; fi
-  if [[ ! -e $marker && ! -L $marker ]]; then
+  marker_state "$marker"
+  first=$MS_STATE
+  if [[ $first == absent ]]; then
     log_note clear-stop "no stop marker for run $CLEAR_ID"
     exit 3
   fi
-  if ! nolock rm -- "$marker" 2>/dev/null; then
-    log_note clear-stop "cannot remove $marker"
+  # A child killed after its unlink exits with a signal status, so the probe decides.
+  if ! withlock rm -- "$marker" 2>/dev/null; then
+    rm_ok=0
+    log_note clear-stop "rm of $marker exited non-zero"
+  fi
+  marker_state "$marker"
+  # After the rm attempt, an exit 3 republishes first: publish_metric lists the markers itself.
+  if [[ $MS_STATE != absent ]]; then
+    log_note clear-stop "cannot remove $marker, or cannot look it up"
+    publish_metric || true
+    exit 3
+  fi
+  # If the first lookup failed and rm failed, the marker may never have existed.
+  if [[ $first == unknown ]] && ((! rm_ok)); then
+    log_note clear-stop "cannot tell whether run $CLEAR_ID had a stop marker"
+    publish_metric || true
     exit 3
   fi
   log_note clear-stop "removed the stop marker of run $CLEAR_ID"
@@ -1420,13 +2256,16 @@ main() {
   parse_args "$@"
   init_env
   check_root
+  if [[ $CMD == report ]]; then cmd_report; fi
+  # Only report prints to fd 1. Every other command keeps the caller's stdout on RESULT_FD alone,
+  # which unlocked closes, so a child left running after a SIGKILL does not hold it open.
+  exec {RESULT_FD}>&1 >/dev/null
   case $CMD in
   publish-metric)
     if ! publish_metric; then exit 3; fi
     exit 0
     ;;
   clear-stop) cmd_clear_stop ;;
-  report) cmd_report ;;
   esac
   db_dispatch
   case $CMD in
