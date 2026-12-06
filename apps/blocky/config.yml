@@ -25,6 +25,12 @@ customDNS:
   filterUnmappedTypes: true
   mapping:
     h0melab.work: 192.168.1.129,192.168.1.126
+    # A Cloudflare Worker custom domain, not a cluster host. Blocky matches
+    # the longest name first, so this line overrides the one above. If LAN
+    # clients cannot reach Percy's web UI, run
+    # `dig +short @1.1.1.1 percy.h0melab.work A`. If it prints IPv4 addresses
+    # that differ from the ones below, replace them, separated by commas.
+    percy.h0melab.work: 104.21.23.103,172.67.210.125
 
 clientLookup:
   upstream: 10.43.0.10
