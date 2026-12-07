@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-07 — Kubelet liveness checks now use n8n database readiness
+
+A planned CNPG switchover of `main-postgres` at 15:12–15:13 UTC left n8n 3.4.5 Running but not Ready for 4 h. A manual `kubectl delete pod` fixed it.
+
+| Step | Detail |
+|---|---|
+| Cause | n8n's DB monitor skips a failed health ping if no pooled connection is free ("not counted, no pooled connection free"), so it never rebuilds a pool whose 2 connections both hang (`db-connection-monitor.ts` lines 203–208 at tag `n8n@3.4.5`). `/healthz/readiness` returned 503 the whole time. Liveness was on `/healthz`, which never touches the DB, so the kubelet never restarted n8n |
+| Change | `apps/n8n/deployment.yaml`: startup and liveness move to `/healthz/readiness`. Startup can take up to about 30 min; liveness counts only after it passes. If a migration takes longer, the startup probe restarts n8n mid-migration. Liveness restarts n8n after 20 consecutive failed samples, 30 s apart (about 10 min). This reverses the July choice (`4b9f5e6a`) to keep liveness off the DB; the operator chose the 10 min and 30 min values |
+| Accepted cost | a Postgres outage or a fully busy pool that lasts about 10 min also restarts n8n, and running executions stop. If the HTTP server stops answering, the kubelet restarts it after about 10 min instead of 30 s |
+| Pending | proof at the next planned switchover: [runbooks/n8n-liveness-proof.md](runbooks/n8n-liveness-proof.md) |
+
 ### 2026-12-07 — Renovate updates the vmutils checksum
 
 `renovate.json` now reads the `VMUTILS_VERSION`/`VMUTILS_SHA256` pair through `github-release-attachments`, the datasource kubeconform already uses.
