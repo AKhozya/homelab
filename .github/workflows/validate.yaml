@@ -53,7 +53,7 @@ env:
   # vmagent.yaml follows the same release. scripts/ci/vm-version-check.sh enforces it. Renovate
   # cannot compute the checksum: if VMUTILS_VERSION changes, copy the archive's digest from
   # vmutils-linux-amd64-<version>_checksums.txt in the GitHub release.
-  VMUTILS_VERSION: v1.157.0
+  VMUTILS_VERSION: v1.158.0
   VMUTILS_SHA256: f797ecaa5045a8f8095a813a3b3e2ef697e4086affcc174547cf559768044862
 
 jobs:
