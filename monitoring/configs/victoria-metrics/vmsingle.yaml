@@ -7,7 +7,7 @@ spec:
   # Same version as VMUTILS_VERSION in validate.yaml; see vmalert.yaml.
   image:
     repository: victoriametrics/victoria-metrics
-    tag: v1.157.0
+    tag: v1.158.0
     pullPolicy: IfNotPresent
   priorityClassName: homelab-critical
   retentionPeriod: "90d"

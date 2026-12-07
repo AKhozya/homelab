@@ -7,7 +7,7 @@ spec:
   # Same version as VMUTILS_VERSION in validate.yaml; see vmalert.yaml.
   image:
     repository: victoriametrics/vmagent
-    tag: v1.157.0
+    tag: v1.158.0
     pullPolicy: IfNotPresent
   priorityClassName: homelab-critical
   # Set here, not on the Deployment, for the reason given in vmalert.yaml.
