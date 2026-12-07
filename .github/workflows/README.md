@@ -51,7 +51,7 @@ The `env` block of `validate.yaml` pins each downloaded tool to a version and a 
 | actionlint | `ACTIONLINT_VERSION` and the `.pre-commit-config.yaml` hook | version and digest; one PR moves both pins |
 | ast-grep | `AST_GREP_VERSION` (its tags carry no `v`) | version and digest, one PR per release; 23 releases in the 12 months to 2026-12-04 |
 | yamllint | the `pip install` line (no digest) and the `.pre-commit-config.yaml` hook | one PR moves both |
-| vmalert-tool | `VMUTILS_VERSION` | version only, with the VictoriaMetrics images; copy `VMUTILS_SHA256` by hand. `alert-rule-tests` checks the versions match |
+| vmalert-tool | `VMUTILS_VERSION` (the `vmutils-linux-amd64` archive) | version and digest, in one PR with the VictoriaMetrics images. The images come from Docker Hub and the archive from the GitHub release, so a PR can move part of the set first; `alert-rule-tests` fails it until the versions match |
 | kustomize | `KUSTOMIZE_VERSION` | not tracked: it must match the kustomize API that kustomize-controller embeds |
 
 The pre-commit shellcheck hook runs the shellcheck that shellcheck-py bundles, which can be older than `SHELLCHECK_VERSION`. The actionlint hook runs whatever shellcheck it finds on `PATH`. The embedded-shell hook runs the shellcheck and ast-grep on `PATH`. So a warning that only the newer shellcheck reports can first appear in CI.
