@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # If a *_SHA256 line follows a *_VERSION line, Renovate's regex manager reads the pair and
-  # updates both, so keep each pair adjacent.
+  # Keep each Renovate-managed *_SHA256 line directly below its *_VERSION line: that tool's
+  # regex in renovate.json matches both lines together.
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   # Must match what kustomize-controller embeds, or CI renders a different tree
