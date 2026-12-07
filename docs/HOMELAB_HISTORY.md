@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-07 — Renovate updates the vmutils checksum
+
+`renovate.json` now reads the `VMUTILS_VERSION`/`VMUTILS_SHA256` pair through `github-release-attachments`, the datasource kubeconform already uses.
+
+| Step | Detail |
+|---|---|
+| Incident | PR #1699 (VictoriaMetrics v1.157.0 to v1.158.0) failed `alert-rule-tests`. Renovate read `VMUTILS_VERSION` through the Docker datasource, which has no archive digest, so `VMUTILS_SHA256` kept the v1.157.0 value |
+| Manual fix | `14f867ca` copied the digest from the release's `_checksums.txt` |
+| Local proof | a Renovate 45.19.1 lookup, with all four pins set back to v1.157.0, returned v1.158.0 and digest `1da7a2f0…` on the `renovate/victoriametrics-components` branch |
+| Pending | hosted proof: a Renovate PR that changes both `VMUTILS_VERSION` and `VMUTILS_SHA256`, and passes CI's checksum check |
+
 ### 2026-12-05 — The k3s v1.37.3 bump left the CI schema version and three docs behind
 
 Renovate's `52ec5b4f` (2026-12-03) moved `k3s_version` to `v1.37.3+k3s1`. On 2026-12-05 all 4 nodes reported that version; which run installed it is not recorded here, because the drift-heal queues the rolling restart and that unit skips while `phase2-pending` exists, so the weekly reboot is not necessarily the one that did it. Renovate edits only the pin, so everything that tracks it by hand stayed at the old version:

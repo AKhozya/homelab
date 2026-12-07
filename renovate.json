@@ -42,11 +42,11 @@
     },
     {
       "customType": "regex",
-      "description": "vmalert-tool for the CI alert rule tests ships in each vmalert release",
+      "description": "vmutils (vmalert-tool) pin and digest in validate.yaml env. The github-release-attachments datasource finds the archive by its current digest and supplies the new release's digest; a docker datasource has no archive digest",
       "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
-      "matchStrings": ["\\n  VMUTILS_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n"],
-      "datasourceTemplate": "docker",
-      "depNameTemplate": "victoriametrics/vmalert"
+      "matchStrings": ["\\n  VMUTILS_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n  VMUTILS_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "VictoriaMetrics/VictoriaMetrics"
     },
     {
       "customType": "regex",
@@ -263,9 +263,9 @@
       "minimumReleaseAge": "7 days"
     },
     {
-      "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. If the PR changes VMUTILS_VERSION, it must also update VMUTILS_SHA256 in validate.yaml. An operator chart bump does not move these images",
+      "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. Docker Hub and GitHub can publish a release at different times. If any image tag differs from VMUTILS_VERSION, scripts/ci/vm-version-check.sh fails the PR. An operator chart bump does not move these images",
       "groupName": "VictoriaMetrics components",
-      "matchPackageNames": ["victoriametrics/victoria-metrics", "victoriametrics/vmalert", "victoriametrics/vmagent"],
+      "matchPackageNames": ["victoriametrics/victoria-metrics", "victoriametrics/vmalert", "victoriametrics/vmagent", "VictoriaMetrics/VictoriaMetrics"],
       "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
     },
     {
