@@ -263,7 +263,7 @@
       "minimumReleaseAge": "7 days"
     },
     {
-      "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. The images come from Docker Hub and vmutils from the GitHub release, which can appear at different times; scripts/ci/vm-version-check.sh fails a PR that moves only part of the set. An operator chart bump does not move these images",
+      "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. Docker Hub and GitHub can publish a release at different times. If any image tag differs from VMUTILS_VERSION, scripts/ci/vm-version-check.sh fails the PR. An operator chart bump does not move these images",
       "groupName": "VictoriaMetrics components",
       "matchPackageNames": ["victoriametrics/victoria-metrics", "victoriametrics/vmalert", "victoriametrics/vmagent", "VictoriaMetrics/VictoriaMetrics"],
       "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
