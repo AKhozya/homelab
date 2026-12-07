@@ -78,6 +78,8 @@ LOCK_FD=''
 CMD=''
 WORKER=''
 BEFORE=''
+# 1 from pg-wait --before until a poll lists exactly two instance pods (pg_snapshot).
+PG_BEFORE_CHECK=0
 CLEAR_ID=''
 CTX_DB=''
 LOG_OPEN=0
@@ -268,16 +270,18 @@ init_env() {
   : "${DBSW_ENDPOINT_WAIT:=30}"
   : "${DBSW_HAPROXY_WAIT:=180}"
   : "${DBSW_MOVE_HEADROOM:=300}"
+  : "${DBSW_PG_WAIT:=180}"
+  : "${DBSW_PG_REJOIN_WAIT:=300}"
   : "${DBSW_POLL_INTERVAL:=2}"
   export NM_RUN_ID DBSW_LOG_DIR DBSW_STATE_DIR DBSW_METRIC_FILE DBSW_LOCK_FILE DBSW_DEADLINE_AT \
     DBSW_CATCHUP_WAIT DBSW_TAKEOVER_WAIT DBSW_ENDPOINT_WAIT DBSW_HAPROXY_WAIT DBSW_MOVE_HEADROOM \
-    DBSW_POLL_INTERVAL
+    DBSW_PG_WAIT DBSW_PG_REJOIN_WAIT DBSW_POLL_INTERVAL
   # The CP's kubeconfig; the harness sets KUBECONFIG=/nonexistent so a missing stub fails.
   export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 
   if [[ ! $NM_RUN_ID =~ $RUN_ID_RE ]]; then usage "NM_RUN_ID must match $RUN_ID_RE"; fi
   for var in DBSW_DEADLINE_AT DBSW_CATCHUP_WAIT DBSW_TAKEOVER_WAIT DBSW_ENDPOINT_WAIT \
-    DBSW_HAPROXY_WAIT DBSW_MOVE_HEADROOM; do
+    DBSW_HAPROXY_WAIT DBSW_MOVE_HEADROOM DBSW_PG_WAIT DBSW_PG_REJOIN_WAIT; do
     if [[ ! ${!var} =~ ^[0-9]{1,12}$ ]]; then usage "$var must be a whole number of seconds"; fi
     # Bash arithmetic reads a leading zero as octal, so "08" would be an error.
     printf -v "$var" '%d' "$((10#${!var}))"
@@ -1255,7 +1259,7 @@ log_state() { # STEP
   local line
   state_lines
   for line in "${STATE_LINES[@]}"; do log_note "$1" "state: $line"; done
-  log_note "$1" "state: postgres not read: Task 2 adds the Postgres state block"
+  log_note "$1" "state: postgres not read here: pg-ready, pg-check and pg-wait log its state"
 }
 
 # mysql_catchup: snapshot, terms, and the catch-up loop (Task 1 step 5.2). Returns only if every
@@ -1873,7 +1877,7 @@ move_final_check() {
     pod=${MV_HAP[j]}
     log_note move-after "state: mysql haproxy pod=$pod uid=${HP_UID["$pod"]} mysql-replicas=${HP_LIST[j]}"
   done
-  log_note move-after "state: postgres not read: Task 2 adds the Postgres state block"
+  log_note move-after "state: postgres not read here: pg-ready, pg-check and pg-wait log its state"
 }
 
 # c_sort_names: C_SORTED is MK_NAMES in C (byte) order, so the removal order does not depend on
@@ -2014,6 +2018,344 @@ cmd_mysql_move() {
   move_cleanup
 }
 
+# ---------------------------------------------------------------- Postgres (Task 2)
+
+# The test harness keeps its own copy of this query; the fake psql answers only that text.
+readonly PG_REPL_SQL='select application_name, state from pg_stat_replication'
+readonly PG_HEALTHY_PHASE='Cluster in healthy state'
+# jq: "name<TAB>node" for each CNPG instance pod (not the pooler), "-" for an empty node, because
+# IFS=tab collapses empty fields.
+readonly PG_INSTANCES='.items[]
+  | select(.metadata.labels["cnpg.io/cluster"] == "main-postgres"
+      and .metadata.labels["cnpg.io/podRole"] == "instance")
+  | [.metadata.name, ((.spec.nodeName // "") | if . == "" then "-" else . end)] | @tsv'
+
+# The fields pg_snapshot parses need their types, so a malformed reply goes through read_cmd's
+# retries. Each field may be absent: the terms then fail on its empty value.
+# Each healthy entry must be an instance pod name. \A and \z, not PG_POD_RE: in jq, $ also matches
+# before a final newline.
+# shellcheck disable=SC2329 # read_cmd calls it by name
+valid_pg_cluster() {
+  # shellcheck disable=SC2016 # a jq program, not shell
+  nolock jq -e -s 'length == 1 and (.[0] | type == "object" and (.status | type) == "object"
+    and (.status | (.phase == null or (.phase | type) == "string")
+      and (.currentPrimary == null or (.currentPrimary | type) == "string")
+      and (.targetPrimary == null or (.targetPrimary | type) == "string")
+      and (.readyInstances == null or (.readyInstances | type) == "number")
+      and (.instancesStatus == null or ((.instancesStatus | type) == "object"
+        and all(.instancesStatus[]; type == "array" and all(.[]; type == "string"))))
+      and all((.instancesStatus.healthy // [])[]; test($re))))' --arg re '\Amain-postgres-[0-9]+\z' \
+    >/dev/null 2>&1 <<<"$1"
+}
+
+# Zero rows is a valid reply (no replica connected), not a failed read. Each line must be
+# "application_name|state"; term 3 judges the name, so only a "|" inside it fails the read.
+# shellcheck disable=SC2329 # read_cmd calls it by name
+valid_pg_repl() {
+  local line
+  if [[ -z $1 ]]; then return 0; fi
+  while IFS= read -r line; do
+    if [[ ! $line =~ ^[^|]*\|[a-z]+$ ]]; then return 1; fi
+  done <<<"$1"
+}
+
+pg_read() { # LABEL VALIDATOR CMD...
+  local label=$1
+  shift
+  READ_LABEL=$label read_cmd "$PG_BOUND" "$@"
+  if [[ $READ_RESULT == ok ]]; then return 0; fi
+  if ((READ_CUT)); then PG_CUT=1; fi
+  if [[ $READ_RESULT == deadline ]]; then PG_STATUS=deadline; else PG_STATUS=cannot-read; fi
+  PG_WHY="cannot read $label"
+  return 1
+}
+
+pg_fail() { # REASON
+  PG_STATUS=cannot-read
+  PG_WHY=$1
+  return 1
+}
+
+pg_index() { # POD: its index in PG_NAME, or -1
+  local i
+  for i in "${!PG_NAME[@]}"; do
+    if [[ ${PG_NAME[i]} == "$1" ]]; then
+      printf '%s' "$i"
+      return 0
+    fi
+  done
+  printf '%s' -1
+}
+
+# pg_primary: currentPrimary at the last snapshot, if it read one; the from= of most results.
+pg_primary() {
+  if [[ $PG_CUR =~ $PG_POD_RE ]]; then printf '%s' "$PG_CUR"; fi
+}
+
+# pg_snapshot BOUND_AT: one snapshot into the PG_* values. PG_STATUS is ok, cannot-read or
+# deadline; PG_CUT is 1 if BOUND_AT cut a read. The replication read runs only if term 2 holds:
+# mid-switchover the exec would fail, and a cannot-read would hide the replica-unhealthy.
+# PG_BEFORE_CHECK=1 makes the first pod list with exactly two instance pods end the call if
+# --before names neither, before any further read.
+pg_snapshot() {
+  local out name node i
+  PG_BOUND=$1 PG_STATUS=ok PG_WHY='' PG_CUT=0 PG_NAME=() PG_NODE=() PG_PHASE='' PG_CUR=''
+  PG_TGT='' PG_READY='' PG_HEALTHY='' PG_REPL=() PG_CLUSTER_READ=0 PG_REPL_READ=0 PG_WANT=''
+  pg_read "the pod list" valid_pod_list kubectl -n databases get pods -o json || return 0
+  if ! out=$(unlocked jq -r "$PG_INSTANCES" 2>/dev/null <<<"$READ_OUT"); then
+    pg_fail "cannot parse the pod list" || return 0
+  fi
+  while IFS=$'\t' read -r name node; do
+    if [[ -z $name ]]; then continue; fi
+    if [[ ! $name =~ $PG_POD_RE ]]; then pg_fail "an instance pod name does not match $PG_POD_RE" || return 0; fi
+    if [[ $(pg_index "$name") != -1 ]]; then pg_fail "the pod list names $name twice" || return 0; fi
+    PG_NAME+=("$name")
+    PG_NODE+=("$node")
+  done <<<"$out"
+  if ((PG_BEFORE_CHECK && ${#PG_NAME[@]} == 2)); then
+    PG_BEFORE_CHECK=0
+    if [[ $(pg_index "$BEFORE") == -1 ]]; then
+      finish skip cannot-read wait "--before $BEFORE is not one of the instance pods ${PG_NAME[*]}" 10
+    fi
+  fi
+  # Term 1 already fails: pg_eval says so without further reads.
+  if ((${#PG_NAME[@]} != 2)) || [[ " ${PG_NODE[*]} " == *" - "* ]]; then return 0; fi
+  # One sort per snapshot: if pg_eval sorted the names again, a successful retry could hide this failure.
+  # jq sorts both lists by code point; sort(1) would follow the locale.
+  # shellcheck disable=SC2016 # a jq program, not shell
+  if ! PG_WANT=$(unlocked jq -nr '$ARGS.positional | sort | join(",")' --args "${PG_NAME[@]}"); then
+    pg_fail "cannot sort the instance pod names" || return 0
+  fi
+  pg_read "the Postgres cluster" valid_pg_cluster \
+    kubectl -n databases get clusters.postgresql.cnpg.io main-postgres -o json || return 0
+  # shellcheck disable=SC2016 # a jq program, not shell
+  if ! out=$(unlocked jq -r '.status | [.phase, .currentPrimary, .targetPrimary,
+      (.readyInstances | if . == null then null else tostring end),
+      ((.instancesStatus.healthy // []) | sort | join(","))]
+      | map(if . == null or . == "" then "-" else . end) | @tsv' 2>/dev/null <<<"$READ_OUT"); then
+    pg_fail "cannot parse the Postgres cluster" || return 0
+  fi
+  IFS=$'\t' read -r PG_PHASE PG_CUR PG_TGT PG_READY PG_HEALTHY <<<"$out"
+  PG_CLUSTER_READ=1
+  for i in PG_PHASE PG_CUR PG_TGT PG_READY PG_HEALTHY; do
+    if [[ ${!i} == - ]]; then printf -v "$i" '%s' ''; fi
+  done
+  if ! pg_term2; then return 0; fi
+  pg_read "pg_stat_replication on $PG_CUR" valid_pg_repl kubectl -n databases exec "$PG_CUR" -c postgres -- \
+    psql -XAtq -v ON_ERROR_STOP=1 -F '|' -c "$PG_REPL_SQL" || return 0
+  PG_REPL_READ=1
+  if [[ -n $READ_OUT ]]; then mapfile -t PG_REPL <<<"$READ_OUT"; fi
+}
+
+pg_set() { # TERM CODE DETAIL
+  PE_TERM=$1
+  PE_CODE=$2
+  PE_DETAIL=$3
+}
+
+# pg_term2: returns 1 and sets PE_* if term 2 fails. pg_snapshot calls it before the
+# replication read, pg_eval after term 1.
+pg_term2() {
+  if [[ $PG_PHASE != "$PG_HEALTHY_PHASE" ]]; then
+    pg_set 2 replica-unhealthy "phase is '$PG_PHASE'"
+    return 1
+  fi
+  if [[ -z $PG_CUR || $PG_CUR != "$PG_TGT" ]]; then
+    pg_set 2 replica-unhealthy "currentPrimary '$PG_CUR' is not targetPrimary '$PG_TGT'"
+    return 1
+  fi
+  if [[ $PG_READY != 2 ]]; then
+    pg_set 2 replica-unhealthy "readyInstances is '$PG_READY', not 2"
+    return 1
+  fi
+  if [[ $PG_HEALTHY != "$PG_WANT" ]]; then
+    pg_set 2 replica-unhealthy "instancesStatus.healthy lists '$PG_HEALTHY', not $PG_WANT"
+    return 1
+  fi
+  if [[ $(pg_index "$PG_CUR") == -1 ]]; then
+    pg_set 2 replica-unhealthy "currentPrimary $PG_CUR is not a listed instance pod"
+    return 1
+  fi
+}
+
+# pg_eval MODE: the terms in the table's order; ready skips term 4, the location. Sets PE_CODE
+# (ok or a reason code), PE_TERM and PE_DETAIL.
+pg_eval() {
+  local i row app state
+  pg_set 0 ok ''
+  if [[ $PG_STATUS != ok ]]; then
+    pg_set 1 cannot-read "$PG_WHY"
+    return 0
+  fi
+  if ((${#PG_NAME[@]} != 2)); then
+    pg_set 1 cannot-read "the pod list has ${#PG_NAME[@]} instance pods, not 2"
+    return 0
+  fi
+  for i in 0 1; do
+    if [[ ${PG_NODE[i]} == - ]]; then
+      pg_set 1 cannot-read "${PG_NAME[i]} runs on no node (empty spec.nodeName)"
+      return 0
+    fi
+  done
+  if ! pg_term2; then return 0; fi
+  i=$(pg_index "$PG_CUR")
+  if ((${#PG_REPL[@]} != 1)); then
+    pg_set 3 replica-unhealthy "pg_stat_replication on $PG_CUR has ${#PG_REPL[@]} rows, not 1"
+    return 0
+  fi
+  row=${PG_REPL[0]}
+  app=${row%%|*}
+  state=${row#*|}
+  if [[ $app != "${PG_NAME[1 - i]}" ]]; then
+    pg_set 3 replica-unhealthy "pg_stat_replication on $PG_CUR names '$app', not ${PG_NAME[1 - i]}"
+    return 0
+  fi
+  if [[ $state != streaming ]]; then
+    pg_set 3 replica-unhealthy "the replica ${PG_NAME[1 - i]} is '$state', not streaming"
+    return 0
+  fi
+  if [[ $1 != ready && ${PG_NODE[i]} == "$WORKER" ]]; then
+    pg_set 4 primary-on-worker "the primary $PG_CUR runs on $WORKER"
+  fi
+}
+
+# pg_state_lines: what the last snapshot read, for the log and for report.
+pg_state_lines() {
+  local i role repl
+  STATE_LINES=()
+  for i in "${!PG_NAME[@]}"; do
+    role=replica
+    if ((! PG_CLUSTER_READ)) || [[ -z $PG_CUR ]]; then role='?'; elif [[ ${PG_NAME[i]} == "$PG_CUR" ]]; then role=primary; fi
+    STATE_LINES+=("postgres pod=${PG_NAME[i]} node=${PG_NODE[i]} role=$role")
+  done
+  STATE_LINES+=("postgres cluster phase=${PG_PHASE:-?} current=${PG_CUR:-?} target=${PG_TGT:-?} ready=${PG_READY:-?} healthy=${PG_HEALTHY:-?}")
+  repl="not read"
+  if ((PG_REPL_READ)); then
+    repl=$(join_comma "${PG_REPL[@]}")
+    repl=${repl:-none}
+  fi
+  STATE_LINES+=("postgres replication on ${PG_CUR:-?}: $repl")
+  if [[ $PG_STATUS != ok ]]; then STATE_LINES+=("postgres read $PG_STATUS: $PG_WHY"); fi
+}
+
+pg_log_state() { # STEP
+  local line
+  pg_state_lines
+  for line in "${STATE_LINES[@]}"; do log_note "$1" "state: $line"; done
+}
+
+# pg_poll STEP MODE WAIT: fresh snapshots until every term of MODE holds, for at most WAIT s.
+# A failed term polls again, cannot-read included, because a switchover makes reads fail for a
+# few seconds. The overall deadline ends the call at once. At the bound, the call skips with the
+# last poll's code.
+pg_poll() {
+  local step=$1 mode=$2 wait=$3 started bound poll=1 limit left left_us
+  local last_code=cannot-read last_detail='no poll finished' last_from=''
+  started=$(epoch)
+  bound=$((started + wait))
+  log_note "$step" "poll bound_at=$bound"
+  # The first snapshot is not a wait, so only the overall deadline bounds it.
+  pg_snapshot ''
+  while true; do
+    if ((PG_CLUSTER_READ)); then last_from=$(pg_primary); fi
+    if [[ $PG_STATUS == deadline ]]; then
+      pg_log_state "$step"
+      finish skip deadline "$step" "$PG_WHY: the overall deadline passed" 10 "$last_from"
+    fi
+    if ((PG_CUT)); then
+      pg_log_state "$step"
+      finish skip "$last_code" "$step" "the bound of ${wait}s ended during poll $poll ($PG_WHY); last poll: $last_detail" 10 "$last_from"
+    fi
+    pg_eval "$mode"
+    if [[ $PE_CODE == ok ]]; then
+      pg_log_state "$step"
+      log_note "$step" "the terms hold after $(($(epoch) - started))s and $poll poll(s)"
+      return 0
+    fi
+    last_code=$PE_CODE
+    last_detail="term $PE_TERM: $PE_DETAIL"
+    if ((poll == 1)); then pg_log_state "$step"; fi
+    left=$((bound - $(epoch)))
+    log_step "$step" wait "poll $poll: term $PE_TERM failed ($PE_CODE); ${left}s of ${wait}s left: $PE_DETAIL"
+    limit=$bound
+    if ((DBSW_DEADLINE_AT < limit)); then limit=$DBSW_DEADLINE_AT; fi
+    left_us=$(usec_left "$limit")
+    if ((left_us > POLL_US)); then left_us=$POLL_US; fi
+    if ((left_us > 0)); then nolock sleep "$(fmt_usec "$left_us")"; fi
+    if (($(epoch) >= DBSW_DEADLINE_AT)); then
+      pg_log_state "$step"
+      finish skip deadline "$step" "the overall deadline passed during the wait; last poll: $last_detail" 10 "$last_from"
+    fi
+    if (($(epoch) >= bound)); then
+      pg_log_state "$step"
+      finish skip "$last_code" "$step" "the bound of ${wait}s ended; last poll: $last_detail" 10 "$last_from"
+    fi
+    poll=$((poll + 1))
+    pg_snapshot "$bound"
+  done
+}
+
+cmd_pg_check() {
+  local from
+  pg_snapshot ''
+  pg_log_state check
+  from=$(pg_primary)
+  if [[ $PG_STATUS == deadline ]]; then
+    finish skip deadline check "$PG_WHY: the overall deadline passed" 10 "$from"
+  fi
+  pg_eval check
+  if [[ $PE_CODE == ok ]]; then
+    finish no-op no-op check "the primary $PG_CUR runs elsewhere than $WORKER and its replica streams" 0 "$from"
+  fi
+  finish skip "$PE_CODE" check "term $PE_TERM: $PE_DETAIL" 10 "$from"
+}
+
+cmd_pg_ready() {
+  pg_poll ready ready "$DBSW_PG_REJOIN_WAIT"
+  finish no-op no-op ready "the replica streams from the primary $PG_CUR" 0 "$(pg_primary)"
+}
+
+# pg-wait appends only a moved line. An empty append before the first poll proves the results file
+# opens; a final append that fails is event-unrecorded, a skip whose line still names the move.
+cmd_pg_wait() {
+  local reason
+  RESULTS_FILE="$DBSW_LOG_DIR/results/$NM_RUN_ID.log"
+  if ! { : >>"$RESULTS_FILE"; } 2>/dev/null; then
+    finish skip record-unwritable wait-record-check "cannot open $RESULTS_FILE for append" 10
+  fi
+  if [[ -n $BEFORE ]]; then PG_BEFORE_CHECK=1; fi
+  pg_poll wait wait "$DBSW_PG_WAIT"
+  if [[ -n $BEFORE && $BEFORE != "$PG_CUR" ]]; then
+    reason="the Postgres primary moved from $BEFORE to $PG_CUR"
+    result_text moved moved wait "$reason" "$BEFORE" "$PG_CUR"
+    if ! append_result; then
+      finish skip event-unrecorded wait-record "$reason, but cannot append the line to $RESULTS_FILE" 10 "$BEFORE" "$PG_CUR"
+    fi
+    finish moved moved wait "$reason" 0 "$BEFORE" "$PG_CUR"
+  fi
+  finish no-op no-op wait "the primary $PG_CUR runs elsewhere than $WORKER and its replica streams" 0 "$PG_CUR"
+}
+
+# report_pg: the Postgres state from one snapshot on stdout; fails, as report_mysql does, if a
+# read failed, the deadline passed or term 1 fails.
+report_pg() {
+  local line
+  pg_snapshot ''
+  if [[ $PG_STATUS == deadline ]]; then
+    echo "postgres: deadline: $PG_WHY"
+    return 1
+  fi
+  pg_state_lines
+  for line in "${STATE_LINES[@]}"; do printf '%s\n' "$line"; done
+  pg_eval ready
+  if [[ $PE_CODE == ok ]]; then
+    echo "postgres terms 1-3: ok (terms 1-3 hold)"
+  else
+    printf 'postgres terms 1-3: %s (term %s: %s)\n' "$PE_CODE" "$PE_TERM" "$(clean_text "$PE_DETAIL")"
+  fi
+  [[ $PG_STATUS == ok && $PE_CODE != cannot-read ]]
+}
+
 # ---------------------------------------------------------------- dispatch
 
 # check 6: takes the maintenance lock in this process and holds it until the process exits.
@@ -2109,7 +2451,7 @@ check_maintenance() {
 
 db_dispatch() {
   local left
-  log_note dispatch "command=$CMD lock_held=${DBSW_LOCK_HELD:-0} deadline_at=$DBSW_DEADLINE_AT catchup_wait=$DBSW_CATCHUP_WAIT takeover_wait=$DBSW_TAKEOVER_WAIT endpoint_wait=$DBSW_ENDPOINT_WAIT haproxy_wait=$DBSW_HAPROXY_WAIT move_headroom=$DBSW_MOVE_HEADROOM"
+  log_note dispatch "command=$CMD lock_held=${DBSW_LOCK_HELD:-0} deadline_at=$DBSW_DEADLINE_AT catchup_wait=$DBSW_CATCHUP_WAIT takeover_wait=$DBSW_TAKEOVER_WAIT endpoint_wait=$DBSW_ENDPOINT_WAIT haproxy_wait=$DBSW_HAPROXY_WAIT move_headroom=$DBSW_MOVE_HEADROOM pg_wait=$DBSW_PG_WAIT pg_rejoin_wait=$DBSW_PG_REJOIN_WAIT"
   check_marker
   # check 4
   if ! open_log; then
@@ -2212,7 +2554,7 @@ cmd_report() {
     exit 3
   fi
   if ! report_mysql; then listed=0; fi
-  echo "postgres: not implemented yet (Task 2)"
+  if ! report_pg; then listed=0; fi
   if ((! listed)); then exit 3; fi
   exit 0
 }
@@ -2271,6 +2613,9 @@ main() {
   case $CMD in
   mysql-move) cmd_mysql_move ;;
   mysql-check) cmd_mysql_check ;;
+  pg-check) cmd_pg_check ;;
+  pg-ready) cmd_pg_ready ;;
+  pg-wait) cmd_pg_wait ;;
   *) not_implemented ;;
   esac
 }

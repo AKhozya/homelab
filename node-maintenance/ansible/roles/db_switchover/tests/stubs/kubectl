@@ -23,10 +23,10 @@
 # to $STUB_K/stall.pids as "<role> <pid>": cmd (this stub), timeout (its parent), child,
 # orphan. A stall creates stall.ready after its records.
 # A key with no .out, .rc or .stall file fails with status 1.
-# Keys: pods, nodes, endpointslices (the primary Service's slices); for `-n databases exec <pod>
-# -c <container> -- <cmd...>`: orc-<read> (any orc pod; the read is raft-health, raft-leader,
-# raft-state, cluster, audit, blocked, master or takeover), sql<N> (main-mysql-mysql-<N>) and
-# hap<N> (main-mysql-haproxy-<N>); delete-hap<N> for `delete --raw
+# Keys: pods, nodes, endpointslices (the primary Service's slices), pgcluster (the CNPG Cluster);
+# for `-n databases exec <pod> -c <container> -- <cmd...>`: orc-<read> (any orc pod; the read is
+# raft-health, raft-leader, raft-state, cluster, audit, blocked, master or takeover), sql<N>
+# (main-mysql-mysql-<N>), hap<N> (main-mysql-haproxy-<N>) and pg<N> (main-postgres-<N>); delete-hap<N> for `delete --raw
 # /api/v1/namespaces/databases/pods/main-mysql-haproxy-<N> -f <file>`.
 # An exec runs <cmd...> here, as the pod would, with tests/stubs/pod first on PATH and every
 # "/etc/" in its argv rewritten to $STUB_K/pod/etc/, where the harness keeps the pod's secret
@@ -99,6 +99,7 @@ exec_key() {
     esac
     ;;
   mysql:main-mysql-mysql-[0-9]*) echo "sql${pod#main-mysql-mysql-}" ;;
+  postgres:main-postgres-[0-9]*) echo "pg${pod#main-postgres-}" ;;
   haproxy:main-mysql-haproxy-[0-9]*) echo "hap${pod#main-mysql-haproxy-}" ;;
   esac
 }
@@ -108,6 +109,7 @@ del_pod=''
 case "$*" in
 "-n databases get pods -o json") key=pods ;;
 "get nodes -o json") key=nodes ;;
+"-n databases get clusters.postgresql.cnpg.io main-postgres -o json") key=pgcluster ;;
 "-n databases get endpointslices -l kubernetes.io/service-name=main-mysql-mysql-primary -o json") key=endpointslices ;;
 "-n databases exec "*)
   key=$(exec_key "$@")

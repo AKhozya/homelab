@@ -6,6 +6,7 @@ Spike S2 captured most of these bytes from the cluster on 2026-11-29 (`docs/plan
 |---|---|---|---|
 | default snapshot, every predicate term holds | the files without `-refreshed` | `main-mysql-mysql-0` on `worker-node-2` | `main-mysql-mysql-1` on `worker-node` |
 | after the takeover and the HAProxy refresh | the `-refreshed` files | `main-mysql-mysql-1` on `worker-node` | `main-mysql-mysql-0` on `worker-node-2` |
+| Postgres default, every predicate term holds (the writer column is the primary) | `pg-cluster.json`, `pg-repl.txt` | `main-postgres-12` on `worker-node` | `main-postgres-11` on `worker-node-2` |
 
 | File | Source | Edit |
 |---|---|---|
@@ -24,6 +25,11 @@ Spike S2 captured most of these bytes from the cluster on 2026-11-29 (`docs/plan
 | `endpointslices.json` | `2026-12-01-primary-endpointslices.json` (read-only capture, 2026-12-01) | `jq '(.items[0].endpoints[0].targetRef.uid) = "71465405-66be-4a48-9e68-910211e96cf4"'` gives the endpoint the UID of `main-mysql-mysql-0` in `pods.json` |
 | `endpointslices-refreshed.json` | `2026-12-01-primary-endpointslices.json` | `jq '.items[0].endpoints[0] \|= (.addresses = ["10.42.1.172"] \| .nodeName = "worker-node" \| .targetRef.name = "main-mysql-mysql-1" \| .targetRef.uid = "b71ed770-e8b2-4918-9338-f8c218870ade")'` points the endpoint at `main-mysql-mysql-1` |
 | `takeover-reply.txt` | `takeover-output.txt` (the spike's takeover reply) | none |
+| `pg-cluster.json` | read-only capture, 2026-12-07: `kubectl -n databases get clusters.postgresql.cnpg.io main-postgres -o json` | `jq '{apiVersion, kind, metadata: {name: .metadata.name, namespace: .metadata.namespace}, status: (.status \| {phase, currentPrimary, targetPrimary, readyInstances, instances, instanceNames, instancesStatus, instancesReportedState, timelineID, currentPrimaryTimestamp, targetPrimaryTimestamp})}'` keeps the fields the script reads and a few for context; it changes no value |
+| `pg-repl.txt`, `pg-repl-none.txt` | read-only capture, 2026-12-07: the script's `psql -XAtq -v ON_ERROR_STOP=1 -F '\|' -c '<query>'` in `main-postgres-12` (the primary) and in `main-postgres-11` (the replica: 0 bytes, exit 0) | none |
+| `pg-cluster-switching.json`, `pg-cluster-demoted.json`, `pg-cluster-promoted.json`, `pg-cluster-moved.json` | read-only capture during an operator-approved switchover of `main-postgres-12` to `main-postgres-11` with `kubectl cnpg promote`, 2026-12-07 15:12 GMT: the Cluster read above, sampled back to back. The four files are the first sample of each state: `targetPrimary` moved; one instance ready; `currentPrimary` moved; healthy again | the `pg-cluster.json` program |
+| `pg-repl-moved.txt` | the same capture: the `psql` read in `main-postgres-11` once the Cluster was healthy again | none |
+| `pg-exec-closed.err` | the same capture: the stderr of the `psql` read in `main-postgres-12` (exit 2) at the last sample before `targetPrimary` moved, while the Cluster still reported it healthy. That sample's Cluster, trimmed, has the same bytes as `pg-cluster.json` | none |
 
 No spike captured these files; each copies the shape the script reads:
 
@@ -48,6 +54,11 @@ The harness builds the states below at run time:
 
 | Test | Source | Edit |
 |---|---|---|
+| `pg_terms`, `report_pg_terms`, `pg_wait_from_tracks_last_read` | `pg-cluster.json` | `jq` sets `phase` to `Switchover in progress`, `targetPrimary` to `main-postgres-11`, both primaries to `""` or to `main-postgres-13`, `readyInstances` to 1 or `"2"`, the `healthy` list to one pod, to both in the other order, to one name holding both joined by a comma, to both pods with a newline at the end of the first name, or to a string, or `status` to `[]`. `report_pg_terms` also fails the Cluster read (exit 1) |
+| `pg_wait_pending_promotion` | `pg-cluster.json`, `pg-exec-closed.err`, the four switchover captures | the three `psql` attempts of the first poll exit 2 with the captured stderr; the following polls read the captures in order |
+| `pg_read_error_is_skip` | `pg-exec-closed.err` | the `psql` read exits 2 with the captured stderr |
+| `pg_ready_*`, `pg_wait_*`, `pg_check_*`, `pg_pod_list_shape`, `pg_terms` | none (hand-written) | the exec reply is `main-postgres-11\|catchup`, `main-postgres-13\|streaming`, `backup client\|streaming`, `main-postgres-11 streaming`, or two `main-postgres-11\|streaming` rows |
+| `pg_empty_node_name`, `pg_terms`, `pg_pod_list_shape`, `report_pg_terms` | `pods.json` | `jq` sets the `spec.nodeName` of `main-postgres-11` to `""`, drops it, adds a second copy of it, adds a copy named `main-postgres-13`, or renames it `main-postgres-x` |
 | `unknown_worker` | `pods.json` | `jq` drops `main-postgres-12`, so `worker-node` runs only the MySQL database pod `main-mysql-mysql-1` |
 | `unknown_worker` | `pods.json` | `jq` drops `main-mysql-mysql-1`, so `worker-node` runs only the Postgres instance pod `main-postgres-12` |
 | `unknown_worker` | `pods.json` | `jq` drops both, so `worker-node` runs only HAProxy, orc, pooler and other pods |

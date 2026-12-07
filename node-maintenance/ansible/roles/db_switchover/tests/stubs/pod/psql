@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fake in-pod psql. Answers only the script's replication query, in the form the script sends it:
+# `-XAtq -v ON_ERROR_STOP=1 -F | -c <$STUB_PG_SQL>`. Logs its argv to $STUB_K/pod-argv and prints
+# $STUB_POD_OUT.
+set -uo pipefail
+{
+  printf 'pod-psql'
+  printf ' %s' "$@"
+  printf '\n'
+} >>"$STUB_K/pod-argv"
+if (($# != 7)) || [[ $1 != -XAtq || $2 != -v || $3 != ON_ERROR_STOP=1 || $4 != -F || $5 != '|' || $6 != -c ||
+  $7 != "$STUB_PG_SQL" ]]; then
+  echo "fake psql: not the replication query: $*" >&2
+  exit 1
+fi
+cat "$STUB_POD_OUT"

@@ -141,6 +141,8 @@ H_CURL_WRAP='p=$(<"/etc/orchestrator/orchestrator-users-secret/orchestrator") ||
 H_STATE_SQL="SELECT @@read_only, @@super_read_only, IFNULL((SELECT IF(HOST = '', '?', HOST) FROM performance_schema.replication_connection_configuration WHERE CHANNEL_NAME = ''), '-'), IFNULL((SELECT SERVICE_STATE FROM performance_schema.replication_connection_status WHERE CHANNEL_NAME = ''), '-'), IFNULL((SELECT SERVICE_STATE FROM performance_schema.replication_applier_status WHERE CHANNEL_NAME = ''), '-'), IFNULL(NULLIF(REPLACE(@@gtid_executed, CHAR(10), ''), ''), '-'), (SELECT COUNT(*) FROM performance_schema.replication_connection_configuration WHERE CHANNEL_NAME <> ''), IFNULL(NULLIF(REPLACE((SELECT LAST_ERROR_MESSAGE FROM performance_schema.replication_connection_status WHERE CHANNEL_NAME = ''), CHAR(9), ' '), ''), '-')"
 # Every read a snapshot or a move may make, quoted as the stub kubectl logs it in kubectl.argv,
 # with the pod number replaced by N.
+# The harness's own copy of the script's replication query, so a change to either fails.
+STUB_PG_SQL='select application_name, state from pg_stat_replication'
 READS_ALLOW="$ROOT/reads.allow"
 qline() {
   printf '%q ' "$@"
@@ -160,6 +162,8 @@ qline() {
   qline -n databases exec main-mysql-mysql-N -c mysql -- bash -c "$H_IN_POD" in-pod /etc/mysql/mysql-users-secret/root \
     -uroot -N -B -e "$H_STATE_SQL"
   qline -n databases get endpointslices -l kubernetes.io/service-name=main-mysql-mysql-primary -o json
+  qline -n databases get clusters.postgresql.cnpg.io main-postgres -o json
+  qline -n databases exec main-postgres-N -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -F '|' -c "$STUB_PG_SQL"
 } >"$READS_ALLOW"
 
 # The pod lists after the first and the second HAProxy delete: pods.json with main-mysql-haproxy-0,
@@ -189,7 +193,7 @@ STUB_REAL_SLEEP="$(command -v sleep)"
 STUB_STATE_SQL=$H_STATE_SQL
 # shellcheck disable=SC2090 # the fake mysql compares the exported text, quotes included
 export PATH="$STUBS:$ROOT/bin:$PATH" KUBECONFIG=/nonexistent STUB_REAL_TIMEOUT STUB_REAL_PERL STUB_REAL_SLEEP \
-  STUB_STATE_SQL
+  STUB_STATE_SQL STUB_PG_SQL
 for c in kubectl flock timeout id systemctl; do
   if [[ "$(command -v "$c")" != "$STUBS/$c" ]]; then
     echo "stub $c is not first on PATH; refusing to run" >&2
@@ -240,7 +244,7 @@ new_env() {
   export DBSW_LOCK_FILE="$T/node-maintenance.lock" NM_RUN_ID=run-A
   export STUB_LOG="$T/stub.log" STUB_K="$T/k" STUB_UID=0 STUB_PHASE1=inactive STUB_PHASE2=inactive
   unset DBSW_LOCK_HELD DBSW_DEADLINE_AT DBSW_CATCHUP_WAIT DBSW_MOVE_HEADROOM DBSW_TAKEOVER_WAIT \
-    DBSW_ENDPOINT_WAIT DBSW_HAPROXY_WAIT STUB_FLOCK_MODE STUB_FLOCK_PRE STUB_FLOCK_STATUS \
+    DBSW_ENDPOINT_WAIT DBSW_HAPROXY_WAIT DBSW_PG_WAIT DBSW_PG_REJOIN_WAIT STUB_FLOCK_MODE STUB_FLOCK_PRE STUB_FLOCK_STATUS \
     STUB_MLOCK_PRE STUB_MLOCK_NOEXPIRE STUB_TRACE
   export DBSW_POLL_INTERVAL=0.1
   FS_BEFORE=''
@@ -261,6 +265,8 @@ new_env() {
   cp "$FIX/sql-writer.tsv" "$T/k/sql0.out"
   cp "$FIX/sql-replica-of-0.tsv" "$T/k/sql1.out"
   cp "$FIX/endpointslices.json" "$T/k/endpointslices.out"
+  cp "$FIX/pg-cluster.json" "$T/k/pgcluster.out"
+  cp "$FIX/pg-repl.txt" "$T/k/pg12.out"
   stage_move forward
   mkdir -p "$T/k/pod/etc/mysql/mysql-users-secret" "$T/k/pod/etc/orchestrator/orchestrator-users-secret"
   export STUB_MYSQL_PW=$MYSQL_PW STUB_ORC_PW=$ORC_PW
@@ -390,7 +396,8 @@ fs_state() { find "$MARK" "$T/log/results" -mindepth 1 -print -type f -exec cksu
 changes() {
   local n=0
   if [[ -f $T/k/kubectl.argv ]]; then
-    n=$(sed -E 's/^(-n databases exec main-mysql-(orc|mysql|haproxy))-[0-9]+ /\1-N /' "$T/k/kubectl.argv" |
+    n=$(sed -E -e 's/^(-n databases exec main-mysql-(orc|mysql|haproxy))-[0-9]+ /\1-N /' \
+      -e 's/^(-n databases exec main-postgres)-[0-9]+ /\1-N /' "$T/k/kubectl.argv" |
       grep -cvxF -f "$READS_ALLOW")
   fi
   n=$((n + $(count 'takeover' "$T/k/pod-argv")))
@@ -416,6 +423,7 @@ expect_moved() {
   expect_result "$1" 0 moved moved
   chk "$1: from= and to=" "$from $to" "$(field from) $(field to)"
   chk "$1: 5 changes (the takeover twice, two deletes, the results file)" 5 "$(changes)"
+  chk "$1: no Postgres read during the move" "0 0" "$(pg_cluster_reads) $(pg_execs)"
   chk "$1: one takeover call, two deletes" "1 2" "$(takeover_calls) $(delete_calls)"
   chk_true "$1: the results file holds the stdout bytes" cmp -s "$T/out" "$(results_file)"
   chk_true "$1: no stop marker of this run" test ! -e "$MARK/$NM_RUN_ID"
@@ -997,7 +1005,15 @@ t_pg_wait_bad_before() {
   chk "pg_wait_bad_before: syntax, no kubectl" 0 "$(kcalls)"
   new_env
   run_sw pg-wait worker-node --before main-postgres-99
-  expect_proceeds "pg_wait_bad_before: main-postgres-99 passes the syntax check"
+  expect_result "pg_wait_bad_before: main-postgres-99 is not an instance pod" 10 skip cannot-read
+  chk "pg_wait_bad_before: one poll's pod list, no Cluster read" "2 0" "$(count '^kubectl -n databases get pods' "$STUB_LOG") $(count ' clusters\.postgresql\.cnpg\.io ' "$STUB_LOG")"
+  # The check waits for a pod list with two instance pods.
+  new_env
+  jq --arg r "$PG_R" '.items |= map(select(.metadata.name != $r))' "$FIX/pods.json" >"$T/k/pods.2.out"
+  run_sw pg-wait worker-node --before main-postgres-99
+  expect_result "pg_wait_bad_before: checked on the first two-pod list" 10 skip cannot-read
+  chk_true "pg_wait_bad_before: the check names --before" grep -q 'main-postgres-99 is not one of the instance pods' "$T/out"
+  chk "pg_wait_bad_before: two polls' pod lists, no Cluster read" "3 0" "$(count '^kubectl -n databases get pods' "$STUB_LOG") $(count ' clusters\.postgresql\.cnpg\.io ' "$STUB_LOG")"
 }
 
 t_pg_wait_bad_before_same_run_marker() {
@@ -1189,20 +1205,21 @@ t_read_uses_remaining_deadline() {
   release_stalls
 }
 
-# pg-check: its body is Task 2, so kubectl counts here see only the check-8 reads.
+# pg-check: its body reads the pod list, the Cluster and pg_stat_replication once each, so a case
+# that passes check 8 makes 3 kubectl calls after the check-8 reads.
 t_worker_read_retry() {
   new_env
   printf '1\n' >"$T/k/pods.1.rc"
   echo "Unable to connect to the server" >"$T/k/pods.1.err"
   run_sw pg-check worker-node
   expect_proceeds "worker_read_retry: proceeds after one failed read"
-  chk "worker_read_retry: 2 kubectl calls" 2 "$(kcalls)"
+  chk "worker_read_retry: 5 kubectl calls" 5 "$(kcalls)"
   chk_true "worker_read_retry: failure logged with stderr" grep -q 'Unable to connect' "$T/log/runs/run-A.log"
   new_env
   printf '{"items":[1]}\n' >"$T/k/pods.1.out"
   run_sw pg-check worker-node
   expect_proceeds "worker_read_retry: a malformed first reply is retried"
-  chk "worker_read_retry: malformed reply, 2 kubectl calls" 2 "$(kcalls)"
+  chk "worker_read_retry: malformed reply, 5 kubectl calls" 5 "$(kcalls)"
   # A multiline nodeName holding the worker would admit immich-vm; the fixture refuses it.
   new_env
   jq '.items |= map(if .metadata.name == "main-mysql-mysql-1" then .spec.nodeName = "junk\nimmich-vm" else . end)' "$FIX/pods.json" >"$T/k/pods.1.out"
@@ -1214,7 +1231,7 @@ t_worker_read_retry() {
   jq '.items |= map(select(.metadata.name != "main-postgres-12") | if .metadata.name == "main-mysql-mysql-1" then .metadata.labels["app.kubernetes.io/component"] = 5 else . end)' "$FIX/pods.json" >"$T/k/pods.1.out"
   run_sw pg-check worker-node
   expect_proceeds "worker_read_retry: a non-string label is retried, then the fixture admits"
-  chk "worker_read_retry: non-string label, 2 kubectl calls" 2 "$(kcalls)"
+  chk "worker_read_retry: non-string label, 5 kubectl calls" 5 "$(kcalls)"
   # Bash would drop the NUL and read immich-vm; the fixture refuses that worker.
   new_env
   jq '.items |= map(if .metadata.name == "main-mysql-mysql-1" then .spec.nodeName = "immich-QQvm" else . end)' "$FIX/pods.json" |
@@ -1230,7 +1247,7 @@ t_worker_read_retry() {
   } >"$T/k/pods.1.out"
   run_sw pg-check worker-node
   expect_proceeds "worker_read_retry: a two-document reply is retried, then the fixture admits"
-  chk "worker_read_retry: two documents, 2 kubectl calls" 2 "$(kcalls)"
+  chk "worker_read_retry: two documents, 5 kubectl calls" 5 "$(kcalls)"
 }
 
 # A Pending replica (empty nodeName) leaves the pod list valid, so the catch-up loop can see it.
@@ -1758,7 +1775,7 @@ t_read_late_writer() {
   expect_proceeds "read_late_writer: proceeds"
   chk_true "read_late_writer: every stub wait was met in order" test ! -e "$T/k/sync-failed"
   chk_true "read_late_writer: the late writer wrote" test -e "$T/k/orphan.wrote"
-  chk "read_late_writer: attempt 2 was valid, no third read" 2 "$(kcalls)"
+  chk "read_late_writer: attempt 2 was valid, no third read; then the body's one pod list" 3 "$(count '^kubectl -n databases get pods' "$STUB_LOG")"
   release_stalls
 }
 
@@ -1956,7 +1973,8 @@ t_write_marker() {
 
 t_read_commands_skip_lock() {
   local c
-  for c in "mysql-check worker-node" "pg-check worker-node" "pg-ready worker-node" "pg-wait worker-node"; do
+  # pg-wait asks about $W: on worker-node, where the primary runs, it would poll for DBSW_PG_WAIT.
+  for c in "mysql-check worker-node" "pg-check worker-node" "pg-ready worker-node" "pg-wait $W"; do
     new_env
     export STUB_FLOCK_MODE=busy
     # shellcheck disable=SC2086
@@ -7731,7 +7749,7 @@ t_reply_trailing_newlines() {
   } >"$T/k/pods.1.out"
   run_sw pg-check worker-node
   expect_proceeds "reply_trailing_newlines: the reply is valid"
-  chk "reply_trailing_newlines: valid at the first read" 1 "$(count '^kubectl -n databases get pods' "$STUB_LOG")"
+  chk "reply_trailing_newlines: valid at the first read, then the body's one pod list" 2 "$(count '^kubectl -n databases get pods' "$STUB_LOG")"
 }
 
 t_poll_interval_validation() {
@@ -7771,7 +7789,7 @@ t_poll_interval() {
     PATH="$STUBS/log-sleep:$PATH" run_sw pg-check worker-node
     expect_proceeds "poll_interval ($iv): the third read attempt succeeds"
     chk "poll_interval ($iv): the pauses between read attempts" "$want|$want|" "$(sleeps)"
-    chk "poll_interval ($iv): read, pause, read, pause, read" LPLPL "$(events)"
+    chk "poll_interval ($iv): read, pause, read, pause, read, then the body's pod list" LPLPLL "$(events)"
     if [[ $iv == default ]]; then
       chk_true "poll_interval (default): 4 s of pauses ($ELAPSED s)" test "$ELAPSED" -ge 4
     fi
@@ -7858,7 +7876,6 @@ t_report_mysql() {
   chk_true "report_mysql: the writer line" grep -q '^mysql pod=main-mysql-mysql-0 node=worker-node-2 .* read_only=0 super_read_only=0 ' "$T/out"
   chk_true "report_mysql: the replica's lag and downtime" grep -q '^mysql pod=main-mysql-mysql-1 .* io=ON sql=ON downtimed=false lag=0$' "$T/out"
   chk_true "report_mysql: terms 1-4" grep -q '^mysql terms 1-4: ok ' "$T/out"
-  chk_true "report_mysql: the Postgres placeholder" grep -qx 'postgres: not implemented yet (Task 2)' "$T/out"
   new_env
   printf '1\n' >"$(fx orc-audit).rc"
   run_sw report
@@ -7878,6 +7895,490 @@ t_report_mysql() {
   run_sw report
   chk "report_mysql: a bad state still reads, exit 0" 0 "$RC"
   chk_true "report_mysql: the bad state is named" grep -q '^mysql terms 1-4: bad-start-state ' "$T/out"
+}
+
+# ---------------------------------------------------------------- Postgres (Task 2)
+
+# The default Postgres state (new_env): the live capture of 2026-12-07. The primary
+# main-postgres-12 runs on worker-node, the replica main-postgres-11 on worker-node-2 ($W), and
+# the primary's pg_stat_replication row names main-postgres-11 as streaming.
+PG_P=main-postgres-12
+PG_R=main-postgres-11
+PG_PNODE=worker-node
+
+# pg_cluster_fx JQ [SUFFIX]: the Cluster answer, edited by JQ, as pgcluster[.SUFFIX].out.
+pg_cluster_fx() {
+  jq "$1" "$FIX/pg-cluster.json" >"$T/k/pgcluster${2:+.$2}.out"
+}
+# pg_moved_fx: the state after CNPG moved the primary to main-postgres-11, captured 2026-12-07.
+pg_moved_fx() {
+  cp "$FIX/pg-cluster-moved.json" "$T/k/pgcluster.out"
+  cp "$FIX/pg-repl-moved.txt" "$T/k/pg11.out"
+}
+# pg_cut_in_is_bound NAME: cut_in_is_bound for pg_poll, whose log line names the bound "poll".
+pg_cut_in_is_bound() {
+  local b got='' dl=''
+  b=$(sed -n 's/.*note="poll bound_at=\([0-9]*\)"$/\1/p' "$T/err" | head -n 1)
+  { read -r got dl <"$T/cut-in"; } 2>/dev/null || true
+  chk "$1: the limit received is the poll bound" "${b:-none}" "${got:-missing}"
+  chk_true "$1: the bound ${b:-none} comes before the deadline ${dl:-none}" test "${b:-0}" -lt "${dl:-0}"
+}
+pg_execs() { count '^kubectl -n databases exec main-postgres-[0-9]+ -c postgres -- psql ' "$STUB_LOG"; }
+pg_cluster_reads() { count '^kubectl -n databases get clusters.postgresql.cnpg.io main-postgres -o json$' "$STUB_LOG"; }
+# pg_ended_after_bound NAME: the last run_sw ended at or after the poll bound it logged.
+pg_ended_after_bound() {
+  local b
+  b=$(sed -n 's/.*note="poll bound_at=\([0-9]*\)"$/\1/p' "$T/log/runs/run-A.log" | head -n 1)
+  chk_true "$1: the poll bound is logged (${b:-none})" test -n "$b"
+  chk_true "$1: ended at or after the bound" test "$END_US" -ge $((${b:-0} * 1000000))
+}
+
+t_pg_ready_primary_here() {
+  new_env
+  run_sw pg-ready "$PG_PNODE"
+  expect_result "pg_ready_primary_here: the primary on <worker> is ready" 0 no-op no-op
+  chk "pg_ready_primary_here: from= the primary" "$PG_P" "$(field from)"
+  chk "pg_ready_primary_here: one exec, in the primary" 1 "$(count "^kubectl -n databases exec $PG_P -c postgres -- psql " "$STUB_LOG")"
+  chk_true "pg_ready_primary_here: the state block is logged" grep -q "state: postgres pod=$PG_P node=$PG_PNODE role=primary" "$T/log/runs/run-A.log"
+}
+
+t_pg_ready_primary_elsewhere() {
+  new_env
+  run_sw pg-ready "$W"
+  expect_result "pg_ready_primary_elsewhere: ready" 0 no-op no-op
+  chk "pg_ready_primary_elsewhere: from= the primary" "$PG_P" "$(field from)"
+}
+
+t_pg_ready_replica_rejoins() {
+  new_env
+  cp "$FIX/pg-repl-none.txt" "$T/k/pg12.1.out"
+  printf 'main-postgres-11|catchup\n' >"$T/k/pg12.2.out"
+  run_sw pg-ready "$W"
+  expect_result "pg_ready_replica_rejoins: ready once the replica streams" 0 no-op no-op
+  chk "pg_ready_replica_rejoins: three polls" 3 "$(pg_execs)"
+  chk "pg_ready_replica_rejoins: two waits logged" 2 "$(count 'step=ready decision=wait ' "$T/log/runs/run-A.log")"
+}
+
+t_pg_ready_replica_not_streaming() {
+  local row
+  for row in '' 'main-postgres-11|catchup'; do
+    new_env
+    export DBSW_PG_REJOIN_WAIT=1
+    printf '%s' "${row:+$row$'\n'}" >"$T/k/pg12.out"
+    run_sw pg-ready "$W"
+    expect_result "pg_ready_replica_not_streaming: '$row' past the rejoin wait" 10 skip replica-unhealthy
+    pg_ended_after_bound "pg_ready_replica_not_streaming: '$row'"
+    chk "pg_ready_replica_not_streaming: '$row' from= the primary" "$PG_P" "$(field from)"
+  done
+}
+
+t_pg_ready_wrong_peer() {
+  new_env
+  export DBSW_PG_REJOIN_WAIT=1
+  printf 'main-postgres-13|streaming\n' >"$T/k/pg12.out"
+  run_sw pg-ready "$W"
+  expect_result "pg_ready_wrong_peer: another application_name" 10 skip replica-unhealthy
+  chk_true "pg_ready_wrong_peer: the name is logged" grep -q 'main-postgres-13' "$T/log/runs/run-A.log"
+}
+
+t_pg_empty_node_name() {
+  new_env
+  jq --arg r "$PG_R" '.items |= map(if .metadata.name == $r then .spec.nodeName = "" else . end)' "$FIX/pods.json" >"$T/k/pods.out"
+  run_sw pg-check "$PG_PNODE"
+  expect_result "pg_empty_node_name: an instance pod without a node" 10 skip cannot-read
+  chk "pg_empty_node_name: no exec" 0 "$(pg_execs)"
+}
+
+t_pg_terms() {
+  local jqf
+  new_env
+  jq --arg r "$PG_R" '.items |= map(select(.metadata.name != $r))' "$FIX/pods.json" >"$T/k/pods.out"
+  run_sw pg-check "$PG_PNODE"
+  expect_result "pg_terms: one instance pod listed" 10 skip cannot-read
+  for jqf in '.status.phase = "Switchover in progress"' '.status.targetPrimary = "main-postgres-11"' \
+    '.status.currentPrimary = "" | .status.targetPrimary = ""' '.status.readyInstances = 1' \
+    '.status.instancesStatus.healthy = ["main-postgres-12"]' \
+    '.status.currentPrimary = "main-postgres-13" | .status.targetPrimary = "main-postgres-13"'; do
+    new_env
+    pg_cluster_fx "$jqf"
+    run_sw pg-check "$W"
+    expect_result "pg_terms: $jqf" 10 skip replica-unhealthy
+  done
+  chk "pg_terms: an unlisted currentPrimary gets no exec" 0 "$(pg_execs)"
+  new_env
+  pg_cluster_fx '.status.instancesStatus.healthy = ["main-postgres-12", "main-postgres-11"]'
+  run_sw pg-check "$W"
+  expect_result "pg_terms: the healthy list in another order" 0 no-op no-op
+  new_env
+  jq '.items |= reverse' "$FIX/pods.json" >"$T/k/pods.out"
+  run_sw pg-check "$W"
+  expect_result "pg_terms: the pod list names the instance pods in reverse order" 0 no-op no-op
+  for jqf in '.status.readyInstances = "2"' '.status.instancesStatus.healthy = "main-postgres-11"' '.status = []' \
+    '.status.instancesStatus.healthy = ["main-postgres-11\n", "main-postgres-12"]'; do
+    new_env
+    pg_cluster_fx "$jqf"
+    run_sw pg-check "$W"
+    expect_result "pg_terms: an invalid Cluster reply: $jqf" 10 skip cannot-read
+    chk "pg_terms: an invalid Cluster reply is retried: $jqf" 3 "$(pg_cluster_reads)"
+  done
+  new_env
+  printf 'main-postgres-11 streaming\n' >"$T/k/pg12.out"
+  run_sw pg-check "$W"
+  expect_result "pg_terms: a malformed replication row" 10 skip cannot-read
+  new_env
+  pg_cluster_fx '.status.instancesStatus.healthy = ["main-postgres-11,main-postgres-12"]'
+  run_sw pg-check "$W"
+  expect_result "pg_terms: a comma inside one healthy name" 10 skip cannot-read
+  new_env
+  printf 'backup client|streaming\n' >"$T/k/pg12.out"
+  run_sw pg-check "$W"
+  expect_result "pg_terms: a replication row that names another client" 10 skip replica-unhealthy
+  chk_true "pg_terms: the other client is named" grep -q "names 'backup client'" "$T/out"
+  # A jq that fails only the first sort of the pod names: a later sort must not hide the failure.
+  new_env
+  mkdir -p "$T/xbin"
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *ARGS.positional* && ! -e %q ]]; then : >%q; exit 5; fi\nexec %q "$@"\n' \
+    "$T/jq-failed" "$T/jq-failed" "$(PATH=$HARNESS_PATH command -v jq)" >"$T/xbin/jq"
+  chmod +x "$T/xbin/jq"
+  PATH="$T/xbin:$PATH" run_sw pg-check "$W"
+  expect_result "pg_terms: the expected healthy list cannot be built" 10 skip cannot-read
+  chk_true "pg_terms: the sort failure is named as term 1" grep -q 'term 1: cannot sort the instance pod names' "$T/out"
+  chk "pg_terms: the sort failure runs no exec" 0 "$(pg_execs)"
+  chk "pg_terms: the sort failure reads no Cluster" 0 "$(pg_cluster_reads)"
+}
+
+t_pg_wait_already_moved() {
+  new_env
+  pg_moved_fx
+  run_sw pg-wait "$PG_PNODE" --before "$PG_P"
+  expect_result "pg_wait_already_moved: moved" 0 moved moved
+  chk "pg_wait_already_moved: from= --before, to= the new primary" "$PG_P $PG_R" "$(field from) $(field to)"
+  chk_true "pg_wait_already_moved: the results file holds the stdout bytes" cmp -s "$T/out" "$T/log/results/run-A.log"
+  chk "pg_wait_already_moved: one poll" 1 "$(pg_cluster_reads)"
+  chk "pg_wait_already_moved: the results file is the only change" 1 "$(changes)"
+}
+
+t_pg_wait_primary_elsewhere() {
+  new_env
+  run_sw pg-wait "$W"
+  expect_result "pg_wait_primary_elsewhere: no-op" 0 no-op no-op
+  chk "pg_wait_primary_elsewhere: from= the primary, to= empty" "$PG_P " "$(field from) $(field to)"
+  chk "pg_wait_primary_elsewhere: the results file stays empty" 0 "$(wc -l <"$T/log/results/run-A.log" | tr -d ' ')"
+  new_env
+  run_sw pg-wait "$W" --before "$PG_P"
+  expect_result "pg_wait_primary_elsewhere: --before the current primary is a no-op" 0 no-op no-op
+}
+
+t_pg_wait_elsewhere_but_disconnected() {
+  new_env
+  export DBSW_PG_WAIT=1
+  cp "$FIX/pg-repl-none.txt" "$T/k/pg12.out"
+  run_sw pg-wait "$W"
+  expect_result "pg_wait_elsewhere_but_disconnected: replica-unhealthy at the bound" 10 skip replica-unhealthy
+  pg_ended_after_bound "pg_wait_elsewhere_but_disconnected"
+  chk "pg_wait_elsewhere_but_disconnected: from= the primary" "$PG_P" "$(field from)"
+}
+
+# The Cluster states of a real switchover in capture order: the old primary refuses connections while
+# the Cluster still reports it healthy, then targetPrimary moves, then a replica drops out, then
+# currentPrimary moves, then the Cluster is healthy again.
+t_pg_wait_pending_promotion() {
+  local n
+  new_env
+  for n in 1 2 3; do
+    printf '2\n' >"$T/k/pg12.$n.rc"
+    cp "$FIX/pg-exec-closed.err" "$T/k/pg12.$n.err"
+  done
+  cp "$FIX/pg-cluster.json" "$T/k/pgcluster.1.out"
+  cp "$FIX/pg-cluster-switching.json" "$T/k/pgcluster.2.out"
+  cp "$FIX/pg-cluster-demoted.json" "$T/k/pgcluster.3.out"
+  cp "$FIX/pg-cluster-promoted.json" "$T/k/pgcluster.4.out"
+  pg_moved_fx
+  run_sw pg-wait "$PG_PNODE" --before "$PG_P"
+  expect_result "pg_wait_pending_promotion: moved after the promotion" 0 moved moved
+  chk "pg_wait_pending_promotion: from= and to=" "$PG_P $PG_R" "$(field from) $(field to)"
+  chk "pg_wait_pending_promotion: five polls" 5 "$(pg_cluster_reads)"
+  chk "pg_wait_pending_promotion: no exec while the switchover runs" 3 "$(count "^kubectl -n databases exec $PG_P " "$STUB_LOG")"
+  chk "pg_wait_pending_promotion: four Postgres execs in total" 4 "$(pg_execs)"
+  chk_true "pg_wait_pending_promotion: the new primary's exec follows the fifth Cluster read" test \
+    "$(grep -n "^kubectl -n databases exec $PG_R " "$STUB_LOG" | head -n 1 | cut -d: -f1)" -gt \
+    "$(grep -n ' clusters\.postgresql\.cnpg\.io main-postgres -o json$' "$STUB_LOG" | sed -n 5p | cut -d: -f1)"
+}
+
+t_pg_wait_timeout() {
+  new_env
+  # 4 s: a mutant that ends a second early must end before the logged bound even if a poll is slow.
+  export DBSW_PG_WAIT=4
+  run_sw pg-wait "$PG_PNODE" --before "$PG_P"
+  expect_result "pg_wait_timeout: primary-on-worker at the bound" 10 skip primary-on-worker
+  chk "pg_wait_timeout: from= the primary, to= empty" "$PG_P " "$(field from) $(field to)"
+  pg_ended_after_bound "pg_wait_timeout"
+  chk_true "pg_wait_timeout: the result names the bound" grep -q 'the bound of 4s ended' "$T/out"
+}
+
+t_pg_wait_from_tracks_last_read() {
+  new_env
+  pg_cluster_fx '.status.currentPrimary = "" | .status.targetPrimary = ""'
+  cp "$FIX/pg-cluster.json" "$T/k/pgcluster.1.out"
+  # The deadline passes right after poll 2's snapshot, so the call ends during the wait after it.
+  # shellcheck disable=SC2016 # shell text for move_direct
+  move_direct '
+    eval "real_$(declare -f pg_snapshot)"
+    pg_snapshot() {
+      real_pg_snapshot "$@"
+      if [[ -n $1 ]]; then DBSW_DEADLINE_AT=$(epoch); fi
+    }' pg-wait "$PG_PNODE" --before "$PG_P"
+  expect_result "pg_wait_from_tracks_last_read: the deadline after poll 2" 10 skip deadline
+  chk "pg_wait_from_tracks_last_read: two polls" 2 "$(pg_cluster_reads)"
+  chk_true "pg_wait_from_tracks_last_read: the deadline ends the wait" grep -q 'the overall deadline passed during the wait' "$T/out"
+  chk "pg_wait_from_tracks_last_read: from= empty, as the last read" "" "$(field from)"
+  chk_true "pg_wait_from_tracks_last_read: poll 1 saw the primary" grep -q 'primary-on-worker' "$T/err"
+}
+
+t_pg_read_error_is_skip() {
+  new_env
+  rm "$T/k/pgcluster.out"
+  printf '1\n' >"$T/k/pgcluster.rc"
+  run_sw pg-check "$W"
+  expect_result "pg_read_error_is_skip: the Cluster read fails" 10 skip cannot-read
+  chk "pg_read_error_is_skip: three attempts" 3 "$(pg_cluster_reads)"
+  chk "pg_read_error_is_skip: from= empty" "" "$(field from)"
+  new_env
+  printf '2\n' >"$T/k/pg12.rc"
+  cp "$FIX/pg-exec-closed.err" "$T/k/pg12.err"
+  run_sw pg-check "$W"
+  expect_result "pg_read_error_is_skip: the exec fails" 10 skip cannot-read
+  chk "pg_read_error_is_skip: the exec fails, from= the primary" "$PG_P" "$(field from)"
+}
+
+t_pg_pod_lookup_fails() {
+  local n
+  new_env
+  for n in 2 3 4; do printf '1\n' >"$T/k/pods.$n.rc"; done
+  run_sw pg-check "$W"
+  expect_result "pg_pod_lookup_fails: the body's pod list fails" 10 skip cannot-read
+  chk "pg_pod_lookup_fails: no Cluster read" 0 "$(pg_cluster_reads)"
+}
+
+t_pg_wait_reads_fail_during_switch() {
+  local n
+  new_env
+  pg_moved_fx
+  for n in 1 2 3; do printf '1\n' >"$T/k/pg11.$n.rc"; done
+  run_sw pg-wait "$PG_PNODE" --before "$PG_P"
+  expect_result "pg_wait_reads_fail_during_switch: moved once the exec answers" 0 moved moved
+  chk "pg_wait_reads_fail_during_switch: two polls" 2 "$(pg_cluster_reads)"
+}
+
+t_pg_wait_moved_onto_worker() {
+  new_env
+  export DBSW_PG_WAIT=1
+  run_sw pg-wait "$PG_PNODE" --before "$PG_R"
+  expect_result "pg_wait_moved_onto_worker: the new primary on <worker> is not a move" 10 skip primary-on-worker
+  chk "pg_wait_moved_onto_worker: from= the primary, to= empty" "$PG_P " "$(field from) $(field to)"
+  chk "pg_wait_moved_onto_worker: no moved line recorded" 0 "$(wc -l <"$T/log/results/run-A.log" | tr -d ' ')"
+}
+
+t_pg_wait_record_fails() {
+  new_env
+  printf 'chmod 444 %q\n' "$T/log/results/run-A.log" >"$T/k/pgcluster.post"
+  run_sw pg-wait "$W" --before "$PG_R"
+  expect_result "pg_wait_record_fails: event-unrecorded" 10 skip event-unrecorded
+  chk "pg_wait_record_fails: from= and to=" "$PG_R $PG_P" "$(field from) $(field to)"
+}
+
+t_pg_wait_record_unwritable() {
+  local how
+  for how in dir-mode directory; do
+    new_env
+    if [[ $how == dir-mode ]]; then chmod 0500 "$T/log/results"; else mkdir "$T/log/results/run-A.log"; fi
+    run_sw pg-wait "$W"
+    chmod 0700 "$T/log/results"
+    expect_result "pg_wait_record_unwritable ($how): record-unwritable" 10 skip record-unwritable
+    chk "pg_wait_record_unwritable ($how): step, no Postgres read" "wait-record-check 0 1" \
+      "$(field step) $(pg_cluster_reads) $(count '^kubectl -n databases get pods' "$STUB_LOG")"
+  done
+}
+
+t_pg_check_on_worker_and_not_streaming() {
+  new_env
+  cp "$FIX/pg-repl-none.txt" "$T/k/pg12.out"
+  run_sw pg-check "$PG_PNODE"
+  expect_result "pg_check_on_worker_and_not_streaming: term 3 before term 4" 10 skip replica-unhealthy
+  new_env
+  printf '%s|catchup\n' "$PG_R" >"$T/k/pg12.out"
+  run_sw pg-check "$PG_PNODE"
+  expect_result "pg_check_on_worker_and_not_streaming: a catchup row, term 3 before term 4" 10 skip replica-unhealthy
+}
+
+t_pg_check_primary_on_worker() {
+  new_env
+  run_sw pg-check "$PG_PNODE"
+  expect_result "pg_check_primary_on_worker" 10 skip primary-on-worker
+  chk "pg_check_primary_on_worker: from= the primary" "$PG_P" "$(field from)"
+}
+
+t_pg_check_primary_elsewhere() {
+  new_env
+  run_sw pg-check "$W"
+  expect_result "pg_check_primary_elsewhere" 0 no-op no-op
+  chk "pg_check_primary_elsewhere: from= the primary, to= empty" "$PG_P " "$(field from) $(field to)"
+  chk "pg_check_primary_elsewhere: one poll" "1 1" "$(pg_cluster_reads) $(pg_execs)"
+  chk "pg_check_primary_elsewhere: only allowed reads, no change" 0 "$(changes)"
+}
+
+t_report_pg() {
+  new_env
+  run_sw report
+  chk "report_pg: exit 0" 0 "$RC"
+  chk_true "report_pg: the primary line" grep -qx "postgres pod=$PG_P node=$PG_PNODE role=primary" "$T/out"
+  chk_true "report_pg: the terms line" grep -qx 'postgres terms 1-3: ok (terms 1-3 hold)' "$T/out"
+  new_env
+  printf '1\n' >"$T/k/pg12.rc"
+  run_sw report
+  chk "report_pg: a failed Postgres read exits 3" 3 "$RC"
+  chk_true "report_pg: the failure is named" grep -q '^postgres terms 1-3: cannot-read' "$T/out"
+}
+
+t_pg_deadline() {
+  # The overall deadline cuts a read: pg-check, and the first poll of pg-wait.
+  new_env
+  touch "$T/k/pgcluster.stall"
+  export DBSW_DEADLINE_AT=$(($(now) + 600))
+  move_direct "$(dl_cut ' clusters.postgresql.cnpg.io ')" pg-check "$W"
+  expect_result "pg_deadline: pg-check, the deadline cuts a read" 10 skip deadline
+  expect_dl_cut "pg_deadline: pg-check"
+  chk "pg_deadline: pg-check, no retry after the deadline" 1 "$(pg_cluster_reads)"
+  chk "pg_deadline: pg-check, from= empty" "" "$(field from)"
+  release_stalls
+  new_env
+  touch "$T/k/pgcluster.stall"
+  export DBSW_DEADLINE_AT=$(($(now) + 600))
+  move_direct "$(dl_cut ' clusters.postgresql.cnpg.io ')" pg-wait "$PG_PNODE" --before "$PG_P"
+  expect_result "pg_deadline: pg-wait, the deadline cuts a read" 10 skip deadline
+  chk_true "pg_deadline: pg-wait, the result names the cut read" grep -q 'cannot read the Postgres cluster: the overall deadline passed"' "$T/out"
+  expect_dl_cut "pg_deadline: pg-wait"
+  chk "pg_deadline: pg-wait, no retry after the deadline" 1 "$(pg_cluster_reads)"
+  release_stalls
+  # The deadline passes during the pause after poll 1: the wrapper moves it to now, so the pause
+  # has no time left and the check after it ends the call.
+  new_env
+  # shellcheck disable=SC2016 # shell text for move_direct
+  move_direct '
+    eval "real_$(declare -f pg_snapshot)"
+    pg_snapshot() {
+      real_pg_snapshot "$@"
+      DBSW_DEADLINE_AT=$(epoch)
+    }' pg-wait "$PG_PNODE"
+  expect_result "pg_deadline: the deadline passes during the wait" 10 skip deadline
+  chk_true "pg_deadline: the result names the wait" grep -q 'during the wait' "$T/out"
+  chk "pg_deadline: one poll, from= the primary" "1 $PG_P" "$(pg_cluster_reads) $(field from)"
+}
+
+# The poll bound cuts poll 2's Cluster read; the result keeps poll 1's code.
+t_pg_wait_bound_cuts_a_poll() {
+  new_env
+  export DBSW_PG_WAIT=300
+  touch "$T/k/pgcluster.2.stall"
+  move_direct "$(cut_read ' clusters.postgresql.cnpg.io ')" pg-wait "$PG_PNODE"
+  expect_result "pg_wait_bound_cuts_a_poll: poll 1's code" 10 skip primary-on-worker
+  cut_checks "pg_wait_bound_cuts_a_poll"
+  pg_cut_in_is_bound "pg_wait_bound_cuts_a_poll"
+  chk "pg_wait_bound_cuts_a_poll: from= the primary" "$PG_P" "$(field from)"
+  release_stalls
+}
+
+t_pg_pod_list_shape() {
+  local n
+  # The body's first pod list names main-postgres-11 twice; check 8's list is the default.
+  new_env
+  jq --arg r "$PG_R" '.items += [.items[] | select(.metadata.name == $r)]' "$FIX/pods.json" >"$T/k/pods.2.out"
+  run_sw pg-check "$W"
+  expect_result "pg_pod_list_shape: a duplicate instance pod" 10 skip cannot-read
+  chk_true "pg_pod_list_shape: the duplicate is named" grep -q "names $PG_R twice" "$T/out"
+  chk "pg_pod_list_shape: no Cluster read" 0 "$(pg_cluster_reads)"
+  new_env
+  jq --arg r "$PG_R" '.items += [.items[] | select(.metadata.name == $r) | .metadata.name = "main-postgres-13"]' \
+    "$FIX/pods.json" >"$T/k/pods.out"
+  run_sw pg-check "$W"
+  expect_result "pg_pod_list_shape: three instance pods" 10 skip cannot-read
+  chk_true "pg_pod_list_shape: the count is named" grep -q '3 instance pods, not 2' "$T/out"
+  new_env
+  jq --arg r "$PG_R" '.items |= map(if .metadata.name == $r then .metadata.name = "main-postgres-x" else . end)' \
+    "$FIX/pods.json" >"$T/k/pods.out"
+  run_sw pg-check "$W"
+  expect_result "pg_pod_list_shape: an instance pod name outside the pattern" 10 skip cannot-read
+  # The pooler pods share the cluster label; they are not instance pods.
+  chk "pg_pod_list_shape: the fixture holds pooler pods" 2 \
+    "$(jq '[.items[] | select(.metadata.labels["cnpg.io/cluster"] == "main-postgres" and .metadata.labels["cnpg.io/podRole"] != "instance")] | length' "$FIX/pods.json")"
+  new_env
+  printf '%s|streaming\n' "$PG_R" "$PG_R" >"$T/k/pg12.out"
+  run_sw pg-check "$W"
+  expect_result "pg_pod_list_shape: two replication rows" 10 skip replica-unhealthy
+  chk_true "pg_pod_list_shape: the row count is named" grep -q 'has 2 rows, not 1' "$T/out"
+  # A term-2 failure skips the exec, so a failing exec cannot hide it.
+  new_env
+  pg_cluster_fx '.status.phase = "Switchover in progress"'
+  for n in 1 2 3; do printf '1\n' >"$T/k/pg12.$n.rc"; done
+  run_sw pg-check "$W"
+  expect_result "pg_pod_list_shape: term 2 fails, the exec is not run" 10 skip replica-unhealthy
+  chk "pg_pod_list_shape: term 2 fails, no exec" 0 "$(pg_execs)"
+}
+
+t_pg_env() {
+  local v
+  new_env
+  DBSW_PG_WAIT=08 DBSW_PG_REJOIN_WAIT=09 run_sw pg-check "$W"
+  expect_result "pg_env: 08 and 09 accepted" 0 no-op no-op
+  chk_true "pg_env: DBSW_PG_WAIT=08 normalized to 8" grep -q ' pg_wait=8 ' "$T/err"
+  chk_true "pg_env: DBSW_PG_REJOIN_WAIT=09 normalized to 9" grep -q ' pg_rejoin_wait=9"' "$T/err"
+  for v in DBSW_PG_WAIT=1.5 DBSW_PG_WAIT=x DBSW_PG_REJOIN_WAIT=-1 DBSW_PG_REJOIN_WAIT=x1; do
+    new_env
+    env "$v" "$SCRIPT" pg-check "$W" >"$T/out" 2>"$T/err"
+    RC=$?
+    expect_refusal "pg_env: $v refused" 2 "${v%%=*}"
+  done
+  new_env
+  unset DBSW_PG_WAIT DBSW_PG_REJOIN_WAIT
+  run_sw pg-check "$W"
+  chk_true "pg_env: the defaults" grep -q ' pg_wait=180 pg_rejoin_wait=300"' "$T/err"
+}
+
+t_report_pg_terms() {
+  new_env
+  jq --arg r "$PG_R" '.items |= map(select(.metadata.name != $r))' "$FIX/pods.json" >"$T/k/pods.out"
+  run_sw report
+  chk "report_pg_terms: one instance pod exits 3" 3 "$RC"
+  chk_true "report_pg_terms: term 1 is named" grep -q '^postgres terms 1-3: cannot-read (term 1: ' "$T/out"
+  new_env
+  cp "$FIX/pg-repl-none.txt" "$T/k/pg12.out"
+  run_sw report
+  chk "report_pg_terms: a replica that does not stream still reads, exit 0" 0 "$RC"
+  chk_true "report_pg_terms: term 3 is named" grep -q '^postgres terms 1-3: replica-unhealthy (term 3: ' "$T/out"
+  chk_true "report_pg_terms: no row is named" grep -qx "postgres replication on $PG_P: none" "$T/out"
+  new_env
+  pg_cluster_fx '.status.phase = "Switchover in progress"'
+  run_sw report
+  chk_true "report_pg_terms: a replication state not read is named" grep -qx "postgres replication on $PG_P: not read" "$T/out"
+  new_env
+  rm "$T/k/pgcluster.out"
+  printf '1\n' >"$T/k/pgcluster.rc"
+  run_sw report
+  chk_true "report_pg_terms: an unread Cluster leaves the roles unknown" grep -qx "postgres pod=$PG_P node=$PG_PNODE role=?" "$T/out"
+  new_env
+  pg_cluster_fx '.status.currentPrimary = "" | .status.targetPrimary = ""'
+  run_sw report
+  chk "report_pg_terms: a Cluster with no primary still reads, exit 0" 0 "$RC"
+  chk_true "report_pg_terms: the empty primary fails term 2" grep -q '^postgres terms 1-3: replica-unhealthy (term 2: ' "$T/out"
+  chk_true "report_pg_terms: a Cluster with no primary leaves the roles unknown" grep -qx "postgres pod=$PG_R node=$W role=?" "$T/out"
+  new_env
+  touch "$T/k/pgcluster.stall"
+  export DBSW_DEADLINE_AT=$(($(now) + 600))
+  move_direct "$(dl_cut ' clusters.postgresql.cnpg.io ')" report
+  chk "report_pg_terms: the deadline during a read exits 3" 3 "$RC"
+  expect_dl_cut "report_pg_terms"
+  chk_true "report_pg_terms: the deadline is named" grep -q '^postgres: deadline' "$T/out"
+  release_stalls
 }
 
 TESTS=(
@@ -7934,6 +8435,14 @@ TESTS=(
   t_marker_lookup_fails t_guard_phases t_real_deadline_expiry t_usec_left t_abort_sweep t_probe_stalled_caller_killed
   t_cleanup_rm_stalled_caller_killed t_marker_link_stalled_caller_killed t_stall_watchdog t_sync_check t_list_open_fails t_list_read_fails t_run_bound t_harness_exit_kills_run t_marker_name_utf8 t_lock_wait_caller_killed
   t_sweep_shard t_run_parallel t_harness_setup_fails
+  t_pg_ready_primary_here t_pg_ready_primary_elsewhere t_pg_ready_replica_rejoins
+  t_pg_ready_replica_not_streaming t_pg_ready_wrong_peer t_pg_empty_node_name t_pg_terms
+  t_pg_wait_already_moved t_pg_wait_primary_elsewhere t_pg_wait_elsewhere_but_disconnected
+  t_pg_wait_pending_promotion t_pg_wait_timeout t_pg_wait_from_tracks_last_read t_pg_read_error_is_skip t_pg_pod_lookup_fails
+  t_pg_wait_reads_fail_during_switch t_pg_wait_moved_onto_worker t_pg_wait_record_fails
+  t_pg_wait_record_unwritable t_pg_check_on_worker_and_not_streaming t_pg_check_primary_on_worker
+  t_pg_check_primary_elsewhere t_report_pg t_pg_deadline t_pg_wait_bound_cuts_a_poll t_pg_pod_list_shape
+  t_pg_env t_report_pg_terms
 )
 
 # run-parallel.sh reads the registered names from --list.
