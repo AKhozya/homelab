@@ -472,14 +472,16 @@ stage_post() {
 # 3600 s step bounds.
 # run_watched FUNC ARGS...: runs FUNC ARGS... under a supervisor, with the harness's stdin, stdout
 # in $T/out and stderr in $T/err. Sets RC to the run's status, RUN_END_US to its end in
-# microseconds, RUN_WHY to the supervisor's reason (pass, bound, startup, timer-failed:STATUS or
-# wait-failed:STATUS, if `wait -n` named neither job) and, after a pass, RUN_TIMER_RC to the
+# microseconds, RUN_WHY to the supervisor's reason (pass, bound, startup, timer-failed:STATUS,
+# wait-failed:STATUS if `wait -n` named neither job, or, after the cancel, ack-expired:STATUS,
+# ack-bound-failed:STATUS or ack-wait-failed:STATUS) and, after a pass, RUN_TIMER_RC to the
 # timer's status.
 # Supervision contract:
 # - The supervisor S (run_sup) is the only child that run_watched starts. S starts the run as its
 #   job %1 and a perl timer as its job %2, and waits for the first to end with `wait -n -p`. If
 #   the run ends first, S cancels the timer: it closes its end of the cancel FIFO, and the timer
-#   exits 12 on that EOF. If the timer ends first, S SIGKILLs the run through its job spec: bash
+#   creates the ack file and exits 12 on that EOF; a sleep of RUN_ACK_LIMIT seconds (default 60)
+#   bounds S's wait for that answer. If the timer ends first, S SIGKILLs the run through its job spec: bash
 #   then signals a process only while its job table lists it as alive, and a child that S has not
 #   reaped keeps its PID. S writes one status line to a file and exits 0.
 # - The timer only counts. It exits 10 after RUN_LIMIT seconds. If RUN_READY names a file, the
@@ -487,10 +489,12 @@ stage_post() {
 #   RUN_START_LIMIT seconds (default 600). That startup loop counts polls of 0.1 s, so under load
 #   it gives up later. If RUN_STAMPS names a file, the timer writes to it the monotonic times at
 #   which its count started and ended, before it exits 10; an open that would block is skipped.
-#   It exits 12 if its stdin, the cancel FIFO, reads EOF. Any other timer status is a failure, and
-#   only 12 after `wait -n` named the run is a pass (sup_line).
+#   It creates $sf.ack and exits 12 if its stdin, the cancel FIFO, reads EOF. Any other timer
+#   status is a failure, and only 12 with the ack file after `wait -n` named the run is a pass
+#   (sup_line).
 # - The harness makes the cancel FIFO next to the status file, under $ROOT/sup. If mkfifo fails,
-#   the harness calls bad and starts nothing. It removes both files once S has ended.
+#   the harness calls bad and starts nothing. It removes the status, FIFO and ack files once S
+#   has ended.
 # - S runs neither `jobs` nor kill_job, and only builtins between the run's launch and its wait.
 #   The comment above run_sup gives the probe result behind each rule.
 # - The harness waits on S with a plain `wait -p`, which gives the status even of a child that
@@ -533,15 +537,17 @@ run_watched_once() {
   RUN_HIT=0 RUN_RETRIES=0 RUN_WHY='' RUN_TIMER_RC=''
   if [[ -n $RUN_SUP ]]; then
     bad "run_watched: an earlier run left its supervisor $RUN_SUP registered; the harness ends it"
+    # A stopped supervisor holds a TERM until it gets CONT.
     kill_job TERM "$RUN_SUP"
+    kill_job CONT "$RUN_SUP"
     reap_child "$RUN_SUP"
     # If RUN_SF is empty, the operands would name .tmp and .fifo in the working directory.
-    if [[ -n $RUN_SF ]]; then rm -f "$RUN_SF" "$RUN_SF.tmp" "$RUN_SF.fifo"; fi
+    if [[ -n $RUN_SF ]]; then rm -f "$RUN_SF" "$RUN_SF.tmp" "$RUN_SF.fifo" "$RUN_SF.ack"; fi
     RUN_SUP='' RUN_SF=''
   fi
   RUN_SEQ=$((RUN_SEQ + 1))
   sf="$ROOT/sup/$BASHPID.$RUN_SEQ"
-  rm -f "$sf" "$sf.tmp" "$sf.fifo"
+  rm -f "$sf" "$sf.tmp" "$sf.fifo" "$sf.ack"
   if ! err=$(mkfifo "$sf.fifo" 2>&1); then
     RC='' RUN_END_US=$(now_us) RUN_HIT=1
     bad "${name:-a run}: the harness cannot make the timer's cancel FIFO, so nothing ran: $err"
@@ -564,12 +570,12 @@ run_watched_once() {
   done
   RUN_SUP='' RUN_SF=''
   if ! read -r why RC end trc 2>/dev/null <"$sf"; then
-    rm -f "$sf" "$sf.tmp" "$sf.fifo"
+    rm -f "$sf" "$sf.tmp" "$sf.fifo" "$sf.ack"
     RC='' RUN_END_US=$(now_us) RUN_HIT=1
     bad "${name:-a run}: the run's supervisor ended with status $rc and wrote no status line"
     return 0
   fi
-  rm -f "$sf" "$sf.fifo"
+  rm -f "$sf" "$sf.fifo" "$sf.ack"
   RUN_WHY=$why RUN_END_US=$end
   if [[ $why == pass ]]; then
     RUN_TIMER_RC=$trc
@@ -603,16 +609,17 @@ run_watched_once() {
 # - S holds the cancel FIFO open from before the run's launch. The run closes it; any other
 #   process that S forks after the open holds it too, so the timer sees no EOF until that process
 #   exits. Only the nested-subshell hook forks there, and its subshell exits at once. If such a
-#   process lived on, the timer would run to its bound and the line would say bound: it fails
-#   closed. This matters only before `wait -n`; on the timer-first branch, the `mv` after it holds
-#   the FIFO too, after the timer has ended.
+#   process still holds the FIFO after the run, the run cannot pass: the timer sees no EOF, so the line
+#   says ack-expired, or bound if the timer's own limit ends first. This matters only before
+#   `wait -n`; on the timer-first branch, the `mv` after it holds the FIFO too, after the timer has
+#   ended.
 # - S cancels the timer by EOF, not by a signal. A TERM can arrive before perl has set its handler
 #   (a run that exits at once: 40 of 40 timers ended 143, bash 5.2.21 and 5.3.20), and a
 #   successful kill proves nothing, because a zombie accepts a signal too. A closed FIFO stays at
 #   EOF, so the cancel cannot be lost.
 run_sup() {
-  trap '{ kill -KILL %1; kill -KILL %2; wait; } 2>/dev/null; exit 143' TERM
-  local sf=$1 c s='' w st rc end wfd
+  trap '{ kill -KILL %1; kill -KILL %2; kill -KILL "%?RUN_ACK_LIMIT"; wait; } 2>/dev/null; exit 143' TERM
+  local sf=$1 c s='' w st rc end wfd b v ack=0
   shift
   # The read-write open does not block, with or without a reader (macOS, and Linux in
   # dbsw-test:24.04). If it fails, S writes no status line, and the harness calls bad.
@@ -627,15 +634,21 @@ run_sup() {
   run_hook run-started
   # The stamps open does not block: if RUN_STAMPS is a FIFO with no reader, it fails with ENXIO
   # (macOS, and Linux in dbsw-test:24.04), and the timer skips the stamps and still exits. Only S
-  # holds a writer of the cancel FIFO and writes nothing, so a readable stdin means EOF.
+  # holds a writer of the cancel FIFO and writes nothing, so a readable stdin means EOF. On EOF the
+  # timer creates $sf.ack before it exits 12, so S can tell its answer from a 12 for another reason.
   # shellcheck disable=SC2016 # Perl code
   "$REAL_PERL" -e '
     use Fcntl;
     use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
-    my ($lim, $ready, $slim, $stamps) = @ARGV;
+    my ($lim, $ready, $slim, $stamps, $ack) = @ARGV;
     my $rin = "";
     vec($rin, 0, 1) = 1;
-    sub nap { my $r = $rin; exit 12 if select($r, undef, undef, $_[0]) > 0 }
+    sub nap {
+      my $r = $rin;
+      return unless select($r, undef, undef, $_[0]) > 0;
+      open(my $f, ">", $ack) and close $f;
+      exit 12;
+    }
     if (length $ready) {
       my $n = 0;
       until (-e $ready) {
@@ -651,7 +664,7 @@ run_sup() {
       close $f;
     }
     exit 10;
-  ' "${RUN_LIMIT:-900}" "${RUN_READY:-}" "${RUN_START_LIMIT:-600}" "${RUN_STAMPS:-}" <"$sf.fifo" >/dev/null 2>&1 {wfd}>&- &
+  ' "${RUN_LIMIT:-900}" "${RUN_READY:-}" "${RUN_START_LIMIT:-600}" "${RUN_STAMPS:-}" "$sf.ack" <"$sf.fifo" >/dev/null 2>&1 {wfd}>&- &
   s=$!
   if [[ -n ${RUN_PIDS:-} ]]; then printf '%s %s %s\n' "$BASHPID" "$c" "$s" >"$RUN_PIDS"; fi
   run_hook timer-started
@@ -669,35 +682,84 @@ run_sup() {
   if [[ ${w:-} == "$c" ]]; then
     end=${EPOCHREALTIME/[.,]/}
     exec {wfd}>&-
+    # S bounds its wait for the timer's answer with a real sleep of RUN_ACK_LIMIT s (test only;
+    # default 60): a stopped timer never reads the EOF, and a plain wait blocks until it gets CONT
+    # (bash 5.2.21 and 5.3.20). The spec %?RUN_ACK_LIMIT names the sleep's job by its text, which no
+    # other job holds, so the job's number does not matter; the quotes stop a file name from
+    # replacing it. ACK records which job `wait -n` named, not which ended first: the timer (1 if
+    # its ack file exists, else 0), the sleep (expired, or bound-failed:STATUS if the sleep
+    # failed) or none (unnamed). If both had ended, it can name either, so a timer that answered
+    # after the bound can still pass; the pass still means the timer saw the EOF.
     {
-      wait "$s"
+      "$STUB_REAL_SLEEP" "${RUN_ACK_LIMIT:-60}" </dev/null >/dev/null 2>&1 &
+      b=$!
+      v=''
+      wait -n -p v "$s" "$b"
       rc=$?
+      if [[ ${v:-} == "$s" ]]; then
+        if [[ -e $sf.ack ]]; then ack=1; fi
+      else
+        if [[ ${v:-} != "$b" ]]; then
+          ack=unnamed
+        elif ((rc == 0)); then
+          ack=expired
+        else
+          ack=bound-failed:$rc
+        fi
+        kill -KILL %2
+        wait "$s"
+        rc=$?
+      fi
+      kill -KILL '%?RUN_ACK_LIMIT'
+      wait "$b"
     } 2>/dev/null
   else
+    # If `wait -n` named no job, S tries to end the timer, so that it cannot create its ack file
+    # after the harness has removed the run's files. A probe found that state only after a hook
+    # disowned the timer, and then `kill %2` cannot reach it (bash 5.2.21 and 5.3.20): the timer
+    # lives on and can still write its ack file. No test covers this kill.
     {
       kill -KILL %1
       wait "$c"
       rc=$?
+      kill -KILL %2
+      wait "$s"
     } 2>/dev/null
     end=${EPOCHREALTIME/[.,]/}
   fi
-  sup_line "${w:-}" "$st" "$c" "$rc" "$end"
+  sup_line "${w:-}" "$st" "$c" "$rc" "$end" "$ack"
   printf '%s\n' "$SUP_LINE" >"$sf.tmp" && mv "$sf.tmp" "$sf"
 }
-# sup_line NAMED STATUS RUN OTHER END: sets SUP_LINE to the supervisor's status line. NAMED is the
-# PID that `wait -n` named (empty if none), STATUS its status, RUN the run's PID and OTHER the
-# status of the job that the supervisor collected after it. If both jobs ended before `wait -n`,
-# it can name either, so the line fails closed: only a timer status of 12, its answer to the
-# supervisor's cancel, after `wait -n` named the run gives a pass. Any other timer status, 12 from
-# a timer named first included, gives its reason, with the run's status.
+# sup_line NAMED STATUS RUN OTHER END ACK: sets SUP_LINE to the supervisor's status line. NAMED is
+# the PID that `wait -n` named (empty if none), STATUS its status, RUN the run's PID, OTHER the
+# status of the job that the supervisor collected after it, and ACK, after the run named first,
+# 1 if the timer's ack file exists, 0 if not, expired if the ack wait named the sleep,
+# bound-failed:STATUS if it named a sleep that failed, or unnamed if it named no job. If both
+# jobs ended before `wait -n`, it can name either, so the line fails closed: only a timer status
+# of 12 with ACK 1, its answer to the supervisor's cancel, after `wait -n` named the run gives a
+# pass. Any other result gives its reason, with the run's status.
 sup_line() {
   local rrc trc
   if [[ -n $1 && $1 == "$3" ]]; then
     rrc=$2 trc=$4
-    if ((trc == 12)); then
+    if ((trc == 12)) && [[ $6 == 1 ]]; then
       SUP_LINE="pass $rrc $5 $trc"
       return 0
     fi
+    case $6 in
+    expired)
+      SUP_LINE="ack-expired:$trc $rrc $5"
+      return 0
+      ;;
+    unnamed)
+      SUP_LINE="ack-wait-failed:$trc $rrc $5"
+      return 0
+      ;;
+    bound-failed:*)
+      SUP_LINE="ack-bound-failed:${6#bound-failed:} $rrc $5"
+      return 0
+      ;;
+    esac
   elif [[ -n $1 ]]; then
     rrc=$4 trc=$2
   else
@@ -718,6 +780,8 @@ run_hit_text() {
   bound) why="the run passed its ${RUN_LIMIT:-900} s bound" ;;
   startup) why="$RUN_READY did not appear within ${RUN_START_LIMIT:-600} s" ;;
   timer-failed:*) why="the run's timer failed with status ${1#timer-failed:}" ;;
+  ack-expired:*) why="the wait for the timer's answer named the ${RUN_ACK_LIMIT:-60} s sleep, not the timer (status ${1#ack-expired:})" ;;
+  ack-bound-failed:*) why="the sleep that bounds the timer's answer failed with status ${1#ack-bound-failed:}" ;;
   *) why="the run's supervisor gave the reason '$1'" ;;
   esac
   printf '%s; the run ended with status %s\n' "$why" "$2"
@@ -725,6 +789,19 @@ run_hit_text() {
 # run_hook STAGE: evals RUN_HOOK if RUN_HOOK_AT is STAGE (see run_watched).
 run_hook() {
   if [[ ${RUN_HOOK_AT:-} == "$1" ]]; then eval "${RUN_HOOK:-}"; fi
+}
+# stop_job PID: sends STOP through PID's job spec and polls ps, at most 600 times 0.1 s, until
+# PID shows stopped; returns 1 if it never does or PID is not a running job of this shell. On
+# macOS a STOP sent just after the fork is sometimes lost (2 of 1200 in a probe, bash 5.3.20, and a
+# second STOP stopped both), so the poll sends it again every second.
+stop_job() {
+  local n
+  for ((n = 0; n < 600; n++)); do
+    if ((n % 10 == 0)) && ! kill_job STOP "$1"; then return 1; fi
+    if [[ $(ps -o stat= -p "$1") == T* ]]; then return 0; fi
+    sleep 0.1
+  done
+  return 1
 }
 # reap_child PID: waits for the child PID with a plain wait, which names it even after bash has
 # dropped it from its job table, and sets REAP_RC to its status. A trapped signal ends the wait
@@ -749,7 +826,9 @@ kill_job() {
   for l in "${JOBS_L[@]}"; do
     if [[ $l =~ ^\[([0-9]+)\][-+\ ]+$2\  ]]; then
       kill -s "$1" "%${BASH_REMATCH[1]}" 2>/dev/null
-      return
+      # In a trap handler, a bare return gives the status from before the trap on bash 5.2.21
+      # (a USR1 during a wait: 138), not the kill's; 5.3.20 gives the kill's.
+      return "$?"
     fi
   done
   return 1
@@ -2234,9 +2313,13 @@ t_list_read_fails() {
 # run_watched's bound and supervision. tests/fixtures/README.md gives each case's setup and
 # expected result.
 t_run_bound() {
-  local name="run_bound" how reports want want_s hold drop_trap lpid args line_want hrc st HOOK_HELPER
+  local name="run_bound" how reports want want_s hold drop_trap lpid args line_want hrc st HOOK_HELPER eof_read
   # shellcheck disable=SC2329 # called through run_watched
   note_hit() { reports+=("$1"); }
+  # Fake timer text: read the cancel FIFO until EOF; if 60 s pass without a line, exit 13, so a
+  # timeout cannot pass for the supervisor's cancel.
+  # shellcheck disable=SC2016 # shell text for the fake timers
+  eof_read='rc=0; while ((rc == 0)); do IFS= read -r -t 60 _; rc=$?; done; if ((rc > 128)); then exit 13; fi'
   # shellcheck disable=SC2016 # shell text for move_direct
   hold='n=0; until [ -e "$T/usr1-stop" ] || [ $n -ge 600 ]; do kill -USR1 $$; sleep 0.2; n=$((n + 1)); done;'
   # $! is the supervisor in both dropped cases: the handler waits until bash has reaped it.
@@ -2254,11 +2337,19 @@ t_run_bound() {
     "22 137 11 0|timer-failed:137 0 E" "22 12 11 137|timer-failed:12 137 E" "'' 127 11 127|wait-failed:127 127 E"; do
     line_want=${args#*|}
     args=${args%|*}
-    eval "sup_line $args E"
+    eval "sup_line $args E 1"
     chk "$name: sup_line $args" "$line_want" "$SUP_LINE"
   done
+  for args in "0|timer-failed:12 0 E" "expired|ack-expired:12 0 E" "unnamed|ack-wait-failed:12 0 E" "bound-failed:1|ack-bound-failed:1 0 E"; do
+    sup_line 11 0 11 12 E "${args%|*}"
+    chk "$name: sup_line 11 0 11 12, ACK ${args%|*}" "${args#*|}" "$SUP_LINE"
+  done
+  chk "$name: text, an expired ack bound" "the wait for the timer's answer named the 7 s sleep, not the timer (status 137); the run ended with status 0" \
+    "$(RUN_ACK_LIMIT=7 run_hit_text ack-expired:137 0)"
+  chk "$name: text, a failed ack bound" "the sleep that bounds the timer's answer failed with status 1; the run ended with status 0" \
+    "$(run_hit_text ack-bound-failed:1 0)"
   # RUN_BOUND_CASES: test only; a mutant run picks the cases that cannot hang under its mutant.
-  for how in ${RUN_BOUND_CASES:-blocked delayed startup interrupted ended dropped dropped-early timer-fails timer-killed timer-killed-late fifo-fails no-line wait-fails stamps-fifo hook-helper leftover nested nested-subshell}; do
+  for how in ${RUN_BOUND_CASES:-blocked delayed startup interrupted ended dropped dropped-early timer-fails timer-killed timer-killed-late timer-no-ack timer-silent ack-sleep-fails ack-term fifo-fails no-line wait-fails stamps-fifo hook-helper leftover nested nested-subshell}; do
     reports=()
     RC=sentinel RUN_HIT=sentinel RUN_WHY=sentinel RUN_TIMER_RC=sentinel
     new_env
@@ -2345,11 +2436,13 @@ t_run_bound() {
       want="timer-failed:$st the run with a failed timer: the run's timer failed with status $st"
       ;;
     timer-killed-late)
-      # The fake timer reads its stdin, the cancel FIFO, until EOF (or 60 s without a line), then
-      # SIGKILLs itself. The supervisor closes the FIFO only after `wait -n` has named the run, so
-      # the cancel finds a timer that the supervisor did not end.
-      # shellcheck disable=SC2016 # shell text for the fake timer
-      printf '#!%s\nwhile IFS= read -r -t 60 _; do :; done\nkill -KILL $$\n' "$BASH" >"$T/perl-late"
+      # The fake timer reads its stdin, the cancel FIFO, until EOF, then SIGKILLs itself; if 60 s
+      # pass without a line, it exits 13 instead. The supervisor closes the FIFO only after
+      # `wait -n` has named the run, so the cancel finds a timer that the supervisor did not end.
+      {
+        printf '#!%s\n' "$BASH"
+        printf '%s\n' "$eof_read" 'kill -KILL $$'
+      } >"$T/perl-late"
       chmod +x "$T/perl-late"
       REAL_PERL="$T/perl-late" RUN_LIMIT=600 RUN_REPORT=note_hit RUN_LABEL="the run with a late-killed timer" \
         move_direct 'exit 0' publish-metric
@@ -2358,9 +2451,84 @@ t_run_bound() {
         "$RUN_WHY $RC $RUN_HIT ${#reports[@]} ${reports[*]}"
       continue
       ;;
+    timer-no-ack)
+      # The fake timer reads the cancel FIFO until EOF, as the perl timer does, then exits 12
+      # without the ack file (13 if 60 s pass without a line). So `wait -n` names the run first,
+      # and only the missing ack file separates this 12 from the timer's answer.
+      {
+        printf '#!%s\n' "$BASH"
+        printf '%s\n' "$eof_read" 'exit 12'
+      } >"$T/perl-noack"
+      chmod +x "$T/perl-noack"
+      REAL_PERL="$T/perl-noack" RUN_LIMIT=600 RUN_REPORT=note_hit RUN_LABEL="the run whose timer gives no ack" \
+        move_direct 'exit 0' publish-metric
+      chk "$name: $how: the timer's status, the run's own status, a hit, one report" \
+        "timer-failed:12 0 1 1 the run whose timer gives no ack: the run's timer failed with status 12; the run ended with status 0" \
+        "$RUN_WHY $RC $RUN_HIT ${#reports[@]} ${reports[*]}"
+      continue
+      ;;
+    timer-silent)
+      # The fake timer never reads the cancel FIFO: it sleeps 20 s, then exits 12, as a stopped
+      # timer would after a late CONT. The 1 s ack bound ends first, so the supervisor SIGKILLs the
+      # timer. Without the bound, the supervisor would wait 20 s and get a 12 with no ack file.
+      printf '#!%s\nexec %q -e %q\n' "$BASH" "$STUB_REAL_PERL" 'select(undef, undef, undef, 20); exit 12' >"$T/perl-silent"
+      chmod +x "$T/perl-silent"
+      REAL_PERL="$T/perl-silent" RUN_ACK_LIMIT=1 RUN_LIMIT=600 RUN_REPORT=note_hit RUN_LABEL="the run with a silent timer" \
+        move_direct 'exit 0' publish-metric
+      chk "$name: $how: the expired ack bound, the run's own status, a hit, one report" \
+        "ack-expired:137 0 1 1 the run with a silent timer: the wait for the timer's answer named the 1 s sleep, not the timer (status 137); the run ended with status 0" \
+        "$RUN_WHY $RC $RUN_HIT ${#reports[@]} ${reports[*]}"
+      continue
+      ;;
+    ack-sleep-fails)
+      # The fake timer never answers and, for up to 3600 s, never exits while S, its parent, lives,
+      # so only the sleep, which rejects the operand x and exits 1 at once (GNU and BSD sleep), can
+      # end the ack wait. The cap ends a timer that read an adoptive parent because S died first.
+      # shellcheck disable=SC2016 # Perl code
+      printf '#!%s\nexec %q -e %q\n' "$BASH" "$STUB_REAL_PERL" 'my $p = getppid(); for (1 .. 3600) { last if getppid() != $p; select(undef, undef, undef, 1) }' >"$T/perl-mute"
+      chmod +x "$T/perl-mute"
+      REAL_PERL="$T/perl-mute" RUN_ACK_LIMIT=x RUN_LIMIT=600 RUN_REPORT=note_hit RUN_LABEL="the run whose ack bound fails" \
+        move_direct 'exit 0' publish-metric
+      chk "$name: $how: the sleep's status, the run's own status, a hit, one report" \
+        "ack-bound-failed:1 0 1 1 the run whose ack bound fails: the sleep that bounds the timer's answer failed with status 1; the run ended with status 0" \
+        "$RUN_WHY $RC $RUN_HIT ${#reports[@]} ${reports[*]}"
+      continue
+      ;;
+    ack-term)
+      # The TERM must reach S after the ack bound's sleep has started, or the case passes without
+      # testing its kill: the fake timer matches the sleep by its last two fields, which no other
+      # child of S has. A ps sighting of that child shows S alive at that moment; without one, the
+      # timer exits 14 and sends no TERM. A trap that missed the sleep would wait its 120 s.
+      # A supervisor that ends by TERM writes no status line, so the subshell replaces bad.
+      {
+        printf '#!%s\n' "$BASH"
+        printf '%s\n' "$eof_read"
+        # shellcheck disable=SC2016 # shell text for the fake timer
+        printf 'n=0\nuntil ps -A -o ppid=,command= | awk -v p="$PPID" %q || ((n >= 600)); do %q 0.1; n=$((n + 1)); done\n' \
+          '$1 == p && $(NF - 1) ~ /sleep$/ && $NF == "120" { f = 1 } END { exit !f }' "$STUB_REAL_SLEEP"
+        # shellcheck disable=SC2016 # shell text for the fake timer
+        printf 'if ((n >= 600)); then exit 14; fi\n: >%q\nkill -TERM "$PPID"\n' "$T/saw-sleep"
+        printf 'exec %q -e %q\n' "$STUB_REAL_PERL" 'select(undef, undef, undef, 600)'
+      } >"$T/perl-term"
+      chmod +x "$T/perl-term"
+      (
+        # shellcheck disable=SC2329 # called by run_watched
+        bad() { printf '%s\n' "$*" >>"$T/bads"; }
+        t0=$SECONDS
+        REAL_PERL="$T/perl-term" RUN_ACK_LIMIT=120 RUN_LIMIT=600 RUN_LABEL="the run whose ack wait gets TERM" \
+          move_direct 'exit 0' publish-metric
+        echo "$((SECONDS - t0))" >"$T/term-secs"
+      )
+      chk "$name: $how: the timer saw the ack bound start" yes "$(if [[ -e $T/saw-sleep ]]; then echo yes; else echo no; fi)"
+      chk "$name: $how: one bad, status 143, no status line" \
+        "the run whose ack wait gets TERM: the run's supervisor ended with status 143 and wrote no status line" "$(cat "$T/bads" 2>/dev/null)"
+      chk_true "$name: $how: the supervisor ended within 60 s ($(cat "$T/term-secs" 2>/dev/null) s)" \
+        test "$(cat "$T/term-secs" 2>/dev/null || echo 999)" -lt 60
+      continue
+      ;;
     fifo-fails)
-      # A read-only $ROOT/sup makes mkfifo fail. bad is replaced in a subshell, so the expected
-      # report does not fail the test.
+      # A read-only $ROOT/sup makes mkfifo fail. The case runs in a subshell that replaces bad, so
+      # the expected report does not fail the test.
       chmod a-w "$ROOT/sup"
       (
         bad() { printf '%s\n' "$*" >>"$T/bads"; }
@@ -2377,7 +2545,7 @@ t_run_bound() {
       ;;
     no-line)
       # The hook replaces printf in the supervisor, so its status line is an empty file, which the
-      # harness cannot read. bad is replaced in a subshell, as in fifo-fails.
+      # harness cannot read. The case runs in a subshell that replaces bad, as in fifo-fails.
       (
         # shellcheck disable=SC2329 # called by run_watched
         bad() { printf '%s\n' "$*" >>"$T/bads"; }
@@ -2449,10 +2617,22 @@ t_run_bound() {
       (
         # shellcheck disable=SC2329 # called by run_watched
         bad() { printf '%s\n' "$1" >>"$T/leftover"; }
+        # run_watched reaches reap_child only after its own CONT, so a stopped leftover there means
+        # the CONT is missing; a slow run that pauses before it is elsewhere in the stack.
+        # shellcheck disable=SC2329 # called by the USR1 trap
+        release() {
+          if [[ " ${FUNCNAME[*]} " == *" reap_child "* && $(ps -o stat= -p "$lpid") == T* ]] && kill_job CONT "$lpid"; then
+            : >"$T/leftover-released"
+          fi
+        }
         sleep 600 >/dev/null 2>&1 &
         RUN_SUP=$!
         lpid=$RUN_SUP
         printf '%s\n' "$lpid" >"$T/leftover-pid"
+        # The test subshell stops the leftover, so run_watched must send CONT after its TERM: on
+        # Linux a stopped job holds the TERM, and the reap would block. The check requires a poll
+        # to have seen it stopped.
+        if stop_job "$lpid"; then : >"$T/leftover-stopped"; fi
         # The leftover has no status file. The run starts in a directory that holds .tmp and .fifo,
         # the names that a removal with an empty RUN_SF would reach.
         RUN_SF=''
@@ -2460,7 +2640,18 @@ t_run_bound() {
         : >"$T/cwd/.tmp"
         : >"$T/cwd/.fifo"
         cd "$T/cwd" || exit 1
+        # If the reap blocks, the helper's USR1, every 30 s, makes the trap send CONT through the job
+        # spec, and the reap's wait resumes. The helper signals the subshell's PID, passed in, only
+        # while it is still its parent, and the subshell kills and reaps the helper after the run. A
+        # gap stays between that parent check and the kill.
+        trap release USR1
+        owner=$BASHPID
+        # shellcheck disable=SC2016 # Perl code
+        "$STUB_REAL_PERL" -e 'my $p = shift; while (1) { select(undef, undef, undef, 30); last if getppid() != $p; kill "USR1", $p }' "$owner" &
+        hp=$!
         RUN_LIMIT=600 RUN_REPORT=note_hit move_direct 'exit 0'
+        if kill_job KILL "$hp"; then reap_child "$hp"; fi
+        trap - USR1
         printf '%s %s %s\n' "$RUN_WHY" "$RC" "$RUN_HIT" >"$T/leftover-rc"
         ps -o stat= -p "$lpid" >"$T/leftover-ps" 2>/dev/null
         if kill_job KILL "$lpid"; then wait "$lpid" 2>/dev/null; fi
@@ -2468,6 +2659,9 @@ t_run_bound() {
       read -r lpid <"$T/leftover-pid"
       chk "$name: $how: one report that names the leftover supervisor" \
         "run_watched: an earlier run left its supervisor $lpid registered; the harness ends it" "$(cat "$T/leftover")"
+      chk "$name: $how: run_watched ended the stopped leftover without the helper's CONT" absent \
+        "$(if [[ -e $T/leftover-released ]]; then echo released; else echo absent; fi)"
+      chk "$name: $how: the leftover was stopped before the run" yes "$(if [[ -e $T/leftover-stopped ]]; then echo yes; else echo no; fi)"
       chk "$name: $how: the leftover is reaped, no zombie" "" "$(tr -d ' \n' <"$T/leftover-ps")"
       chk "$name: $how: the new run passes with its own status" "pass 0 0" "$(cat "$T/leftover-rc")"
       chk "$name: $how: the working directory keeps .tmp and .fifo" ".tmp .fifo " \
@@ -2521,7 +2715,7 @@ t_run_bound() {
     chk "$name: $how: one report that names the run and the reason" "1 ${want#* }; the run ended with status 137" \
       "${#reports[@]} ${reports[*]}"
   done
-  chk "$name: no status file or cancel FIFO is left" "" "$(ls -A "$ROOT/sup")"
+  chk "$name: no status file, cancel FIFO or ack file is left" "" "$(ls -A "$ROOT/sup")"
 }
 # exit_fixture: not a test. t_harness_exit_kills_run runs it in a second harness, with EXIT_DIR set
 # to its own test directory and EXIT_HOOK_AT to a run_watched hook stage or empty. The run ignores
@@ -2552,15 +2746,7 @@ exit_fixture() {
     # bash 5.2.21, both stay stopped).
     # The test fails unless a poll saw the job stopped, so a TERM to a running job cannot pass it.
     seen='not stopped'
-    if kill_job STOP "$stopped"; then
-      for ((n = 0; n < 600; n++)); do
-        if [[ $(ps -o stat= -p "$stopped") == T* ]]; then
-          seen=stopped
-          break
-        fi
-        sleep 0.1
-      done
-    fi
+    if stop_job "$stopped"; then seen=stopped; fi
     printf '%s\n' "$seen" >"$EXIT_DIR/stopped-seen"
     printf '%s\n' "$stopped" >"$EXIT_DIR/stopped-pid"
     # The hook holds the PID itself, because cleanup runs after this function's locals are gone.
@@ -5134,16 +5320,23 @@ EOF
   # stopped, then sends TERM to the runner; each wait is at most 600 polls of 0.1 s. A stopped job
   # holds a TERM until it gets CONT, so without CONT the runner's wait would not return. timeout
   # bounds the runner, and its SIGKILL reaches the job too: both are in its group. The STOP goes
-  # to "$launched", the runner's own child, which no wait has collected yet.
+  # through the job spec that `jobs -lr` lists for "$launched", so it cannot reach a reused PID;
+  # `-r` lists running jobs only, so an ended job gets no STOP, and the hook reads no translated
+  # state word. The hook writes stopped-seen only if a poll saw the job stopped, and the check requires
+  # it.
   # shellcheck disable=SC2016 # shell text for the runner
   "$STUB_REAL_TIMEOUT" -k 5 60 env FAKE_DIR="$T" RP_HARNESS="$T/fake" \
     RP_LAUNCH_HOOK='n=0; until [ -e "$FAKE_DIR/stopped-ready" ] || ((n >= 600)); do sleep 0.1; n=$((n + 1)); done
-      kill -STOP "$launched"
-      n=0; until [[ $(ps -o stat= -p "$launched") == T* ]] || ((n >= 600)); do sleep 0.1; n=$((n + 1)); done; kill -TERM $$' \
+      j=$(jobs -lr | awk -v p="$launched" '\''$2 == p { print $1 }'\'' | tr -dc 0-9)
+      if [[ -n $j ]] && kill -STOP "%$j"; then
+        n=0; until [[ $(ps -o stat= -p "$launched") == T* ]] || ((n >= 600)); do sleep 0.1; n=$((n + 1)); done
+        if ((n < 600)); then : >"$FAKE_DIR/stopped-seen"; fi
+      fi
+      kill -TERM $$' \
     "$BASH" "$HERE/run-parallel.sh" -j 1 t_stopped >"$T/rp.out" 2>&1
   rc=$?
-  chk "$name: a TERM while a job is stopped: status 130, and the job got TERM" "130 term" \
-    "$rc $(cat "$T/stopped-term" 2>/dev/null)"
+  chk "$name: a TERM while a job is stopped: status 130, the hook saw the job stopped, and the job got TERM" "130 seen term" \
+    "$rc $(if [[ -e $T/stopped-seen ]]; then echo seen; else echo unseen; fi) $(cat "$T/stopped-term" 2>/dev/null)"
   # The harness's own PATH holds the stubs, so the second harness gets the PATH it started with.
   env -i PATH="$HARNESS_PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" HARNESS_EXTRA_TESTS=t_no_such_function \
     "$BASH" "$HERE/test-db-switchover.sh" t_no_such_function >"$T/h.out" 2>&1 </dev/null
