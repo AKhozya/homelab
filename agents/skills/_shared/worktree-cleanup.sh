@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # worktree-cleanup.sh — scan/remove merged+clean git worktrees and their wt-* branches.
 #
-# usage: worktree-cleanup.sh [--repo DIR] [--apply] [WORKTREE_PATH]
+# usage: worktree-cleanup.sh [--repo DIR] [--apply] [--gh] [WORKTREE_PATH]
 #   default        dry-run scan: verdict per worktree + orphan branches (wt-*, or upstream gone)
 #   WORKTREE_PATH  target a single worktree (post-task cleanup)
 #   --apply        perform removals (dry-run otherwise)
+#   --gh           once all local actions have finished, run one `gh pr list` for each named
+#                  UNMERGED branch. The first branch whose merged PR head equals the tip
+#                  recorded during the scan starts a "PR notes" section at the end of stdout;
+#                  each later match adds one line. The script never deletes on that evidence;
+#                  those branches stay kept.
 #
 # Verdicts: MERGED-CLEAN | SQUASH-MERGED (both removable) | FRESH | DIRTY | UNMERGED | LOCKED |
 #           PRUNABLE | MAIN
@@ -13,12 +18,17 @@
 # `git update-ref -d <ref> <oid>`, only if merging it into main would change nothing; the
 # output prints the restore command. Unmerged work survives.
 # "Upstream gone" comes from the last `git fetch --prune`; this script does not fetch.
+# Without --gh the script makes no GitHub PR lookup. With --gh, each lookup runs under
+# `timeout -k 5 30` if `timeout` is installed, and with no time limit if it is not.
+# --gh needs gh, jq, origin/HEAD and a github.com origin URL; if one is missing, it prints a
+# note on stderr and looks nothing up.
 # Merged-ness tested on the worktree HEAD oid (detached-safe, tag-shadow-safe).
 # Gitignored files do NOT count as dirty — declared disposable by definition.
 # Exit: 0 ok, 2 bad args, 3 not a git repo.
 set -euo pipefail
 
-REPO=. APPLY=0 TARGET=""
+# _wtc_gh starts at 0, so a caller's exported _wtc_gh cannot switch --gh on.
+REPO=. APPLY=0 _wtc_gh=0 TARGET=""
 while (($#)); do
   case "$1" in
   --repo)
@@ -27,6 +37,10 @@ while (($#)); do
     ;;
   --apply)
     APPLY=1
+    shift
+    ;;
+  --gh)
+    _wtc_gh=1
     shift
     ;;
   -h | --help)
@@ -58,6 +72,80 @@ DEFAULT=$(git -C "$MAIN_WT" symbolic-ref HEAD 2>/dev/null || echo refs/heads/mai
 # the primary worktree has checked out. If origin/HEAD is unset (`git remote set-head origin -a`
 # sets it), the script keeps every squash-merged candidate.
 SQUASH_BASE=$(git -C "$REPO" symbolic-ref -q refs/remotes/origin/HEAD || true)
+
+# --gh: the PR must have merged into origin/HEAD's branch of this repo's GitHub project.
+# Each global that --gh adds starts with _wtc_. If --gh is absent, _wtc_pr_project,
+# _wtc_base_name, _wtc_branches and _wtc_oids keep the caller's values: a child git can trace
+# any exported variable through trace2.envVars. The prefix also keeps clear of GH_REPO, which
+# gh itself reads.
+gh_setup() {
+  local url="" tool r rec=()
+  _wtc_pr_project="" _wtc_base_name="" _wtc_branches=() _wtc_oids=()
+  if [[ -z $SQUASH_BASE ]]; then
+    echo "NOTE --gh: origin/HEAD is unset; no PR lookup" >&2
+    return 1
+  fi
+  for tool in gh jq; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      echo "NOTE --gh: $tool is not installed; no PR lookup" >&2
+      return 1
+    fi
+  done
+  # The script reads remote.origin.url with `config`, not `get-url`, so an insteadOf rewrite
+  # cannot change the project. It takes the first value, because fetch uses the first and `--get`
+  # returns the last, and reads it NUL-delimited, because a value can hold a newline. The last
+  # record is git's exit status: `read` succeeds even if git fails after printing a value.
+  while IFS= read -r -d '' r; do rec+=("$r"); done < <(
+    s=0
+    git -C "$REPO" config -z --get-all remote.origin.url || s=$?
+    printf '%s\0' "$s"
+  )
+  if ((${#rec[@]} >= 2)) && [[ ${rec[${#rec[@]} - 1]} == 0 ]]; then url=${rec[0]}; fi
+  if [[ $url =~ ^(git@github\.com:|https://github\.com/|ssh://git@github\.com/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$ ]]; then
+    _wtc_pr_project="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+  fi
+  if [[ -z $_wtc_pr_project || $_wtc_pr_project == */ ]]; then
+    echo "NOTE --gh: origin is not a github.com URL; no PR lookup" >&2
+    return 1
+  fi
+  _wtc_base_name=${SQUASH_BASE#refs/remotes/origin/}
+}
+if ((_wtc_gh)) && ! gh_setup; then _wtc_gh=0; fi
+
+# Two worktrees can hold one branch (`worktree add --force`); the first record wins.
+gh_record() { # gh_record <branch> <oid>
+  local b
+  if ((_wtc_gh)) && [[ -n $1 && -n $2 ]]; then
+    for b in ${_wtc_branches[@]+"${_wtc_branches[@]}"}; do
+      [[ $b == "$1" ]] && return 0
+    done
+    _wtc_branches+=("$1")
+    _wtc_oids+=("$2")
+  fi
+}
+
+# Runs after the last local action, so a slow lookup cannot delay a removal. gh reads
+# /dev/null, so it cannot read input meant for the caller.
+# -R stops GH_REPO, GH_HOST or a gh default repo from redirecting the query.
+gh_lookups() {
+  local i n json t=() printed=0
+  ((_wtc_gh)) || return 0
+  if command -v timeout >/dev/null 2>&1; then t=(timeout -k 5 30); fi
+  for ((i = 0; i < ${#_wtc_branches[@]}; i++)); do
+    if json=$(${t[@]+"${t[@]}"} gh pr list -R "github.com/$_wtc_pr_project" --head "${_wtc_branches[i]}" \
+      --base "$_wtc_base_name" --state merged --limit 200 --json number,headRefOid,isCrossRepository \
+      </dev/null 2>/dev/null) &&
+      n=$(jq -r --arg t "${_wtc_oids[i]}" \
+        'map(select(.isCrossRepository == false and .headRefOid == $t)) | .[0].number // empty' \
+        <<<"$json" 2>/dev/null) && [[ -n $n ]]; then
+      if ((! printed)); then
+        echo "PR notes (--gh): each branch below is kept"
+        printed=1
+      fi
+      printf '  %s  PR #%s merged %s, the branch tip at scan time\n' "${_wtc_branches[i]}" "$n" "${_wtc_oids[i]}"
+    fi
+  done
+}
 
 act() { # act <desc> <cmd...>
   local desc="$1"
@@ -238,6 +326,7 @@ flush() {
     verdict=MERGED-CLEAN
   fi
   printf '%-13s %s  (branch: %s)\n' "$verdict" "$wt_path" "${wt_branch:-detached}"
+  [[ $verdict == UNMERGED ]] && gh_record "$wt_branch" "$wt_head"
   if [[ $verdict == MERGED-CLEAN || $verdict == SQUASH-MERGED ]]; then
     if ! evict_brokers "$wt_path"; then
       echo "SKIPPED  $wt_path (broker still holds it)" >&2
@@ -284,8 +373,10 @@ if [[ -z $TARGET ]]; then
       drop_squashed "$b" "$oid"
     else
       echo "UNMERGED      orphan branch $b (kept)"
+      gh_record "$b" "$oid"
     fi
   done
   ((APPLY)) && git -C "$REPO" worktree prune
 fi
+gh_lookups
 exit 0
