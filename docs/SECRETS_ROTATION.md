@@ -105,7 +105,7 @@ Since authentik 2023.6, `AUTHENTIK_SECRET_KEY` signs cookies and no longer feeds
 | Secret Name | Component | Last Rotated | Next Rotation | Priority |
 |-------------|-----------|--------------|---------------|----------|
 | `tunnel-credentials` | Cloudflare Tunnel | 2025-10-18 | Never* | Critical |
-| `pricebuddy-telegram` | PriceBuddy | 2025-12-05 | Never* | Medium |
+| `pricebuddy-telegram` | PriceBuddy | 2026-12-08 (compromise) | Never* | Medium |
 | `backup-replication-ssh` | Backup Jobs | RETIRED 2026-07-17 — W2 safety-net leg removed, secret deleted (NAS-only replication, rsync daemon auth) | N/A | N/A |
 | `cloudflare-tunnel-mgmt-token` | CF Tunnel Mgmt | 2026-11-19 | 2027-11-19 (Cloudflare expires it) | Medium |
 | `node-maintenance-ssh` | Node Auto-Update (CP → workers) | 2026-04-17 | 2027-04-17 | High |
