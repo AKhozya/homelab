@@ -172,4 +172,8 @@ git remote set-head -q origin -d 2>/dev/null || git remote set-head origin -d >/
 check "no branch is reported squash-merged while origin/HEAD is unset" \
   bash -c 'out=$("$1" --repo "$2") && ! grep -q "squash-merged branch" <<<"$out"' _ "$cleanup" "$repo"
 
+# The --gh cases need a gh stub, a trunk default branch and a github.com origin URL, so they build
+# their own fixture.
+bash "$here/worktree-cleanup-gh-selfcheck.sh" || fail=1
+
 exit "$fail"
