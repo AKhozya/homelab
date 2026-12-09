@@ -1,0 +1,31 @@
+---
+# test-get-url-retry.sh passes get_url_retry_base_delay as an extra var, except in the case that
+# checks the helper's default.
+- name: Run get-url-retry.yml against the fake release server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  # rolling-restart-k3s.yml sets this; a rescued attempt must not end the play.
+  any_errors_fatal: true
+  tasks:
+    - name: Download through the helper
+      ansible.builtin.include_tasks: ../tasks/get-url-retry.yml
+      vars:
+        get_url_retry_url: "http://127.0.0.1:{{ port }}/asset.bin"
+        get_url_retry_dest: "{{ dest }}"
+        get_url_retry_checksum: "sha256:http://127.0.0.1:{{ port }}/sums.txt"
+        get_url_retry_mode: "0644"
+        get_url_retry_owner: "{{ owner }}"
+        get_url_retry_group: "{{ group }}"
+
+    # A second call in the same play must not inherit the first call's success.
+    - name: Download a second file through the helper
+      ansible.builtin.include_tasks: ../tasks/get-url-retry.yml
+      when: second | default(false) | bool
+      vars:
+        get_url_retry_url: "http://127.0.0.1:{{ port }}/asset.bin?second"
+        get_url_retry_dest: "{{ dest }}.second"
+        get_url_retry_checksum: "sha256:http://127.0.0.1:{{ port }}/sums.txt?second"
+        get_url_retry_mode: "0644"
+        get_url_retry_owner: "{{ owner }}"
+        get_url_retry_group: "{{ group }}"

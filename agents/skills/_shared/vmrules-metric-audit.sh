@@ -66,7 +66,7 @@ metrics="$(printf '%s\n' "$EXPRS" |
   grep -oE '[a-zA-Z_:][a-zA-Z0-9_:]*' | sort -u)"
 while IFS= read -r m; do
   [ -z "$m" ] && continue
-  echo "$m" | grep -qE "$DENY" && continue
+  grep -qE "$DENY" <<<"$m" && continue
   n="$(q_count "$m")"
   if [ "${n%%.*}" = "0" ]; then
     where="$(printf '%s\n' "$EXPRS" | awk -v pat="$m" '!found && index($0,pat){line=substr($0,1,70); found=1} END{if(found)print line}')"
@@ -86,14 +86,14 @@ bad=0
 MASKED="$(printf '%s\n' "$EXPRS" | sed 's/job_name/__JN__/g; s/cronjob/__CJ__/g')"
 while IFS= read -r j; do
   [ -z "$j" ] && continue
-  echo "$LIVE_JOBS" | grep -qxF "$j" || {
+  grep -qxF -e "$j" <<<"$LIVE_JOBS" || {
     echo "  NO-MATCH  job=\"$j\""
     bad=$((bad + 1))
   }
 done < <(printf '%s\n' "$MASKED" | grep -oE 'job="[^"]+"' | sed -E 's/job="([^"]+)"/\1/' | sort -u)
 while IFS= read -r y; do
   [ -z "$y" ] && continue
-  echo "$LIVE_JOBS" | grep -qE "$y" || {
+  grep -qE -e "$y" <<<"$LIVE_JOBS" || {
     echo "  NO-MATCH  job=~\"$y\""
     bad=$((bad + 1))
   }

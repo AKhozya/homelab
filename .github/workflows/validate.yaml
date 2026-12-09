@@ -17,7 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KUBECONFORM_VERSION: v0.6.7
+  # Keep each Renovate-managed *_SHA256 line directly below its *_VERSION line: that tool's
+  # regex in renovate.json matches both lines together.
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   # Must match what kustomize-controller embeds, or CI renders a different tree
   # than the cluster does. Re-derive it on any Flux bump: the controller's go.mod
   # names a sigs.k8s.io/kustomize/api version, and the kustomize CLI release built
@@ -27,21 +30,29 @@ env:
   # Schema version for kubeconform (yannh/kubernetes-json-schema). Keep it at the live k3s
   # version: update it with any k3s upgrade, together with the KUBERNETES_VERSION default in
   # scripts/ci/helm-render-check.sh.
-  KUBERNETES_VERSION: "1.37.2"
-  # Each digest is the SHA-256 of the linux amd64 asset, from that release's published
-  # checksums file. Bump a digest together with its version, or the install step fails.
+  KUBERNETES_VERSION: "1.37.3"
+  # The SHA-256 of the linux amd64 asset, from the release's checksums file. Renovate does not
+  # track kustomize, so bump this digest by hand together with KUSTOMIZE_VERSION.
   KUSTOMIZE_SHA256: 029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d
-  KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
-  YQ_VERSION: v4.44.3
-  YQ_SHA256: a2c097180dd884a8d50c956ee16a9cec070f30a7947cf4ebf87d5f36213e9ed7
+  YQ_VERSION: v4.54.3
+  YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
   # A commit, not `main`: an upstream push would otherwise change the CRD schemas this
   # job validates against. If a CRD gains fields, update the catalog commit.
   DATREE_CATALOG_SHA: ad3b08c5045129d7bb1eeffd8e61719b2c8dd1e2
-  # vmalert-tool for alert-rule-tests. Keep it at the vmalert version the cluster runs, which
-  # the VictoriaMetrics operator chooses, not this repo:
-  # kubectl -n monitoring get deploy vmalert-vmalert -o jsonpath='{..image}'
-  VMUTILS_VERSION: v1.155.0
-  VMUTILS_SHA256: b6181fc16cf19835706ea5d67215eea56c1fe87350fdfd82a5ff803ea2c1a907
+  # actionlint lints each workflow `run:` block with the shellcheck it finds on PATH, so the
+  # shellcheck job installs the pinned shellcheck first.
+  SHELLCHECK_VERSION: v0.12.0
+  SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+  ACTIONLINT_VERSION: v1.7.12
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+  # ast-grep tags carry no v, and the release asset name carries no version.
+  AST_GREP_VERSION: 0.51.3
+  AST_GREP_SHA256: 22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
+  # vmalert-tool embeds vmalert's rule engine and vmsingle's query engine, so VMUTILS_VERSION must
+  # equal spec.image.tag in monitoring/configs/victoria-metrics/vmalert.yaml and vmsingle.yaml;
+  # vmagent.yaml follows the same release. scripts/ci/vm-version-check.sh enforces it.
+  VMUTILS_VERSION: v1.158.0
+  VMUTILS_SHA256: 1da7a2f0011b1ef80dce5b5fd58e5b1d9f864088802785ba63b7d92f950b5334
 
 jobs:
   yamllint:
@@ -52,26 +63,52 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
-      - run: pip install yamllint==1.35.1
+      - run: pip install yamllint==1.38.0
       - run: yamllint .
 
   shellcheck:
-    name: shellcheck
+    name: shell lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-yq
+      - name: Install shellcheck, actionlint and ast-grep
+        run: |
+          set -euo pipefail
+          # The runner image ships its own shellcheck; the pinned one goes first on PATH.
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          dl=$(mktemp -d)
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$dl/shellcheck.txz"
+          echo "${SHELLCHECK_SHA256}  $dl/shellcheck.txz" | sha256sum -c -
+          tar xJf "$dl/shellcheck.txz" -C "$dl"
+          install -m 0755 "$dl/shellcheck-${SHELLCHECK_VERSION}/shellcheck" "$HOME/.local/bin/shellcheck"
+          "$HOME/.local/bin/shellcheck" --version
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz" -o "$dl/actionlint.tgz"
+          echo "${ACTIONLINT_SHA256}  $dl/actionlint.tgz" | sha256sum -c -
+          tar xzf "$dl/actionlint.tgz" -C "$HOME/.local/bin" actionlint
+          "$HOME/.local/bin/actionlint" -version
+          curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-x86_64-unknown-linux-gnu.zip" -o "$dl/ast-grep.zip"
+          echo "${AST_GREP_SHA256}  $dl/ast-grep.zip" | sha256sum -c -
+          unzip -q -o "$dl/ast-grep.zip" ast-grep -d "$HOME/.local/bin"
+          "$HOME/.local/bin/ast-grep" --version
       - name: Run shellcheck
         run: |
           set -euo pipefail
           # Every tracked shell file, repo-wide: shell files also exist in apps/, .backup/ and
           # .claude/hooks/. set -e fails the step on xargs' exit 123, which means a file failed.
           # If git ls-files fails, pipefail fails the step too, so a partial list cannot pass.
-          # NOT a full logic gate: SC2015 (A && B || C) is emitted at *info* severity
-          # (shellcheck Analytics.hs, `info id 2015`), so -S warning filters it out.
-          # That class stays a manual review item (.claude/review-invariants.md).
+          # SC2015 (A && B || C) is info level, so -S warning filters it out; the embedded-shell
+          # step's ast-grep rule catches the A && B || C && D form.
           # Lowering to -S info surfaces pre-existing findings (SC1091/2016/2162/2086/2012)
           # and needs its own cleanup pass before the threshold can move.
           git ls-files -z '*.sh' '*.bash' | xargs -0 -r shellcheck -S warning
+      - name: Run actionlint
+        run: actionlint
+      - name: Embedded shell tests (offline)
+        run: bash scripts/ci/tests/test-check-embedded-shell.sh
+      - name: Lint shell embedded in YAML, and run the ast-grep rules
+        run: bash scripts/ci/check-embedded-shell.sh
 
   node-script-tests:
     runs-on: ubuntu-latest
@@ -87,6 +124,7 @@ jobs:
           bash node-maintenance/ansible/roles/k3s_config/tests/test-wait-ready.sh
           bash node-maintenance/ansible/roles/nas_watch/tests/test-probe.sh
           bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh
+          bash node-maintenance/ansible/tests/test-get-url-retry.sh
       - name: Offline tests for the Cloudflare route sync
         run: python3 -m unittest discover -s infrastructure/configs/cloudflare/route-sync/tests -v
 
@@ -96,6 +134,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-yq
+      - name: VictoriaMetrics CR image tags match VMUTILS_VERSION
+        run: scripts/ci/vm-version-check.sh .
       - name: Install vmalert-tool
         run: |
           set -euo pipefail
@@ -133,6 +173,17 @@ jobs:
       # digest. The script holds the allowlist for upstreams that publish two-part tags.
       - run: scripts/ci/image-pin-audit.sh .
 
+  manifest-conventions:
+    name: manifest conventions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-yq
+      - uses: ./.github/actions/install-kustomize
+      - name: Offline tests for the check
+        run: scripts/ci/tests/test-check-manifest-conventions.sh
+      - run: scripts/ci/check-manifest-conventions.sh
+
   kubeconform:
     name: kubeconform (${{ matrix.root }})
     runs-on: ubuntu-latest
@@ -153,7 +204,8 @@ jobs:
           - monitoring/controllers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install kustomize + kubeconform + yq
+      - uses: ./.github/actions/install-kustomize
+      - name: Install kubeconform
         run: |
           set -euo pipefail
           # Pinned binaries to a runner-writable dir on PATH.
@@ -161,10 +213,6 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           dl=$(mktemp -d)
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" -o "$dl/kustomize.tgz"
-          echo "${KUSTOMIZE_SHA256}  $dl/kustomize.tgz" | sha256sum -c -
-          tar xzf "$dl/kustomize.tgz" -C "$HOME/.local/bin" kustomize
-          "$HOME/.local/bin/kustomize" version
           curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" -o "$dl/kubeconform.tgz"
           echo "${KUBECONFORM_SHA256}  $dl/kubeconform.tgz" | sha256sum -c -
           tar xzf "$dl/kubeconform.tgz" -C "$HOME/.local/bin" kubeconform
@@ -252,7 +300,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [yamllint, shellcheck, node-script-tests, alert-rule-tests, sops-check, init-resources, image-pin, kubeconform, helm-render]
+    needs: [yamllint, shellcheck, node-script-tests, alert-rule-tests, sops-check, init-resources, image-pin, manifest-conventions, kubeconform, helm-render]
     runs-on: ubuntu-latest
     steps:
       - name: Every job succeeded

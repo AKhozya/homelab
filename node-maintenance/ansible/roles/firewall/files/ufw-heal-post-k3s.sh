@@ -220,7 +220,7 @@ phase_b_reload() {
         local out rc
         out=$("$UFW_BIN" reload 2>&1)
         rc=$?
-        if [ $rc -eq 0 ] && ! echo "$out" | grep -qi "skipping reload\|not enabled"; then
+        if [ $rc -eq 0 ] && ! grep -qi "skipping reload\|not enabled" <<<"$out"; then
             log "phase-b: reload succeeded (attempt $attempt)"
             PHASE_B_RELOADED=1
             return 0
@@ -234,7 +234,7 @@ phase_b_reload() {
 
         local enable_out
         enable_out=$("$UFW_BIN" --force enable 2>&1)
-        if echo "$enable_out" | grep -qi "Firewall is active"; then
+        if grep -qi "Firewall is active" <<<"$enable_out"; then
             log "phase-b: recovered from disabled state (attempt $attempt)"
             RECOVERED_FROM_DISABLED=1
 
@@ -244,7 +244,7 @@ phase_b_reload() {
 
             local verify_status
             verify_status=$("$UFW_BIN" status 2>&1 || true)
-            if echo "$verify_status" | grep -qi "Status: active"; then
+            if grep -qi "Status: active" <<<"$verify_status"; then
                 log "phase-b: post-enable verify PASS — ufw active"
                 return 0
             fi
@@ -361,11 +361,11 @@ phase_d_verify() {
 phase_f_status() {
     local status
     status=$("$UFW_BIN" status 2>&1 || true)
-    if echo "$status" | grep -qi "Status: active"; then
+    if grep -qi "Status: active" <<<"$status"; then
         log "phase-f: ufw active — heal OK"
         return 0
     fi
-    if echo "$status" | grep -qiE "inactive|not enabled"; then
+    if grep -qiE "inactive|not enabled" <<<"$status"; then
         if [ "$RECOVERED_FROM_DISABLED" -eq 1 ]; then
             log "phase-f: FAIL — recovery was attempted but ufw is INACTIVE (firewall down!)"
             return 1
@@ -383,7 +383,7 @@ phase_f_status() {
 # --cni-heal) flushes the built-in nat chains PREROUTING, OUTPUT and POSTROUTING. It keeps the
 # user chains and their rules. kube-proxy re-adds its jumps only in a full sync, which phase H
 # requests if it confirms a missing jump. The portmap plugin runs only when a pod starts (k8s#93091), so its three entry rules stay gone
-# and hostPort traffic (the servicelb svclb pods) loses its DNAT and masquerade.
+# and hostPort traffic (the servicelb svclb pods and the Blocky pods' port 53) loses its DNAT and masquerade.
 # These are the exact rules chain.setup() in portmap_iptables.go writes (rancher/plugins
 # v1.9.1-k3s1, the version k3s v1.37.0+k3s1 bundles; k3s's CNI conflist runs portmap with the
 # default iptables backend):
@@ -822,7 +822,7 @@ main() {
     if [ "$WATCHDOG_MODE" -eq 1 ]; then
         local quick_status
         quick_status=$("$UFW_BIN" status 2>&1 || true)
-        if echo "$quick_status" | grep -qi "Status: active"; then
+        if grep -qi "Status: active" <<<"$quick_status"; then
             # Silent exit — don't spam journal every 5min
             exit 0
         fi

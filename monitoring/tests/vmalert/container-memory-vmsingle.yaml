@@ -1,0 +1,160 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # Limit 1500Mi = 1572864000 bytes in every case. 97% = 1525678080, 90% = 1415577600,
+  # 85% = 1336934400, 50% = 786432000.
+  - name: no memory alert fires for vmsingle with working set at 97%, RSS at 50%, and a low stall rate
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1525678080x30'
+      - series: 'container_memory_rss{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '786432000x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1572864000x30'
+      - series: 'container_pressure_memory_waiting_seconds_total{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '0+0.001x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: ContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: ContainerMemoryCritical
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryCritical
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryPressure
+        exp_alerts: []
+
+  - name: vmsingle RSS at 85% fires the warning after 15 minutes, not the critical
+    interval: 1m
+    input_series:
+      - series: 'container_memory_rss{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1336934400x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1572864000x30'
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: monitoring
+              pod: vmsingle-vmsingle-abc
+              container: vmsingle
+              image: victoriametrics/victoria-metrics:v1.157.0
+            exp_annotations:
+              summary: "vmsingle monitoring/vmsingle-vmsingle-abc RSS near memory limit"
+              description: "vmsingle RSS is 85.0% of its memory limit. RSS excludes page cache."
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryCritical
+        exp_alerts: []
+
+  - name: vmsingle RSS at 97% fires the critical after 2 minutes
+    interval: 1m
+    input_series:
+      - series: 'container_memory_rss{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1525678080x10'
+      - series: 'container_spec_memory_limit_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1572864000x10'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryCritical
+        exp_alerts: []
+      - eval_time: 2m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: monitoring
+              pod: vmsingle-vmsingle-abc
+              container: vmsingle
+              image: victoriametrics/victoria-metrics:v1.157.0
+            exp_annotations:
+              summary: "vmsingle monitoring/vmsingle-vmsingle-abc RSS critically close to memory limit"
+              description: "vmsingle RSS is 97.0% of its memory limit. It has stayed above 95% for 2 minutes."
+
+  # The waiting counter grows 30 s per minute, a stall rate of 0.5.
+  - name: vmsingle working set at 97% with memory stalls fires the pressure alert
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1525678080x10'
+      - series: 'container_spec_memory_limit_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1572864000x10'
+      - series: 'container_pressure_memory_waiting_seconds_total{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '0+30x10'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryPressure
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryPressure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: monitoring
+              pod: vmsingle-vmsingle-abc
+              container: vmsingle
+              image: victoriametrics/victoria-metrics:v1.157.0
+            exp_annotations:
+              summary: "vmsingle monitoring/vmsingle-vmsingle-abc stalls on memory near its memory limit"
+              description: "vmsingle working set is 97.0% of its memory limit. Its tasks waited on memory for over 10% of the last 5 minutes."
+
+  - name: vmsingle memory stalls with the working set at 90% stay silent
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1415577600x10'
+      - series: 'container_spec_memory_limit_bytes{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '1572864000x10'
+      - series: 'container_pressure_memory_waiting_seconds_total{namespace="monitoring",pod="vmsingle-vmsingle-abc",container="vmsingle",image="victoriametrics/victoria-metrics:v1.157.0"}'
+        values: '0+30x10'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: pod-alerts
+        alertname: VMSingleMemoryPressure
+        exp_alerts: []
+
+  - name: another container's working set at 90% still fires ContainerMemoryNearLimit
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="pricebuddy",pod="pricebuddy-abc",container="pricebuddy",image="example/pricebuddy:1.0.0"}'
+        values: '1415577600x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="pricebuddy",pod="pricebuddy-abc",container="pricebuddy",image="example/pricebuddy:1.0.0"}'
+        values: '1572864000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: pod-alerts
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: pricebuddy
+              pod: pricebuddy-abc
+              container: pricebuddy
+              image: example/pricebuddy:1.0.0
+            exp_annotations:
+              summary: "Container pricebuddy in pricebuddy/pricebuddy-abc near memory limit"
+              description: "Container is using 90.0% of its memory limit. May be OOM killed soon."

@@ -1,0 +1,123 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: couchdb
+  namespace: databases
+spec:
+  interval: 6h
+  timeout: 10m
+  driftDetection:
+    mode: enabled
+  chart:
+    spec:
+      chart: couchdb
+      version: 4.6.3
+      sourceRef:
+        kind: HelmRepository
+        name: couchdb
+        namespace: databases
+  install:
+    remediation:
+      retries: 3
+  maxHistory: 3
+  upgrade:
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  rollback:
+    recreate: true
+    cleanupOnFail: true
+  values:
+    # critical tier: CouchDB outranks standard/batch under node pressure
+    priorityClassName: homelab-critical
+
+    # Pod-level seccomp for the require-seccomp-runtimedefault Kyverno policy. It also
+    # covers the init container.
+    podSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
+
+    initImage:
+      repository: busybox
+      tag: "1.38.0"
+      pullPolicy: IfNotPresent
+
+    initResources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+
+    clusterSize: 2
+
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: couchdb
+            topologyKey: kubernetes.io/hostname
+
+    # Cluster UUID (required for multi-node setup)
+    couchdbConfig:
+      couchdb:
+        uuid: beb932d28abcf87163a94cf52f1a795e
+        max_document_size: 50000000
+      chttpd:
+        require_valid_user: true
+        max_http_request_size: 134217728
+        enable_cors: true
+        WWW-Authenticate: Basic realm="couchdb"
+      cors:
+        origins: app://obsidian.md,capacitor://localhost,http://localhost
+        credentials: true
+        headers: accept, authorization, content-type, origin, referer
+        methods: GET, PUT, POST, HEAD, DELETE
+      # Compaction: smoosh defaults (CouchDB 3.x auto-compaction daemon) — tune
+      # [smoosh.<channel>] here if bloat ever becomes a problem
+
+    adminUsername: admin
+    # The chart reads the password from the SOPS Secret couchdb-couchdb (couchdb/admin-secret.yaml).
+    createAdminSecret: false
+
+    persistentVolume:
+      enabled: true
+      size: 30Gi
+      storageClass: local-path
+      accessModes:
+        - ReadWriteOnce
+
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+
+    service:
+      type: ClusterIP
+      externalPort: 5984
+
+    enableSearch: false
+
+    # Monitoring: VMServiceScrape couchdb (monitoring/configs/victoria-metrics/scrape-databases.yaml)
+    # scrapes port 5984 with basic auth. The chart key is prometheusPort, not prometheus; its
+    # standalone unauthenticated metrics port stays off.
+
+    livenessProbe:
+      enabled: true
+      failureThreshold: 3
+      initialDelaySeconds: 30
+      periodSeconds: 10
+      successThreshold: 1
+      timeoutSeconds: 5
+    readinessProbe:
+      enabled: true
+      failureThreshold: 3
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      successThreshold: 1
+      timeoutSeconds: 5

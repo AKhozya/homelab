@@ -45,7 +45,7 @@ spec:
       # That avoids a separate migration Job or a Flux dependsOn.
       initContainers:
         - name: wait-for-server
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           command:
             - sh
             - -c
@@ -79,7 +79,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: worker
-          image: ghcr.io/goauthentik/server:2026.8.7
+          image: ghcr.io/goauthentik/server:2026.11.0
           # Always pull to prevent digest mismatch across nodes
           # (Authentik re-publishes tags with different builds)
           imagePullPolicy: Always

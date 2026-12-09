@@ -138,14 +138,14 @@ if OUT=$(printf '%s' "$POD" | kubectl create --dry-run=server -f - 2>&1); then G
 #            a quota rejection, PSA, or another Deny policy all exit non-zero too, and none of
 #            them tested the policy under test.
 if [ "$GOT" = allow ]; then
-  if ! printf '%s' "$OUT" | grep -qE '\(server dry run\)'; then
+  if ! grep -qE '\(server dry run\)' <<<"$OUT"; then
     echo "SETUP-FAIL  $NS  $SRC  (no dry-run confirmation — request may never have been admitted)"
     printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-240
     echo
     exit 2
   fi
 else
-  if ! printf '%s' "$OUT" | grep -q 'admission webhook' || ! printf '%s' "$OUT" | grep -qF "$MSG"; then
+  if ! grep -q 'admission webhook' <<<"$OUT" || ! grep -qF -e "$MSG" <<<"$OUT"; then
     echo "SETUP-FAIL  $NS  $SRC  (rejected, but not by the policy under test)"
     printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-240
     echo

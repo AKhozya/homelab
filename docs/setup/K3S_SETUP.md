@@ -23,6 +23,12 @@ encryption, so it must exist first.
 
 Set up the control plane first, then the workers.
 
+Every install command below writes `INSTALL_K3S_VERSION="<k3s_version>"`. Substitute the current
+`k3s_version` from [`node-maintenance/ansible/group_vars/all.yml`](../../node-maintenance/ansible/group_vars/all.yml)
+before you run one: if you leave `<k3s_version>` unchanged, the quotes preserve it as literal
+text and the installer receives it. It is a placeholder rather than a version so that a k3s bump
+cannot strand a stale one in three copy-pasted commands.
+
 ## Control plane
 
 K3s applies `node-taint` and `node-label` only
@@ -74,8 +80,8 @@ sudo ansible-playbook -i node-maintenance/ansible/inventory.yml \
   node-maintenance/ansible/node-config.yml -l gmk-k3s-control-plane \
   --tags k3s-config,kubelet --skip-tags secrets-encryption
 
-# 3. Install pinned K3s. It reads /etc/rancher/k3s/config.yaml on its first start.
-curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.37.1+k3s1" sh -
+# 3. Install pinned K3s (replace version). It reads /etc/rancher/k3s/config.yaml on its first start.
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="<k3s_version>" sh -
 sudo k3s secrets-encrypt status  # Expect: Encryption Status: Enabled
 sudo k3s kubectl get node gmk-k3s-control-plane -o jsonpath='{.spec.taints}'  # Expect: the NoSchedule taint
 
@@ -138,8 +144,8 @@ sudo bash scripts/setup-node.sh worker
 # 3. On the control plane: write the worker's config.yaml, kubelet.yaml and firewall
 sudo systemctl start node-maintenance-config.service
 
-# 4. On the worker: install pinned K3s agent (replace token)
-curl -sfL https://get.k3s.io | K3S_URL=https://192.168.1.127:6443 K3S_TOKEN=<node-token> INSTALL_K3S_VERSION="v1.37.1+k3s1" sh -
+# 4. On the worker: install pinned K3s agent (replace token and version)
+curl -sfL https://get.k3s.io | K3S_URL=https://192.168.1.127:6443 K3S_TOKEN=<node-token> INSTALL_K3S_VERSION="<k3s_version>" sh -
 ```
 
 ## immich-vm
@@ -173,7 +179,7 @@ agent reads when it first registers:
 ```bash
 export K3S_URL=https://192.168.1.127:6443
 export K3S_TOKEN=<token-from-control-plane>
-curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.37.1+k3s1" sh -
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="<k3s_version>" sh -
 ```
 
 Run these checks on the control-plane node:
@@ -236,8 +242,8 @@ before restarting it, control plane first, with no reboot.
 [node-maintenance/README.md](../../node-maintenance/README.md#k3s-version) covers the checks and
 the rollback.
 
-The install commands above pin a version for a new node's first start. Use the current
-`k3s_version`. If a node joins on an older patch of the same minor, or one minor behind, the next
+The install commands above pin a version for a new node's first start; "Order matters" gives the
+`k3s_version` to substitute. If a node joins on an older patch of the same minor, or one minor behind, the next
 drift-heal upgrades it. If it joins further behind, on a newer version, or is missing from the
 inventory, the drift-heal refuses and alerts.
 

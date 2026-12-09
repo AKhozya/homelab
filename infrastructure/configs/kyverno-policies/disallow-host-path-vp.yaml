@@ -28,7 +28,8 @@ spec:
     # Security Admission does not guard them. A namespace-wide exclude here let any pod
     # there mount any host path. Verified 2026-07-26 by server dry-run: a plain pod with an
     # added hostPath was admitted in all five, and denied in home-assistant, which is also
-    # `privileged` but was never excluded here.
+    # `privileged` but was never excluded here. Keep hostPath checks active in blocky: its
+    # namespace is `privileged` for hostPort 53.
     #
     # These are POD labels. Autogen rewrites `object.metadata` to the pod-template path in
     # its controller clones (`object.spec.template.metadata.labels`, and

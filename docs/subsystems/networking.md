@@ -1,9 +1,9 @@
 # Networking map
 
 ## Ingress
-- **Traefik** (`traefik` ns, chart in `infrastructure/controllers/traefik/release.yaml`) handles all `*.h0melab.work` via K8s `Ingress` (class=traefik); no IngressRoute CRDs in use
+- **Traefik** (`traefik` ns, chart in `infrastructure/controllers/traefik/release.yaml`) handles all `*.h0melab.work` via K8s `Ingress` (class=traefik); no IngressRoute CRDs in use. Exception: Cloudflare serves `percy.h0melab.work` directly as a Worker custom domain
 - **Cloudflare Tunnel** (`cloudflare-tunnel` ns) — outbound-only, zero inbound router ports; see topology below
-- **Blocky DNS** (`blocky` ns, `apps/blocky/`) — single LB Service `blocky-dns` exposes 192.168.1.129 (W1) + 192.168.1.126 (W2) (servicelb ETP=Local, anti-affinity'd 2 pods). Serves **LAN clients only** — nodes + CoreDNS use public DNS (circular-dep break, see DNS chain)
+- **Blocky DNS** (`blocky` ns, `apps/blocky/`) — 2 pods, one each on W1 and W2, answer LAN DNS on hostPort 53 at the node addresses (.129, .126). The `blocky-dns` Service is ClusterIP. Blocky serves **LAN clients only** — nodes + CoreDNS use public DNS (circular-dep break, see DNS chain)
 - **RustDesk** (`rustdesk` ns, `apps/rustdesk/`) — self-hosted remote desktop (hbbs rendezvous + hbbr relay, 1 pod/2 containers). Single mixed-protocol LB Service `rustdesk` on 21115/TCP, 21116/TCP+UDP, 21117/TCP. The pod is pinned to **W1**, so under servicelb ETP=Local only **192.168.1.129** serves it, and clients use .129.
   - **LAN and WARP only**: 21116/UDP is mandatory, and a Cloudflare Tunnel public hostname cannot carry UDP. Remote clients come in over Cloudflare WARP through the cloudflared pod.
   - NP: ingress only from `192.168.1.0/24` (ETP=Local preserves the LAN source) or the `cloudflare-tunnel` ns; deny-all egress (nothing upstream is needed, and it limits CVE-2026-30784 UDP reflection).
@@ -86,7 +86,7 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 | secondary | 192.168.1.127 | **CP Blocky fallback** |
 | IPv6 primary | `<eero private range>::53` | **CP Blocky fallback** |
 
-**CP Blocky fallback** (role `blocky_fallback`): a systemd service on the CP, outside Kubernetes. LAN clients use the fallback during a cluster Blocky failure (servicelb, kube-proxy, both pods).
+**CP Blocky fallback** (role `blocky_fallback`): a systemd service on the CP, outside Kubernetes. LAN clients use the fallback if cluster Blocky on .129 fails (W1's Blocky pod or its hostPort rules).
 
 | Fact | Value |
 |---|---|
@@ -97,9 +97,14 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 | Version | `blocky_fallback_version` in the role defaults; Renovate bumps it 7 days after release, separately from `spx01/blocky` |
 | Alerts | `BlockyFallbackDown`, `BlockyFallbackNoUpstream`, `BlockyFallbackProbeMissing`, `BlockyFallbackV6Down`, from a 1-minute DNS probe (`blocky_fallback.prom`). The same probe reads the routers' adverts: `BlockyIPv6DNSBypass` fires if one announces another IPv6 DNS server, `BlockyFallbackRAProbeBlind` if it hears none for an hour |
 | Not covered | a valid config change that resolves wrongly reaches both copies within one sync |
-3. Nodes (containerd, system) → systemd-resolved → **public DNS 1.1.1.1 / 9.9.9.9** — **NOT blocky** (breaks the node→blocky→kube-proxy-servicelb circular dep at boot). resolved stays uplink-mode (real IPs, not 127.0.0.53); networkd `UseDNS=no` drops the DHCP/RA-supplied blocky DNS, a resolved global drop-in supplies public.
+3. Nodes (containerd, system) → systemd-resolved → **public DNS 1.1.1.1 / 9.9.9.9** — **NOT blocky** (breaks the node→blocky→K3s pod networking circular dep at boot). resolved stays uplink-mode (real IPs, not 127.0.0.53); networkd `UseDNS=no` drops the DHCP/RA-supplied blocky DNS, a resolved global drop-in supplies public.
 4. Cluster pods → CoreDNS (`10.43.0.10`); `forward . /etc/resolv.conf` → node resolv.conf (= public, per step 3). Pods snapshot resolv.conf at creation → `rollout restart ds/coredns-ha` after any node-DNS change. coredns-ha is a **DaemonSet** — a node-local replica on every node except immich-vm, whose taint it does not tolerate (a soft topologySpread kept skewing; a node with 0 local replicas + VXLAN issue = total pod-DNS loss there). PDB `minAvailable: 1` + updateStrategy `maxUnavailable: 1`.
-5. Mac per-domain resolver `/etc/resolver/h0melab.work` forces `*.h0melab.work` to LAN IPs (bypasses VPN-pushed public DNS)
+5. Mac per-domain resolver `/etc/resolver/h0melab.work` sends `*.h0melab.work` lookups to Blocky (.129, .126), bypassing VPN-pushed public DNS. Blocky's A answers (`customDNS` in `apps/blocky/config.yml`):
+
+   | Queried name | Blocky's A answer |
+   | --- | --- |
+   | `h0melab.work` and its subdomains | 192.168.1.129, 192.168.1.126 |
+   | `percy.h0melab.work` and its subdomains | Cloudflare's IPs: Percy is a Cloudflare Worker custom domain |
 
 **Blocky `connectIPVersion: v4` is permanent** — K3s podCIDR is v4-only, dual-stack decided NOT-WORTH-IT. Blocky pods can't initiate v6; v4-only DoH upstreams cover all needs.
 

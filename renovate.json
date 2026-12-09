@@ -39,6 +39,62 @@
       "matchStrings": ["blocky_fallback_version:\\s*(?<currentValue>v\\S+)"],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "0xERR0R/blocky"
+    },
+    {
+      "customType": "regex",
+      "description": "vmutils (vmalert-tool) pin and digest in validate.yaml env. The github-release-attachments datasource finds the archive by its current digest and supplies the new release's digest; a docker datasource has no archive digest",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  VMUTILS_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n  VMUTILS_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "VictoriaMetrics/VictoriaMetrics"
+    },
+    {
+      "customType": "regex",
+      "description": "CI tool pins in validate.yaml env. The regex reads the *_SHA256 line below each version; the github-release-attachments datasource supplies the new release asset's digest",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  YQ_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n  YQ_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "mikefarah/yq"
+    },
+    {
+      "customType": "regex",
+      "description": "kubeconform pin and digest in validate.yaml env",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  KUBECONFORM_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n  KUBECONFORM_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "yannh/kubeconform"
+    },
+    {
+      "customType": "regex",
+      "description": "shellcheck pin and digest in validate.yaml env",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  SHELLCHECK_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n  SHELLCHECK_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "koalaman/shellcheck"
+    },
+    {
+      "customType": "regex",
+      "description": "actionlint pin and digest in validate.yaml env; the download URL strips the v from the version",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  ACTIONLINT_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n  ACTIONLINT_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "rhysd/actionlint"
+    },
+    {
+      "customType": "regex",
+      "description": "ast-grep pin and digest in validate.yaml env; its tags carry no v",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n  AST_GREP_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)\\n  AST_GREP_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "ast-grep/ast-grep"
+    },
+    {
+      "customType": "regex",
+      "description": "yamllint pin that CI installs with pip",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
+      "matchStrings": ["\\n      - run: pip install yamllint==(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"],
+      "datasourceTemplate": "pypi",
+      "depNameTemplate": "yamllint"
     }
   ],
   "commitMessagePrefix": "chore(deps): ",
@@ -61,6 +117,9 @@
     "managerFilePatterns": [
       "/\\.yaml$/"
     ]
+  },
+  "pre-commit": {
+    "enabled": true
   },
   "prConcurrentLimit": 10,
   "prHourlyLimit": 10,
@@ -202,6 +261,27 @@
       "description": "The CP DNS fallback takes a Blocky release only after 7 days. Best effort: release age does not prove the cluster ran it",
       "matchDepNames": ["0xERR0R/blocky"],
       "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. Docker Hub and GitHub can publish a release at different times. If any image tag differs from VMUTILS_VERSION, scripts/ci/vm-version-check.sh fails the PR. An operator chart bump does not move these images",
+      "groupName": "VictoriaMetrics components",
+      "matchPackageNames": ["victoriametrics/victoria-metrics", "victoriametrics/vmalert", "victoriametrics/vmagent", "VictoriaMetrics/VictoriaMetrics"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "actionlint is pinned in validate.yaml and in .pre-commit-config.yaml; one PR moves both",
+      "groupName": "actionlint",
+      "matchPackageNames": ["rhysd/actionlint"]
+    },
+    {
+      "description": "yamllint is pinned in validate.yaml (pip) and in .pre-commit-config.yaml; one PR moves both",
+      "groupName": "yamllint",
+      "matchPackageNames": ["yamllint", "adrienverge/yamllint"]
+    },
+    {
+      "description": "shellcheck-py tags carry four numbers (v0.11.0.1: shellcheck 0.11.0, package build 1), which semver-coerced finds no update for",
+      "matchPackageNames": ["shellcheck-py/shellcheck-py"],
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)$"
     }
   ],
   "timezone": "Europe/London",
@@ -210,6 +290,7 @@
     "docs/**",
     "node-maintenance/ansible/requirements.yml",
     "agents/**",
+    "monitoring/tests/**",
     "README.md",
     "clusters/flux-system/gotk-components.yaml"
   ]

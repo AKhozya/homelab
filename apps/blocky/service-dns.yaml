@@ -4,14 +4,11 @@ metadata:
   name: blocky-dns
   namespace: blocky
   annotations:
-    # K3s servicelb assigns 1 LB IP per worker node where matching pod runs.
-    # With anti-affinity ensuring 1 pod per worker (W1+W2), this Service exposes
-    # 192.168.1.129 (W1) AND 192.168.1.126 (W2) — single Service, 2 external IPs.
-    # externalTrafficPolicy: Local preserves client source IP for query log.
-    description: "DNS Service. servicelb assigns 1 LB IP per worker (.129 + .126). ETP=Local preserves source IP."
+    # LAN clients reach the Blocky pods' hostPort 53, not this Service. A LoadBalancer here
+    # starts svclb pods that claim the same host port.
+    description: "In-cluster DNS Service for Blocky; LAN clients use the pods' hostPort 53."
 spec:
-  type: LoadBalancer
-  externalTrafficPolicy: Local
+  type: ClusterIP
   ports:
     - { port: 53, targetPort: 53, protocol: TCP, name: dns-tcp }
     - { port: 53, targetPort: 53, protocol: UDP, name: dns-udp }

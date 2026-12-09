@@ -7,7 +7,7 @@
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
         exclude: |
@@ -34,19 +34,26 @@ repos:
         args: ['--maxkb=5000']
 
   - repo: https://github.com/adrienverge/yamllint
-    rev: v1.35.1
+    rev: v1.38.0
     hooks:
       - id: yamllint
         args: ['--strict']
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.10.0.1
+    # The bundled shellcheck can be older than CI's SHELLCHECK_VERSION in validate.yaml.
+    rev: v0.11.0.1
     hooks:
       # No path anchor — shell also lives in apps/, .backup/ and .claude/hooks/,
       # and a directory allowlist would miss them.
       - id: shellcheck
         args: ['-S', 'warning']
         files: \.(sh|bash)$
+
+  - repo: https://github.com/rhysd/actionlint
+    # Renovate moves this rev and ACTIONLINT_VERSION in validate.yaml in one PR. The hook builds actionlint with Go.
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
 
   - repo: local
     hooks:
@@ -70,6 +77,21 @@ repos:
         language: script
         pass_filenames: false
         files: \.ya?ml$
+
+      - id: manifest-conventions
+        name: manifest conventions
+        entry: scripts/ci/check-manifest-conventions.sh
+        language: script
+        pass_filenames: false
+        files: (\.ya?ml|(^|/)Kustomization)$
+
+      # Needs yq, shellcheck and ast-grep on PATH (brew install ast-grep).
+      - id: embedded-shell
+        name: embedded shell and ast-grep rules
+        entry: scripts/ci/check-embedded-shell.sh
+        language: script
+        pass_filenames: false
+        files: (\.ya?ml|\.sh|\.bash)$
 
       # Content secret scan (gitleaks) — the gate sops-check can't be: it scans
       # ARBITRARY staged content for plaintext credentials/keys, not just that

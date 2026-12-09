@@ -76,13 +76,12 @@
             quiet: true
 
         - name: Download k3s_version and verify its sha256
-          ansible.builtin.get_url:
-            url: "{{ k3s_release_url }}/k3s"
-            checksum: "sha256:{{ k3s_release_url }}/sha256sum-amd64.txt"
-            dest: "{{ k3s_cache_dir }}/k3s-{{ k3s_version }}"
-            owner: root
-            group: root
-            mode: "0755"
+          ansible.builtin.include_tasks: tasks/get-url-retry.yml
+          vars:
+            get_url_retry_url: "{{ k3s_release_url }}/k3s"
+            get_url_retry_checksum: "sha256:{{ k3s_release_url }}/sha256sum-amd64.txt"
+            get_url_retry_dest: "{{ k3s_cache_dir }}/k3s-{{ k3s_version }}"
+            get_url_retry_mode: "0755"
 
         - name: Hash the cached binary
           ansible.builtin.stat:

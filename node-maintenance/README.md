@@ -39,7 +39,8 @@ nodes and applies these 15 roles in order:
 | Setting | Value |
 |---|---|
 | Log | `/var/log/node-maintenance/config-latest.log`. The unit rewrites it each run; its `ExecStopPost` copies each run to `config-archive/` and keeps the 50 newest. |
-| Telegram | a message if the run changed anything or failed; silent when nothing changed |
+| Telegram | If the run fails, Telegram sends a failure alert. If the run succeeds with changes, Telegram sends a change report. If the run succeeds with no changes, Telegram sends no message. A rescued download attempt alone does not trigger a failure alert |
+| Reading the log | read the `PLAY RECAP` first. If a host shows `failed=0`, `unreachable=0` and at least one rescue, check the task name above each of its `fatal:` lines. For that host, `Download <filename>` identifies an attempt that `tasks/get-url-retry.yml` retries |
 
 Run it by hand:
 
@@ -91,6 +92,7 @@ and exits 1. Where that shows:
 | library unit tests | CI (`node-script-tests`) and the workstation | `bash node-maintenance/lib/tests/test-node-script-lib.sh` |
 | whole-script harness: every changed script in stubbed scenarios, compared byte for byte with fixtures recorded from the pre-library scripts | the workstation (Docker, privileged) | `node-maintenance/lib/tests/heal-harness/run-all.sh check` |
 | k3s version verdict: which version moves the rolling restart allows | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh` |
+| GitHub release downloads (`tasks/get-url-retry.yml`): 3 retries 5, 10 and 20 s apart, against a fake server that answers GitHub's `618 jwt:expired` | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-get-url-retry.sh` |
 
 ### Rolling restart of K3s
 

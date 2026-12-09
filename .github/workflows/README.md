@@ -24,16 +24,37 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | Job | Checks | Script |
 |---|---|---|
 | `yamllint` | YAML syntax and style | `yamllint .` |
-| `shellcheck` | shell scripts across the repo | inline |
+| `shellcheck` (shown as "shell lint") | shellcheck `-S warning`, actionlint and the ast-grep rules in `scripts/ci/ast-grep/`, on the shell sources in the table below | inline; `scripts/ci/check-embedded-shell.sh`, after its offline tests in `scripts/ci/tests/` |
 | `node-script-tests` | offline tests for the node-maintenance scripts and the Cloudflare route sync | the `test-*.sh` scripts under `node-maintenance/**/tests/`; `python3 -m unittest` in `infrastructure/configs/cloudflare/route-sync/tests/` |
-| `alert-rule-tests` | vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against the groups of every VMRule in git | `scripts/ci/vmalert-rule-tests.sh` |
+| `alert-rule-tests` | The `vmsingle`, `vmalert` and `vmagent` image tags match `VMUTILS_VERSION`. The vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against every VMRule group in git | `scripts/ci/vm-version-check.sh`, `scripts/ci/vmalert-rule-tests.sh` |
 | `sops-check` | every Secret manifest is SOPS-encrypted | `scripts/ci/check-sops-encrypted.sh` |
 | `init-resources` | every init container sets resource limits | `scripts/ci/check-init-resources.sh` |
-| `image-pin` | every image is pinned to `major.minor.patch`; the script holds a small allowlist | `scripts/ci/image-pin-audit.sh` |
+| `image-pin` | A tag needs a numeric `major.minor.patch`, with an optional `v` prefix and an optional suffix such as `-alpine`. Two-part tags pass only for `postgres` and `postgresql`. Workload image strings and image-volume references pass with `@sha256:`. In HelmRelease values, the script checks a map that has `imageTag`, or has `tag` and either sits under a key ending in `image` (case-insensitive) or has `repository`. If such a map or an operator CR `image` map supplies a valid `sha256` digest, the script skips the tag check | `scripts/ci/image-pin-audit.sh` |
+| `manifest-conventions` | the six conventions in the gate table at the top of the script. The check reads the YAML files in git outside `agents/`. It renders `clusters/flux-system` with kustomize to read the Flux controllers' values. It does not see objects that a Helm chart renders | `scripts/ci/check-manifest-conventions.sh`, after its offline tests in `scripts/ci/tests/` |
 | `kubeconform` | manifest schemas in all seven Kustomize roots | inline |
 | `homelab-analysis-drift` | key numbers in `docs/HOMELAB_ANALYSIS.md` still match the repo; warn-only (`continue-on-error: true`) | inline |
 | `helm-render` | every HelmRelease chart renders at its pinned version; kubeconform checks only the HelmRelease resource, not the chart's templates | `scripts/ci/helm-render-check.sh` |
 | `ci-ok` | every job above except `homelab-analysis-drift` succeeded; the ruleset requires this check | inline |
+
+| Shell source | shellcheck | ast-grep rules |
+|---|---|---|
+| `*.sh` and `*.bash` files in git | yes | yes |
+| workflow `run:` blocks | yes, through actionlint | no |
+| in YAML outside `agents/`, `node-maintenance/ansible/` and `.github/workflows/`: `sh -c` and `bash -c` scripts in command/args lists, ConfigMap `.sh` and `.bash` keys, steps of composite actions under `.github/actions/` | yes | yes |
+| ansible `shell:` tasks, extensionless scripts, objects a Helm chart renders | no | no |
+
+The `env` block of `validate.yaml` pins each downloaded tool to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. Renovate PR #1682 (kubeconform v0.6.7 to v0.8.0) rewrote both lines, and CI passed with the new digest. If a digest is wrong, the install step fails.
+
+| Tool | Pin | Renovate |
+|---|---|---|
+| yq, kubeconform, shellcheck | `YQ_VERSION`, `KUBECONFORM_VERSION`, `SHELLCHECK_VERSION` | version and digest, one PR per tool |
+| actionlint | `ACTIONLINT_VERSION` and the `.pre-commit-config.yaml` hook | version and digest; one PR moves both pins |
+| ast-grep | `AST_GREP_VERSION` (its tags carry no `v`) | version and digest, one PR per release; 23 releases in the 12 months to 2026-12-04 |
+| yamllint | the `pip install` line (no digest) and the `.pre-commit-config.yaml` hook | one PR moves both |
+| vmalert-tool | `VMUTILS_VERSION` (the `vmutils-linux-amd64` archive) | version and digest, in one PR with the VictoriaMetrics images. Docker Hub and GitHub can publish a release at different times. If any image tag differs from `VMUTILS_VERSION`, `alert-rule-tests` fails |
+| kustomize | `KUSTOMIZE_VERSION` | not tracked: it must match the kustomize API that kustomize-controller embeds |
+
+The pre-commit shellcheck hook runs the shellcheck that shellcheck-py bundles, which can be older than `SHELLCHECK_VERSION`. The actionlint hook runs whatever shellcheck it finds on `PATH`. The embedded-shell hook runs the shellcheck and ast-grep on `PATH`. So a warning that only the newer shellcheck reports can first appear in CI.
 
 ## gitleaks.yaml
 

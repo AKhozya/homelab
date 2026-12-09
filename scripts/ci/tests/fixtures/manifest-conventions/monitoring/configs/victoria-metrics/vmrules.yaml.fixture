@@ -1,0 +1,397 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: homelab-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: node-alerts
+      interval: 60s
+      rules:
+        - alert: NodeDown
+          expr: up{job="kube-prometheus-stack-prometheus-node-exporter"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node {{ $labels.instance }} is down"
+            description: "Node exporter on {{ $labels.instance }} has been unreachable for more than 2 minutes. The node may be down or network is unreachable."
+        - alert: KubeletDown
+          expr: up{job="kube-prometheus-stack-kubelet"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubelet on {{ $labels.node }} is down"
+            description: "Kubelet on node {{ $labels.node }} ({{ $labels.instance }}) has been unreachable for more than 2 minutes. The node may be down or kubelet has crashed."
+        - alert: NodeNotReady
+          expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node {{ $labels.node }} is not ready"
+            description: "Node {{ $labels.node }} has been in NotReady state for more than 5 minutes. Check node status and logs."
+        - alert: ClusterIPHealWedged
+          # 8m is about two heal cycles (3-min timer plus 5-min restart cooldown). clusterip_heal
+          # normally clears a wedge inside that time.
+          expr: node_clusterip_heal_wedged == 1
+          for: 8m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ClusterIP DNAT wedged on {{ $labels.instance }} — clusterip_heal not clearing it"
+            description: "node_clusterip_heal_wedged=1 for >8min on {{ $labels.instance }}. On a worker, the watchdog's k3s-agent restarts have not restored the 10.43.0.1 DNAT. Its pods may be failing ClusterIP/DNS. Check kube-proxy (:10256) and restart k3s-agent. If the CP watchdog finds no matching IPv4 default route, or ip fails, it skips the restart. It writes no metric, so the last value stays. Run journalctl -t clusterip-heal-cp to see whether the route was missing or ip failed."
+        - alert: ClusterIPHealGaveUp
+          # If the fault persists, the gauge drops to 0 when the 30-min window expires. The script then
+          # tries its 3 restarts again, and the gauge returns to 1 after the third.
+          # The worker script sets the longest gap, about 22 min: a restart over 60s pushes each 300s
+          # cooldown to the next 3-min run. One run lost to node-isolation-heal holding the shared lock
+          # adds 3 min, and scrape plus evaluation add up to 2 min, so keep_firing_for is 30m.
+          # Not covered: if node-isolation-heal's L1 restart also touches the shared cooldown, the worker
+          # waits up to 6 min more, and the alert can resolve once in the gap.
+          # Trade-offs: after a real recovery the alert clears 30 min later. If the wedge returns inside
+          # those 30 min, the alert is still firing, so only ClusterIPHealWedged pages again.
+          expr: node_clusterip_heal_giveup == 1
+          for: 1m
+          keep_firing_for: 30m
+          labels:
+            severity: critical
+          annotations:
+            summary: "clusterip_heal reached its restart cap on {{ $labels.instance }} — manual intervention needed"
+            description: "The watchdog on {{ $labels.instance }} reached its restart cap: the ClusterIP DNAT wedge outlasted 3 restarts (k3s-agent on a worker, k3s on the CP). This alert keeps firing for 30 minutes after node_clusterip_heal_giveup returns to 0. If node_clusterip_heal_wedged is still 1, investigate stale nft chains, the CNI or hardware; if it is 0, the node has recovered. If the CP watchdog finds no matching IPv4 default route, or ip fails, it skips the restart. It writes no metric, so the last value stays. Run journalctl -t clusterip-heal-cp to see whether the route was missing or ip failed."
+        - alert: NodeIsolationHealActing
+          # Worker isolated from the CP (k3s-agent tunnel down) long enough that the isolation
+          # watchdog's ladder is acting (L1 agent restart at 6min; staggered self-reboot 15/23min).
+          expr: node_isolation_heal_wedged == 1
+          for: 8m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Worker {{ $labels.instance }} isolated from control-plane — isolation watchdog acting"
+            description: "node_isolation_heal_wedged=1 for >8min on {{ $labels.instance }}: the k3s-agent tunnel to the CP is down. The watchdog restarts k3s-agent at 6min wedged and self-reboots (staggered, guarded) if the CP stays directly unreachable."
+        - alert: NodeIsolationHealPendingReboot
+          # The ladder selected the reboot rung: past the staggered threshold, cp_direct down,
+          # an L1 restart already tried. pending=2 persists only in dry-run and guard-blocked
+          # states — the active reboot path emits 0 just before rebooting (the textfile
+          # survives the boot under /var/lib; a stale 2 would double-fire this on top of
+          # Rebooted, which alone covers the successful self-reboot).
+          expr: node_isolation_heal_pending_action == 2
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Isolation watchdog on {{ $labels.instance }} reached the self-reboot rung"
+            description: "node_isolation_heal_pending_action=2 on {{ $labels.instance }}: isolated past the staggered reboot threshold with the CP directly unreachable and a k3s-agent restart already tried. The watchdog reboots the worker — verify it rejoins Ready."
+        - alert: NodeIsolationHealRebooted
+          # Durable post-reboot signal: the timestamp gauge is re-emitted every cycle from the
+          # on-disk state file. Sole alert for a completed self-reboot — the reboot path
+          # deliberately zeroes pending_action first.
+          expr: (time() - node_isolation_heal_last_reboot_timestamp < 3600) and (node_isolation_heal_last_reboot_timestamp > 0)
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Isolation watchdog SELF-REBOOTED {{ $labels.instance }} in the last hour"
+            description: "node_isolation_heal_last_reboot_timestamp on {{ $labels.instance }} is within the last hour: the watchdog rebooted this worker to recover from CP isolation. Verify the node is Ready and investigate what isolated it (switch port, NIC, CP)."
+        - alert: NodeIsolationHealGaveUp
+          # A reboot guard blocks this run's reboot (uptime<30min boot-loop, the 1/24h cap, or a state file it
+          # cannot save). If isolation persists, each later run checks the guards again.
+          expr: node_isolation_heal_giveup == 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Isolation watchdog GAVE UP on {{ $labels.instance }} — manual intervention needed"
+            description: "node_isolation_heal_giveup=1 on {{ $labels.instance }}: a reboot guard (boot-loop / daily cap / state file not writable) blocked further escalation while the node is still isolated from the CP. Check power, switch port, NIC (W2 r8169), and the CP itself."
+        - alert: NodeHealWatchdogStale
+          # The heal alerts above, the ImmichGPU*, Ufw* and BlockyFallback* alerts fire on a gauge value. If the script that
+          # writes the gauge stops, node-exporter keeps serving the last file, and those alerts stay silent.
+          # 900s is 5x the 3min timers, 7.5x node_isolation_heal's 2min, 15x the 60s ufw_state and blocky_fallback,
+          # and 3x nas_hardening's 5min.
+          # The file survives a reboot under /var/lib, so its age jumps by the downtime at every boot.
+          # The timers' OnBootSec (30s-2min) rewrites it within `for`. A down node has no sample.
+          # Left out: the scripts that write firewall_preflight*, node_maintenance, node_pkg_upgrade and
+          # telegram_notify run once per maintenance run, not on a timer. ufw-heal-watchdog writes no file.
+          # No absent() arm: immich-vm has no node_isolation_heal file by design.
+          expr: time() - node_textfile_mtime_seconds{file=~".+/(clusterip_heal|clusterip_heal_cp|node_isolation_heal|immich_gpu_heal|ufw_state|blocky_fallback|nas_hardening)[.]prom"} > 900
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Heal watchdog file {{ $labels.file }} on {{ $labels.instance }} is stale"
+            description: "{{ $labels.file }} on {{ $labels.instance }} has not changed for over 25 minutes. Its writer has stopped, or fails before the write, so the alerts that read it cannot see a new value. On the node, check the timer and its last run: systemctl list-timers --all '*heal*' ufw-state-metric.timer nas-hardening-probe.timer, then journalctl -u <unit>. Each unit is the file name with dashes plus -watchdog; ufw_state.prom comes from ufw-state-metric.service, blocky_fallback.prom from blocky-fallback-probe.service and nas_hardening.prom from nas-hardening-probe.service."
+        # The CP's Blocky fallback (role blocky_fallback) serves LAN DNS independently of Kubernetes. These
+        # alerts detect a fallback failure while the cluster's Blocky stays healthy.
+        - alert: BlockyFallbackDown
+          expr: blocky_fallback_check{check=~"listener|internal|blocking"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Blocky fallback on the CP fails its {{ $labels.check }} check"
+            description: "blocky_fallback_check{check=\"{{ $labels.check }}\"}=0 for 5m on {{ $labels.instance }}. listener: no DNS reply on 192.168.1.127:53. internal: h0melab.work does not answer the customDNS addresses. blocking: doubleclick.net is not 0.0.0.0. On the CP: systemctl status blocky-fallback, journalctl -u blocky-fallback."
+        - alert: BlockyFallbackNoUpstream
+          # Separate from BlockyFallbackDown: a WAN outage fails this check while local answers still work.
+          expr: blocky_fallback_check{check="public"} == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Blocky fallback on the CP cannot resolve public names"
+            description: "example.com has not resolved through 192.168.1.127 for 15m. If the cluster's Blocky resolves it, check the fallback's upstreams in journalctl -u blocky-fallback; otherwise the WAN is down."
+        - alert: BlockyFallbackProbeMissing
+          # NodeHealWatchdogStale covers a file that stops changing; this covers a file that never appears or is deleted.
+          expr: absent(blocky_fallback_check{check="listener"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No Blocky fallback probe result"
+            description: "blocky_fallback_check is absent. On the CP: systemctl list-timers blocky-fallback-probe.timer and journalctl -u blocky-fallback-probe."
+        # IPv6 (docs/runbooks/ipv6-enablement.md). If the fallback has no IPv6 listener, the probe omits
+        # listener6, so this alert has no series.
+        - alert: BlockyFallbackV6Down
+          expr: blocky_fallback_check{check="listener6"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Blocky fallback on the CP does not answer over IPv6"
+            description: "The fallback's private IPv6 ::53 listener gives no DNS reply. If the eero's IPv6 DNS field names it, IPv6 lookups wait for a timeout. On the CP: ip -6 addr show scope global, systemctl status blocky-fallback. If the eero's private prefix changed, start node-maintenance-config.service."
+        - alert: BlockyIPv6DNSBypass
+          # The CP sends a Router Solicitation every minute and keeps each announced DNS server until its
+          # lifetime ends, as clients do.
+          # Any server other than the fallback's IPv6 address lets IPv6 clients skip Blocky's blocking.
+          expr: blocky_fallback_ra_rdnss{state="other"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A router announces an IPv6 DNS server that is not Blocky"
+            description: "Router advertisements on the LAN name a DNS server other than the CP fallback's IPv6 address, so IPv6 clients can skip ad blocking. Check the IPv6 DNS fields in the eero app. If they are empty, the eero announces Google's servers."
+        - alert: BlockyFallbackRAProbeBlind
+          # If the probe hears no RA and stores no valid server, it sets every RDNSS state to 0, so
+          # BlockyIPv6DNSBypass cannot fire.
+          expr: max_over_time(blocky_fallback_ra_heard[1h]) == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The CP has heard no router advertisement for an hour"
+            description: "blocky-fallback-probe heard no RA after any solicitation in the last hour, so BlockyIPv6DNSBypass is blind. On the CP: journalctl -u blocky-fallback-probe, networkctl status."
+        - alert: NodeSystemdUnitFailed
+          # A failed unit keeps that state until its next start or a reset-failed. If a service runs
+          # every 10 minutes and its next run succeeds, the state clears before `for` ends.
+          # The scrape drops every other state, so this series exists only with state="failed".
+          expr: node_systemd_unit_state{state="failed"} == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "systemd unit {{ $labels.name }} failed on {{ $labels.instance }}"
+            description: "{{ $labels.name }} on {{ $labels.instance }} has been in the failed state for 15 minutes. On the node, run systemctl status {{ $labels.name }} and journalctl -b -u {{ $labels.name }}. After the fix, clear the state with sudo systemctl reset-failed {{ $labels.name }}, or start the unit again."
+        - alert: NodeSystemdCollectorFailed
+          # Without this, NodeSystemdUnitFailed reads as healthy on a node whose collector is broken.
+          # The first arm catches a broken D-Bus path. The second catches a collector that is not
+          # running at all (for example if a values change drops --collector.systemd): its success
+          # series is then absent, which `== 0` cannot see.
+          # label_del gives both arms one label set, so a node that moves from absent to failing keeps
+          # one alert and its pending timer.
+          expr: |
+            label_del(
+              node_scrape_collector_success{collector="systemd"} == 0
+              or
+              (up{job="kube-prometheus-stack-prometheus-node-exporter"} == 1
+                unless on(instance) node_scrape_collector_success{collector="systemd"}),
+              "__name__", "collector")
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "node-exporter cannot read systemd on {{ $labels.instance }}"
+            description: "The systemd collector on {{ $labels.instance }} fails or is not running, so node-exporter does not report failed units there. Check that the node-exporter args hold --collector.systemd, that DBUS_SYSTEM_BUS_ADDRESS points at /host/root/run/dbus/system_bus_socket, and the node-exporter pod log for 'couldn't get dbus connection'."
+        - alert: NodeMemoryPressure
+          expr: kube_node_status_condition{condition="MemoryPressure",status="true"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node {{ $labels.node }} has memory pressure"
+            description: "Node {{ $labels.node }} is experiencing memory pressure. Pods may be evicted."
+        - alert: NodeDiskPressure
+          expr: kube_node_status_condition{condition="DiskPressure",status="true"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node {{ $labels.node }} has disk pressure"
+            description: "Node {{ $labels.node }} is experiencing disk pressure. Pods may be evicted."
+        - alert: NodeHighCPU
+          expr: (100 - (avg by (instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) > 80
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage on {{ $labels.instance }}"
+            description: "CPU usage is above 80% (current value: {{ $value }}%)"
+        - alert: NodeHighMemory
+          expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100 > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High memory usage on {{ $labels.instance }}"
+            description: "Memory usage is above 85% (current value: {{ $value }}%)"
+        - alert: NodeDiskSpaceLow
+          expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.lxcfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|fuse.lxcfs"} * 100) < 15
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Low disk space on {{ $labels.instance }}"
+            description: "Disk {{ $labels.mountpoint }} has less than 15% free space (current: {{ $value }}%)"
+        - alert: NodeDiskSpaceCritical
+          expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.lxcfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|fuse.lxcfs"} * 100) < 5
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Critical disk space on {{ $labels.instance }}"
+            description: "Disk {{ $labels.mountpoint }} has less than 5% free space (current: {{ $value }}%)"
+        - alert: NASLibraryMountMissing
+          # NodeDiskSpaceLow/Critical cover this mount's capacity only while its series exists. If
+          # the NAS detaches, node_filesystem_* for the mount disappears and those alerts do not fire.
+          # Not pinned to an instance: any node that reports the mount satisfies it.
+          expr: absent(node_filesystem_size_bytes{mountpoint="/var/lib/immich-library"})
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "NAS-backed immich library mount is no longer reported"
+            description: "node_filesystem metrics for /var/lib/immich-library have been absent for 10m — the virtiofs mount from the NAS is gone, or immich-vm's node-exporter is not scraping. Capacity alerting for this mount is blind while this fires."
+        - alert: NodeHighIOWait
+          expr: avg by(instance) (rate(node_cpu_seconds_total{mode="iowait"}[5m])) * 100 > 10
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High I/O wait on {{ $labels.instance }}"
+            description: "Node-wide CPU I/O wait is {{ printf \"%.1f\" $value }}%. Disk may be bottleneck. Check with iostat -x."
+        - alert: NodeNetworkErrors
+          expr: rate(node_network_receive_errs_total[5m]) + rate(node_network_transmit_errs_total[5m]) > 10
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Network errors on {{ $labels.instance }}"
+            description: "Network interface {{ $labels.device }} is experiencing errors ({{ printf \"%.0f\" $value }}/s). Check network hardware and cables."
+        - alert: NodeNetworkLinkFlapping
+          # `> 4`: a routine boot adds 1 or 2 carrier changes. On 2026-11-08 the 10m count is 4 at a
+          # sample 12 minutes after a boot. No uptime guard: in the backtest, a 15m uptime filter
+          # excludes every 2026-11-14 match and 3 of 4 matches on 2026-11-27. No `for`: the alert
+          # fires on the first match and clears if the 10m count falls to 4 or less.
+          expr: increase(node_network_carrier_changes_total{device=~"en.*|eth.*"}[10m]) > 4
+          labels:
+            severity: warning
+          annotations:
+            summary: "Network link flapping on {{ $labels.instance }} {{ $labels.device }}"
+            description: "Interface {{ $labels.device }} on {{ $labels.instance }} had {{ printf \"%.0f\" $value }} carrier changes in 10 minutes. Check the cable, the switch port and `journalctl -k -g 'link is (up|down)'` on the node. If the node rebooted after the alert, add `-b-1` to read the previous boot."
+    # ==========================================================================
+    # OVERRIDES - kube-prometheus-stack defaults with homelab-tuned thresholds.
+    # defaultRules is disabled, so these are the only copy of these alerts.
+    # ==========================================================================
+    - name: node-overrides
+      # No etcd alerts: this K3s single-server cluster uses embedded SQLite, not etcd.
+
+      rules:
+        # No metrics_path matcher: the VictoriaMetrics operator does not add that label, so upstream's
+        # matcher selects nothing. `job` alone identifies the kubelet-cadvisor scrape. metrics_path stays
+        # in the `sum without` lists, where an absent label changes nothing.
+        # The `> 100` periods guard drops near-idle containers. If a container has 13 runnable periods per 5m,
+        # 4 throttled periods exceed 25%. The guard can hide a low-traffic container that throttles.
+        - alert: CPUThrottlingHigh
+          expr: |
+            sum without (id, metrics_path, name, image, endpoint, job, node) (
+              topk by (cluster, namespace, pod, container, instance) (1,
+                increase(container_cpu_cfs_throttled_periods_total{container!="", job="kube-prometheus-stack-kubelet"}[5m])
+              )
+            )
+            / on (cluster, namespace, pod, container, instance) group_left
+            sum without (id, metrics_path, name, image, endpoint, job, node) (
+              topk by (cluster, namespace, pod, container, instance) (1,
+                increase(container_cpu_cfs_periods_total{job="kube-prometheus-stack-kubelet"}[5m])
+              )
+            )
+            > ( 25 / 100 )
+            and on (cluster, namespace, pod, container, instance)
+            sum without (id, metrics_path, name, image, endpoint, job, node) (
+              topk by (cluster, namespace, pod, container, instance) (1,
+                increase(container_cpu_cfs_periods_total{job="kube-prometheus-stack-kubelet"}[5m])
+              )
+            )
+            > 100
+          for: 15m
+          labels:
+            severity: info
+          annotations:
+            summary: Processes experience elevated CPU throttling.
+            description: >-
+              {{ $value | humanizePercentage }} throttling of CPU in namespace {{ $labels.namespace }} for container {{ $labels.container }} in pod {{ $labels.pod }}.
+        - alert: NodeMemoryMajorPagesFaults
+          expr: |
+            rate(node_vmstat_pgmajfault{job="kube-prometheus-stack-prometheus-node-exporter"}[5m])
+            > 500
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Memory major page faults are occurring at very high rate.
+            description: |
+              Memory major pages are occurring at very high rate at {{ $labels.instance }}, 500 major page faults per second for the last 30 minutes, is currently at {{ printf "%.2f" $value }}.
+        - alert: NodeDiskIOSaturation
+          expr: >-
+            rate(node_disk_io_time_weighted_seconds_total{job="kube-prometheus-stack-prometheus-node-exporter", device=~"(/dev/)?(mmcblk.p.+|nvme.+|rbd.+|sd.+|vd.+|xvd.+|dm-.+|md.+|dasd.+)"}[5m]) > 10
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Disk IO queue is high.
+            description: |
+              Disk IO queue (aqu-sq) is high on {{ $labels.device }} at {{ $labels.instance }}, has been above 10 for the last 30 minutes, is currently at {{ printf "%.2f" $value }}.
+        - alert: NodeClockSkewDetected
+          expr: |
+            (
+              node_timex_offset_seconds{job="kube-prometheus-stack-prometheus-node-exporter"} > 0.05
+            and
+              deriv(node_timex_offset_seconds{job="kube-prometheus-stack-prometheus-node-exporter"}[5m]) >= 0
+            )
+            or
+            (
+              node_timex_offset_seconds{job="kube-prometheus-stack-prometheus-node-exporter"} < -0.05
+            and
+              deriv(node_timex_offset_seconds{job="kube-prometheus-stack-prometheus-node-exporter"}[5m]) <= 0
+            )
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Clock skew detected.
+            description: |
+              Clock at {{ $labels.instance }} is out of sync by more than 0.05s, currently {{ printf "%.3f" $value }}s.
+              Check: `timedatectl timesync-status` on the node.
+        # If timesyncd stops, maxerror grows about 0.5ms per second, so NodeClockNotSynchronising
+        # fires roughly 9h later, not at once.
+        - alert: NodeClockNotSynchronising
+          expr: |
+            min_over_time(node_timex_sync_status{job="kube-prometheus-stack-prometheus-node-exporter"}[5m]) == 0
+            and
+            node_timex_maxerror_seconds{job="kube-prometheus-stack-prometheus-node-exporter"} >= 16
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Clock not synchronising.
+            description: |
+              Clock at {{ $labels.instance }} is not synchronising with NTP.
+              Check: `systemctl status systemd-timesyncd` and `timedatectl timesync-status` on the node.

@@ -1,0 +1,15 @@
+[ufw-heal] watchdog: ufw not active — starting heal
+[ufw-heal] phase-c: per-chain repair starting
+[ufw-heal] phase-c: repair complete
+[ufw-heal] phase-b: ufw reload attempt 1/3
+[ufw-heal] phase-b: reload no-op (ufw disabled) — recovering: flush-all + force-enable
+[ufw-heal] phase-b: flush-all errored (continuing)
+[ufw-heal] phase-b: recovered from disabled state (attempt 1)
+[ufw-heal] phase-b: post-enable verify PASS — ufw active
+[ufw-heal] phase-e: SKIP — phase-b recovered from disabled (reload would re-race K3s)
+[ufw-heal] phase-d: probe-set healthy
+[ufw-heal] phase-g: no portmap chains (no hostPort pods here) — nothing to restore
+[ufw-heal] phase-h: cannot find the iptables binary k3s uses — kube-proxy resync NOT triggered
+/repo/node-maintenance/ansible/roles/firewall/files/ufw-heal-post-k3s.sh: line N: /usr/local/sbin/telegram-notify.sh: No such file or directory
+[ufw-heal] WARN: CNI heal did not complete
+[ufw-heal] phase-f: ufw active — heal OK

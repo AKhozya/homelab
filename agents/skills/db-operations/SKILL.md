@@ -44,6 +44,45 @@ bash ~/.agents/skills/db-operations/scripts/mysql-exec.sh --shell <db>
 ```
 Replica status needs the replica pod, not HAProxy: `reference-ops.md` § Replication Status.
 
+**No writable primary** (HAProxy logs `mysql-primary is NOT OK` and `<NOSRV>`, `MySQLDown` fires, uptime-kuma and pricebuddy crash-loop):
+```bash
+bash ~/.agents/skills/db-operations/scripts/mysql-fix-primary.sh           # report and verdict, changes nothing
+bash ~/.agents/skills/db-operations/scripts/mysql-fix-primary.sh --apply   # fix, only after the guards pass
+```
+The script reads the roles from replication state, so either pod can be the primary. It repairs a pair only if all of these hold:
+- the primary replicates from nobody
+- the replica replicates from the primary, is read-only, and has its SQL thread ON
+- the primary is read-only, or the replica's IO thread is OFF, or both
+
+With `--apply` it makes a read-only primary writable, and restarts an IO thread that is OFF. Before each change it reads both pods again and decides from that read.
+
+If an orchestrator takeover, such as `db-primary-pin`, could run, do not run `--apply`: a takeover can change the roles after the last re-read and before the change.
+
+If any of these holds before the first change, the script changes nothing and exits 10:
+- both pods replicate, or neither does
+- the replica's configured source is not the primary's name under the headless Service
+- the replica is writable
+- a pod has a named replication channel, or an empty source host
+- the replica's SQL thread is not ON, or its IO thread is CONNECTING or in an unknown state
+- the replica holds GTIDs that the primary lacks
+- a DNS check before any change command finds that the replica's configured source does not resolve from it (the script checks DNS only if the IO thread is OFF)
+- the roles change, the IO thread turns CONNECTING or unknown, or the GTID check fails, between the first read and the first change
+
+The other outcomes of `--apply`:
+
+| If | The script |
+|---|---|
+| a state read fails before any change command runs | exits 3 |
+| after a change command ran, a check refuses, a change command fails or a state read fails | stops, prints both pods' states if a re-read succeeds, and exits 13 |
+| the pair becomes healthy before the first change | changes nothing, prints `RECOVERED` and exits 0 |
+
+The header lists every exit code. `mysql-fix-primary-selfcheck.sh` tests each check against a stub `kubectl`.
+
+| If | Then |
+|---|---|
+| you are an agent in Claude Code | give both commands to the operator: the auto-mode classifier refuses an agent `kubectl exec` that reads the root password file |
+| the state comes back after a failover | search all three orchestrator pods' logs for `orc-handler` and `forbidden` first. With crVersion 1.3.0 the orchestrator pods need the operator's `percona-server-mysql-operator-orchestrator` account (memory `gotcha_percona_no_writable_primary`) |
+
 ### CouchDB (multi-master cluster, ns: `databases`)
 All cluster nodes accept writes — no primary. Pods: `couchdb-couchdb-{0,1}`. Use `sts/couchdb-couchdb` (kubectl picks first pod). NOTE: ns is `databases`, NOT `couchdb` (verified live 2026-05-16).
 ```bash

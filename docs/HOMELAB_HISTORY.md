@@ -18,6 +18,335 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-07 — Kubelet liveness checks now use n8n database readiness
+
+A planned CNPG switchover of `main-postgres` at 15:12–15:13 UTC left n8n 3.4.5 Running but not Ready for 4 h. A manual `kubectl delete pod` fixed it.
+
+| Step | Detail |
+|---|---|
+| Cause | n8n's DB monitor skips a failed health ping if no pooled connection is free ("not counted, no pooled connection free"), so it never rebuilds a pool whose 2 connections both hang (`db-connection-monitor.ts` lines 203–208 at tag `n8n@3.4.5`). `/healthz/readiness` returned 503 the whole time. Liveness was on `/healthz`, which never touches the DB, so the kubelet never restarted n8n |
+| Change | `apps/n8n/deployment.yaml`: startup and liveness move to `/healthz/readiness`. Startup can take up to about 30 min; liveness counts only after it passes. If a migration takes longer, the startup probe restarts n8n mid-migration. Liveness restarts n8n after 20 consecutive failed samples, 30 s apart (about 10 min). This reverses the July choice (`4b9f5e6a`) to keep liveness off the DB; the operator chose the 10 min and 30 min values |
+| Accepted cost | a Postgres outage or a fully busy pool that lasts about 10 min also restarts n8n, and running executions stop. If the HTTP server stops answering, the kubelet restarts it after about 10 min instead of 30 s |
+| Pending | proof at the next planned switchover: [runbooks/n8n-liveness-proof.md](runbooks/n8n-liveness-proof.md) |
+
+### 2026-12-07 — Renovate updates the vmutils checksum
+
+`renovate.json` now reads the `VMUTILS_VERSION`/`VMUTILS_SHA256` pair through `github-release-attachments`, the datasource kubeconform already uses.
+
+| Step | Detail |
+|---|---|
+| Incident | PR #1699 (VictoriaMetrics v1.157.0 to v1.158.0) failed `alert-rule-tests`. Renovate read `VMUTILS_VERSION` through the Docker datasource, which has no archive digest, so `VMUTILS_SHA256` kept the v1.157.0 value |
+| Manual fix | `14f867ca` copied the digest from the release's `_checksums.txt` |
+| Local proof | a Renovate 45.19.1 lookup, with all four pins set back to v1.157.0, returned v1.158.0 and digest `1da7a2f0…` on the `renovate/victoriametrics-components` branch |
+| Pending | hosted proof: a Renovate PR that changes both `VMUTILS_VERSION` and `VMUTILS_SHA256`, and passes CI's checksum check |
+
+### 2026-12-05 — The k3s v1.37.3 bump left the CI schema version and three docs behind
+
+Renovate's `52ec5b4f` (2026-12-03) moved `k3s_version` to `v1.37.3+k3s1`. On 2026-12-05 all 4 nodes reported that version; which run installed it is not recorded here, because the drift-heal queues the rolling restart and that unit skips while `phase2-pending` exists, so the weekly reboot is not necessarily the one that did it. Renovate edits only the pin, so everything that tracks it by hand stayed at the old version:
+
+| Change | Effect |
+|---|---|
+| `KUBERNETES_VERSION` in `validate.yaml`, and its default in `scripts/ci/helm-render-check.sh` | CI still targeted 1.37.2 when all 4 nodes reported 1.37.3. kubeconform picks its schemas by that version, and `helm template --kube-version` renders charts against it. The comment on the variable already required both to move with any k3s upgrade. `yannh/kubernetes-json-schema` publishes `v1.37.3-standalone-strict`, confirmed before the bump |
+| ANALYSIS's cluster line, and the `SECRETS_ROTATION.md` header | said `v1.37.2+k3s1` and `v1.37.1+k3s1`. `267b0f19` is the precedent for moving that header's version without touching its `Last Updated` date |
+| the three `INSTALL_K3S_VERSION` literals in `docs/setup/K3S_SETUP.md` | two patches behind at `v1.37.1+k3s1`. They are now the `<k3s_version>` placeholder, matching the `<node-token>` placeholder in the same command, so these three stop needing an edit per bump |
+
+A stale schema version is the quiet half of this: CI can pass against the older schemas without revealing the drift. The loud half is a false rejection of a manifest or chart the live version accepts, which shows up as a failed job. Even a green run proves less than it looks, because kubeconform runs with `-ignore-missing-schemas`, which reports a resource whose schema is absent as skipped while the job still succeeds.
+
+### 2026-12-04 — NAS shutdown panics if immich-vm has started since boot
+
+Zettlab's 2026-12-04 email attributes the NAS's return after a shutdown to a kernel panic:
+
+| Step | What happens |
+|---|---|
+| 1 | immich-vm starts and takes the iGPU (`0000:00:02.0`) from `i915` through `vfio-pci` |
+| 2 | `weston`, which draws the front LCD for `zettos-lcd-display.service`, still holds a DRM framebuffer on that GPU. The unbind corrupts the kernel's framebuffer list |
+| 3 | at a shutdown, systemd stops `weston`, which closes its DRM file. The kernel detects the list corruption in `drm_fb_release` and reports a BUG |
+| 4 | ZettOS sets `kernel.panic_on_oops=1` and `kernel.panic=3`, so the BUG becomes a panic. The NAS reboots 3 s after the panic |
+
+If immich-vm has started since the last boot, each of these shutdown methods ends in a panic and a boot, according to Zettlab:
+
+- Shut Down in the web UI
+- `systemctl poweroff`
+- `systemctl halt`
+- a short press of the power button, which starts the same systemd shutdown
+
+| Source | Evidence |
+|---|---|
+| Zettlab, through Remote Assistance | the `weston` → `drm_fb_release` panic in the EFI pstore dumps of the 2026-12-02 attempts at 17:16, 17:27 and 17:31 UTC, and of several earlier reboots |
+| Zettlab, in their lab | the same panic on a D6 Ultra |
+| Zettlab | GPU passthrough for virtual machines is not yet an officially supported ZettOS feature |
+| Zettlab | the NAS stayed off after the 17:34:53 UTC shutdown because immich-vm had not started during that boot |
+| our read of the NAS, 2026-12-04 | `kernel.panic` 3 and `panic_on_oops` 1 |
+| our read of the NAS, 2026-12-04 | `0000:00:02.0` on `vfio-pci` |
+| our read of the NAS, 2026-12-04 | `weston.service`, `weston.socket` and `zettos-lcd-display.service` active and enabled |
+| our read of the NAS, 2026-12-04 | 17 folders in `/var/lib/systemd/pstore/`. Their modification times run from 2026-11-21 16:30 to 2026-12-02 17:32 UTC. Only root can read the files, so we did not read the crash text |
+| `last -x`, read 2026-12-04 | a clean `shutdown` record at 2026-12-02 17:34:53 |
+| our read of the NAS, 2026-12-04 | one pstore folder with the modification time 2026-11-26 23:20 UTC |
+| Zettlab's 2026-12-02 log read | the ZettOS 1.14.2 install at 2026-11-26 23:19 UTC |
+
+The last two times are close, but that does not show what caused the pool outage.
+
+| Decision or step | Detail |
+|---|---|
+| keep the LCD (operator, 2026-12-04) | Zettlab's workaround stops, disables and masks the three units, which leaves the front LCD blank |
+| to move the NAS | shut it down, then unplug it as soon as its lights and fans go off. After `systemctl halt`, the operator saw the NAS power on 5–10 s after its lights went out |
+
+Before a planned restart, flush the SSD cache. That reduces the unwritten data at risk if the NAS panics:
+
+1. Stop `bcache-writeback-tune.timer` and `bcache-writeback-tune.service`.
+2. Set `writeback_percent` to 0.
+3. Wait until `state` is `clean`.
+4. Shut down immich-vm as in the cold restart of the [VM lifecycle rules](../apps/immich/gpu-node/README.md#lifecycle-rules-from-live-incidents-july-2026): `virsh -c qemu:///system shutdown --mode acpi 0398541a-c088-48cd-b16a-4b45d31a92f3`. Then wait until `virsh -c qemu:///system domstate 0398541a-c088-48cd-b16a-4b45d31a92f3` reports `shut off`.
+5. Restart the NAS immediately. The next scheduled `immich-vm-heal` run may start the VM again. Later writes can leave dirty data on the SSDs again.
+
+### 2026-12-04 — CI lints the shell embedded in YAML
+
+The `shellcheck` job read only `*.sh` and `*.bash` files and workflow `run:` blocks. Shell inside manifests and composite actions went unchecked. `scripts/ci/check-embedded-shell.sh` now extracts that shell and runs shellcheck on it in its own dialect, then runs the ast-grep rules in `scripts/ci/ast-grep/`.
+
+| Source | Scripts on 2026-12-04 |
+|---|---|
+| `sh -c` and `bash -c` items in command/args lists | 36 |
+| ConfigMap keys ending in `.sh` or `.bash` | 4 |
+| composite action steps | 2 |
+
+| Change | Detail |
+|---|---|
+| finding | one SC2010 (`ls \| grep`) in `pvc-backup-cronjob.yaml`. The listing only goes to the job log, so a directive with that reason disables it |
+| ast-grep rule `and-or-elif` | fails `A && B \|\| C && D`, the rubric's `3f73ffd1` incident form, which shellcheck does not report. It also runs over every `*.sh` and `*.bash` file; it matches nothing in the repo today |
+| shells the check cannot read | these fail the run: `sh` or `bash` with a c option after another program (`tini -- sh -c`), `sh -c` with no script, and args that start with `-c` under no command. The script header lists the limits |
+| CI | ast-grep 0.51.3 from a pinned digest; Renovate tracks it like the other tools |
+| pre-commit | an `embedded-shell` hook; it needs `ast-grep` on `PATH` |
+
+### 2026-12-04 — CI pins shellcheck 0.12 and adds actionlint
+
+The `shellcheck` job used the runner's own shellcheck, whose version changed with the runner image.
+
+| Change | Detail |
+|---|---|
+| CI shellcheck | v0.12.0, installed from a pinned digest |
+| CI actionlint | v1.7.12, from a pinned digest. It checks every workflow and runs the pinned shellcheck on each `run:` block |
+| pre-commit | adds the actionlint hook; shellcheck-py moves to v0.11.0.1, its newest package |
+
+shellcheck 0.12 adds SC2337: under `pipefail`, `A | grep -q X` can fail on a match. It found 11 cases:
+
+| Fix | Cases |
+|---|---|
+| test a captured value with `grep -q X <<<"$out"` | 10 |
+| the workflow version check uses an anchored Bash regex | 1 |
+
+| Where | Cases | Proof |
+|---|---|---|
+| `ufw-heal-post-k3s.sh`, `firewall-preflight.sh` | 8 | the 47 heal-harness scenarios for both scripts give the same output as before |
+| `ufw-heal-post-k3s.sh` | | no scenario reached the post-enable verify or a reload that exits 0 with a skip message. The new scenario `ufw-heal-post-k3s--phase-b-enable-recovers` reaches both |
+| `ufw-heal-post-k3s.sh` | | the old script gives the same output on the new scenario |
+| both firewall scripts | | inverting any of the 8 tests changes a scenario's output |
+| `firewall-preflight.sh` | | the `ufw status` test keeps its exit-code check: `status_out=$(ufw status) && grep …` |
+| `claude-telegram-build.yml` | 2 | restoring `echo "$INPUT" \| grep -qE …` makes actionlint fail. The version check now uses `[[ "$INPUT" =~ ^…$ ]]`, which also rejects a value with a second line |
+| `test-get-url-retry.sh` | 1 | the test passes, and a wrong expected message makes it fail |
+
+shellcheck 0.12 also flagged SC2115 (`rm -f "$STUBS"/*` with an unchecked variable) in `test-node-script-lib.sh`; it now uses `${STUBS:?}`.
+
+Renovate now tracks the yq, kubeconform, shellcheck, actionlint and yamllint pins in `validate.yaml`, and the pre-commit hooks. For the four tools in the first lookup row, the regex manager reads the digest line below the version. The `github-release-attachments` datasource supplies the new digest. `ACTIONLINT_VERSION` keeps its `v`: without it, the digest lookup asked GitHub for tag `1.7.11` and got 404.
+
+| Local Renovate lookup, each pin set one release back | Result |
+|---|---|
+| yq, kubeconform, shellcheck, actionlint | each proposed the next release, with the digest the GitHub API reports for that asset |
+| actionlint in `validate.yaml` and pre-commit; yamllint in pip and pre-commit | each pair shares one branch |
+| shellcheck-py | its tags have four numbers; without a regex versioning rule, Renovate found no update |
+
+A local lookup does not write the file, so the first real Renovate PR is the first proof of the digest edit. kustomize stays untracked, because it must match kustomize-controller. `VMUTILS_SHA256` still needs a manual copy.
+
+### 2026-12-04 — Six review-rubric rules become a CI check
+
+A review of the qlty linter catalogue found six `.claude/review-invariants.md` rules that a script can check. `scripts/ci/check-manifest-conventions.sh` now checks them in the `manifest-conventions` job, which `ci-ok` requires, and in a pre-commit hook. The rubric drops the parts the check covers.
+
+| Gate | Objects checked on 2026-12-04 |
+|---|---|
+| HelmRelease non-zero upgrade retries or `RetryOnFailure` | 12 |
+| Deployment `revisionHistoryLimit: 2`; for the 4 Flux controllers, the check renders `clusters/flux-system` with kustomize and reads the patched value | 24 |
+| Job TTL and Flux `force: enabled` | 8 |
+| rate-limit Middleware `period` | 3 |
+| no `commonLabels`, `namePrefix`, `nameSuffix` | 52 kustomizations |
+| no upstream `job` or `metrics_path` matchers | 165 rule expressions and 244 dashboard query strings |
+
+Every gate passed on `main`.
+
+| Item | Detail |
+|---|---|
+| Guards | the script fails if a gate checks zero objects. For the HelmRelease, Deployment and Job gates, it also fails if the count differs from the number of `kind:` lines that `git grep` finds |
+| Tests | offline tests in `scripts/ci/tests/` run before the check. They use stored copies of real files, some trimmed. Each of 53 mutants of the script made a test fail |
+| yq | CI moves from v4.44.3 to v4.54.3, the version the mutants ran on |
+| kustomize | a composite action, `.github/actions/install-kustomize`, installs the pinned binary for this job and for `kubeconform` |
+
+### 2026-12-03 — Blocky answers LAN DNS on hostPort 53
+
+#1667 (`2d5b5e47`) completes the change in the 2026-11-29 entry:
+
+| Component | Before | After |
+|---|---|---|
+| LAN DNS on W1 and W2 | ServiceLB LoadBalancer (svclb pods) | `hostPort: 53` on the two Blocky pods |
+| `blocky-dns` Service | LoadBalancer | ClusterIP |
+| `blocky` namespace | Pod Security `restricted` | `privileged`; `blocky-restricted` enforces the restricted controls and allows only hostPort 53 |
+
+Source address that Blocky logs for a LAN client, from the dual-stack lab:
+
+| Path | Address in Blocky's log |
+|---|---|
+| IPv6 query through a svclb pod | the svclb pod's address |
+| query to a hostPort pod | the client's own address |
+
+Checks after the merge at 21:24:57Z:
+
+| Check | Result |
+|---|---|
+| DNS probe of 192.168.1.129 (W1), UDP and TCP, every 2 s | fails for one probe cycle while the pods roll, then passes |
+| DNS probe of 192.168.1.126 (W2) | fails for six consecutive probe cycles, then passes |
+| DNS probe of 192.168.1.127 (CP fallback) | passes in every cycle |
+| a lookup from the Mac to 192.168.1.129 | Blocky's query log holds the Mac's own LAN address |
+| server dry-run of a Blocky pod with hostPort 54 | Kyverno denies the pod: "blocky-restricted: the only allowed hostPort is 53" |
+| server dry-run of a Blocky pod with hostPort 53 | the API server admits the pod |
+| CP drift-heal for the merge commit (21:30:27Z): "Install the fallback config" | reports `ok` |
+| `blocky-fallback.service` start time after that drift-heal | stays 2026-11-29 17:29:59 |
+| drift-heal tasks that report `changed` | only "Deploy ufw-heal-post-k3s.sh" on each node, because `2d5b5e47` edits a comment in that script |
+
+Blocky can answer DNS on hostPort 53 before its HTTP readiness check passes. The W1 probe passes from 21:26:42Z onward. At 21:26:46Z, `kubectl` still reports `0/1 Running` for the new W1 pod.
+
+Rollback: #1668 reverts `2d5b5e47` and adds `svccontroller.k3s.cattle.io/priorityclassname: homelab-standard` to the Service. If the Service lacks that annotation, the svclb pods get `system-node-critical`, and the scheduler can preempt both Blocky pods for them. If you need to roll back:
+
+1. Check DNS over UDP and TCP on 192.168.1.127 before you merge #1668. If both workers stop answering during the rollout, LAN clients depend on that fallback.
+2. After the rollback, K3s creates the Blocky svclb DaemonSet again. If `SKIP` omits the DaemonSet, the `cluster-roll.sh` preflight stops before the roll.
+3. Add the DaemonSet's live name to `SKIP` in the dotfiles copy of `cluster-roll.sh`.
+4. Refresh the `agents/` copy.
+5. Confirm that `cluster-roll.sh --dry-run` reports zero orphans before the next roll.
+
+### 2026-12-02 — Pin the VictoriaMetrics components to the CI rule-test tool
+
+CI ran the alert rule tests with vmalert-tool v1.155.0 while the cluster ran v1.157.0. The VictoriaMetrics operator chose the component version, and nothing moved `VMUTILS_VERSION` in `validate.yaml`. Source for the cluster column: the creation times and images of the `vmalert-vmalert` ReplicaSets.
+
+| Date | Event | vmalert in the cluster | CI |
+|---|---|---|---|
+| 2026-10-28 | operator chart 0.68.2 | v1.155.0 | none |
+| 2026-11-19 | rule tests added (`34fa6e68`) | v1.155.0 | v1.155.0 |
+| 2026-11-27 | operator chart 0.69.0 (`c7d7021e`) | v1.157.0 | v1.155.0 |
+
+vmalert-tool embeds vmalert's rule engine and vmsingle's query engine, so both must match it.
+
+| Part | Now |
+|---|---|
+| `vmsingle`, `vmalert`, `vmagent` CRs | pin `spec.image` at v1.157.0, the version the operator already ran |
+| `VMUTILS_VERSION` | v1.157.0; the checksum matches the release's `_checksums.txt` |
+| `scripts/ci/vm-version-check.sh` | fails `alert-rule-tests` if a CR tag differs from `VMUTILS_VERSION` |
+| `scripts/ci/image-pin-audit.sh` | checks an operator CR `image` map as `repository:tag`, and a sha256 `digest` in it. It also checks image-volume `reference` values, resolves YAML aliases first, and fails a quoted `"null"` image as untagged |
+| Renovate `helm-values` manager | reads the three CR tags |
+| Renovate regex manager | reads `VMUTILS_VERSION` as `victoriametrics/vmalert` |
+| Renovate package rule | groups all four in `renovate/victoriametrics-components`; allows only `vX.Y.Z` |
+| Renovate `ignorePaths` | adds `monitoring/tests/**`, because `helm-values` read image strings in the rule-test fixtures |
+| `AGENTS.md` | the chart-default image rule names this exception |
+
+A local Renovate 45.12.1 lookup ran on a copy with all four pins at v1.156.0:
+
+| Configuration | Proposed branches |
+|---|---|
+| with the package rule | one, `renovate/victoriametrics-components`, v1.157.0 for all four |
+| without the package rule | three, one per image |
+
+If `VMUTILS_VERSION` changes, CI requires the matching archive checksum, which Renovate cannot write. An operator chart bump no longer moves these images.
+
+### 2026-12-02 — vmsingle memory alerts use RSS, and pair a high working set with memory stalls
+
+`ContainerMemoryNearLimit` fired for `vmsingle`. Its working set was 86% of the 1500Mi limit, but the process was not short of memory. vmsingle memory-maps its data files, and the cgroup charges the mapped pages to the container. Clean mapped pages count in the working set, so it grows with the store. The kernel can reclaim those pages.
+
+| Measurement, vmsingle on worker-node-2 | Value |
+|---|---|
+| Working set | 1290 MiB, 86% of the limit |
+| Anonymous memory (`memory.stat`) | 752 MiB |
+| Mapped file pages / dirty file pages (`memory.stat`) | 448 MiB / 56 KiB |
+| `memory.events`: times at the limit / OOM kills | 253 / 0 |
+| File refaults in 3 days | about 36 MiB |
+| Daily peak of `container_memory_rss`, last 30 days | 662–844 MiB, no upward trend |
+| Peak rate of `container_pressure_memory_waiting_seconds_total`, last 30 days | 0.003% |
+
+The two working-set rules now skip `container="vmsingle"`. Three rules replace them, the way `AlloyMemoryNearLimit` already replaces them for alloy:
+
+| Alert | Fires if | For | Severity |
+|---|---|---|---|
+| `VMSingleMemoryNearLimit` | RSS > 80% of the limit | 15m | warning |
+| `VMSingleMemoryCritical` | RSS > 95% of the limit | 2m | critical |
+| `VMSingleMemoryPressure` | working set > 95% of the limit and memory stall rate > 10% | 2m | critical |
+
+`monitoring/tests/vmalert/container-memory-vmsingle.yaml` covers each rule, its `for` boundary and the exclusion.
+
+### 2026-12-02 — `CPUThrottlingHigh` ignores near-idle containers
+
+The alert `CPUThrottlingHigh` fired for the `redis-exporter` sidecar in `redis-replication-0`. The rule divides throttled CFS periods by the periods in which the container was runnable, so a near-idle container has a small denominator.
+
+| Measurement, `redis-exporter` | Value |
+|---|---|
+| CPU use against the 300m limit | 0.5m |
+| Runnable periods per 5 minutes | 13–20 |
+| Ratio while the alert fired | 33% |
+| Sample 5-minute window | 3 throttled of 13 runnable, 0.17 s throttled |
+
+| Change | Reason |
+|---|---|
+| The rule also requires more than 100 runnable periods in the 5-minute window | it drops near-idle containers |
+| `redis-exporter` CPU limit 300m → 500m | a 300m limit allows 30 ms of CPU per 100 ms period. A multi-threaded scrape burst can use more than that within one period |
+
+Four 7-day queries cover the 28 days that end on 2026-12-02. Each asks whether the new expression matched at any 5-minute evaluation. The period counts come from separate queries: a 30-day minimum and maximum for `main-postgres`, and 7-day per-pod maxima for the others.
+
+| Workload | Runnable periods per 5 minutes while above 25% | Matched in 28 days? |
+|---|---|---|
+| `main-postgres` | 886–3186 | yes |
+| `uptime-kuma/setup` | 873 | yes |
+| `redis-exporter` | 13–20 | no |
+| `immich/heal` | 1–4 | no |
+| `config-reloader` | 0–19 | no |
+
+Trade-off: the guard measures activity, not harm. If a low-traffic container throttles on half of 40 runnable periods, it no longer alerts.
+
+The CR change rolls the `redis-replication` StatefulSet, highest ordinal first. If the roles at rollout match those on 2026-12-02, the replica (`-1`) restarts before the master (`-0`). If the master stays down long enough for Sentinel to mark it down, Sentinel can promote the replica.
+
+During the rollout of `0f4fe0bf` on 2026-12-02, `redis-replication-1` becomes master:
+
+| Time (UTC) | Observed | Source |
+|---|---|---|
+| 19:22:36–19:23:41 | Redis rejects Immich write attempts: about 11,100 `READONLY You can't write against a read only replica` errors | `kubectl logs deploy/immich-server` |
+| 19:23:41 and before | 3 `ECONNREFUSED` to `10.43.191.88:6379`, the ClusterIP of `redis-replication-master` | Immich logs, `kubectl get svc` |
+| 19:23:42.999–19:23:44.011 | the sentinels mark the old master (`redis-replication-0`) objectively down, at quorum 2/2, then 3/2 | sentinel logs |
+| 19:26:52–19:36:52 | no `READONLY` or `ECONNREFUSED` lines in Immich logs | `kubectl logs --since=10m` |
+| 19:36 | the only endpoint of `redis-replication-master` is `redis-replication-1`, which has the label `redis-role=master` | pod label, Service endpoints |
+| 19:35 | the `immich-server` pod is 129 minutes old and has 0 restarts | `kubectl get pods` |
+
+### 2026-12-02 — NAS pool outage and SSD cache reattachment
+
+| When | Observed | Source |
+|---|---|---|
+| 2026-11-26 23:20Z | immich-vm NotReady. Its disk is on Pool 1 | cluster monitoring |
+| 2026-11-27 03:31Z | the nightly backup copy to the NAS fails | `backup-replication` Job |
+| 2026-11-27 | Pool 1 shows "A filesystem error was detected. The storage pool is temporarily inaccessible." All six HDDs and both cache SSDs show Normal. The operator runs the UI repair three times and reboots after each attempt. Pool 1 stays inaccessible | operator, ZettOS UI |
+| 2026-12-01 | Zettlab restores the pool through Remote Assistance, without a reboot. Their scrub of the ~335 GB filesystem finds no errors | Zettlab email |
+
+| Cause, as Zettlab reported it | Detail |
+|---|---|
+| a cache SSD hung | the controller of Samsung 990 PRO `S7HDNS0YA10286R` stopped responding on 2026-11-26 and 2026-11-29. After a power cycle, it responded again. SMART was clean, with 0 media errors |
+| a ZettOS storage-service defect | the service turned the SSD drop-out, the restarts and the cache removal into a pool outage, although the cache is a mirror of two SSDs. Zettlab says the fix comes in the next ZettOS release, and advises no cache until then |
+
+| Change on 2026-12-02 | Where |
+|---|---|
+| both 990 PROs run firmware 8B2QJXD7 (was 5B2QJXD7). After the next reboot, `/sys/class/nvme/*/firmware_rev` showed it | the operator ran Samsung's `fumagician` from the official ISO on the NAS with sudo |
+| a read-write SSD cache again: bcache writeback over an md RAID 1 of both 990 PROs. The operator chose this against Zettlab's advice | ZettOS UI, Storage → SSD cache |
+| `writeback_percent` 10 → 1 and `writeback_rate_minimum` 8 → 8192 sectors/s. The dirty-data target drops from 93.1 GB to 9.3 GB, and the lowest requested flush rate rises from 4 KiB/s to 4 MiB/s | [`scripts/nas/bcache-writeback-tune/`](../scripts/nas/bcache-writeback-tune/README.md): a NAS timer that sets both values 2 minutes after boot and every 5 minutes. If you set `writeback_percent` by hand, stop the timer first, or it sets the value back |
+
+| Learned | Detail |
+|---|---|
+| the cache removal on 2026-12-02 stalled at the defaults | the operator saw the UI stop at 14%. 1.1 GB was unwritten, and `writeback_rate_debug` showed a rate of 4.0k/sec against a 93.1 GB target: about 3 days for 1.1 GB. With `writeback_percent` at 0, the 1.1 GB flushed in 45 s, and ZettOS detached the cache 30 s later |
+| the target is not a cap | if writes arrive faster than the flush, more than 9.3 GB can wait on the SSDs. If dirty data remains, bcache needs the cache to run the pool. If one SSD fails, the mirror still holds the data |
+| adding a read-write cache starts a full sync of the new mirror | about 80 minutes at ~200 MB/s for 1 TB. A reboot resumes it from where it stopped |
+| `fumagician` runs `unzip`, which ZettOS does not have | the first run logged `sh: 1: unzip: not found` and still exited 0. With a link `unzip` → `/usr/bin/busybox` early in `PATH`, the second run logged no error and the new firmware loaded |
+| the NAS powers itself back on after a shutdown | `systemctl poweroff` and `systemctl halt` both ended in a boot. The ZettOS UI's shutdown sometimes does the same. The hardware watchdog's timeout (`zettlab_watchdog`) does not explain it: with the timeout raised to 300 s, the NAS still came back within 10 s. The cause is a kernel panic at shutdown: see [the 2026-12-04 NAS entry](#2026-12-04--nas-shutdown-panics-if-immich-vm-has-started-since-boot) |
+
+After each ZettOS update, run the check in [`scripts/nas/bcache-writeback-tune/README.md`](../scripts/nas/bcache-writeback-tune/README.md). `nas_watch` cannot see the timer, because the probe does not log in.
+
 ### 2026-11-29 — MySQL failover: orchestrator back on the operator's account
 
 From ps-operator 1.3.0 (merged 2026-10-29), MySQL lost its writable primary after a rolling reboot. The 2026-11-28 outage lasted about 18 hours. On 2026-11-29 the reboot for the UEFI dbx update reproduced it. The cause:

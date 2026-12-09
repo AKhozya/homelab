@@ -258,7 +258,7 @@ pkg_upgrade_failures() {
   missing=""
   while IFS= read -r ip; do
     [ -n "$ip" ] || continue
-    printf '%s\n' "$have_ips" | grep -qxF "$ip" || missing="$missing $ip"
+    grep -qxF "$ip" <<<"$have_ips" || missing="$missing $ip"
   done <<<"$node_ips"
   [ -z "$missing" ] || {
     PKG_DETAIL="cluster nodes absent from the package metric:$missing"

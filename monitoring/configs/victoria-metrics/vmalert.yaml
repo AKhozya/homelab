@@ -4,6 +4,13 @@ metadata:
   name: vmalert
   namespace: monitoring
 spec:
+  # vmsingle, vmalert and vmagent pin one version, and VMUTILS_VERSION in validate.yaml must
+  # equal it (scripts/ci/vm-version-check.sh). If spec.image.tag is absent, the operator selects
+  # its default.
+  image:
+    repository: victoriametrics/vmalert
+    tag: v1.158.0
+    pullPolicy: IfNotPresent
   priorityClassName: homelab-critical
   datasource:
     url: "http://vmsingle-vmsingle.monitoring.svc:8429"
@@ -24,6 +31,10 @@ spec:
   ruleSelector: {}
   evaluationInterval: "60s"
   replicaCount: 1
+  # Set the history limit here because the operator owns the Deployment.
+  # Keep this value in sync with scripts/ci/check-manifest-conventions.sh.
+  # Its history check selects only Deployment manifests.
+  revisionHistoryLimitCount: 2
   containers:
     - name: config-reloader
       resources:

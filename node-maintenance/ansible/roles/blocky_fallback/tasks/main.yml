@@ -1,7 +1,7 @@
 ---
 # blocky_fallback: a second LAN DNS server on the CP, run by systemd, not Kubernetes. The router's
-# secondary DNS points here, so LAN DNS survives a failure of the cluster's Blocky path (servicelb,
-# kube-proxy, both pods). Same version, lists and customDNS as apps/blocky/config.yml.
+# secondary DNS points here, so LAN DNS survives a failure of the cluster's Blocky path (W1's
+# Blocky pod or its hostPort rules). Same version, lists and customDNS as apps/blocky/config.yml.
 # Wired in node-config.yml on hosts: control_plane. Firewall rule: host_vars/gmk-k3s-control-plane.yml.
 
 - name: Create the Blocky download and install directories
@@ -18,15 +18,18 @@
   tags: [blocky-fallback]
 
 # The checksum file comes from the same release, so this checks the transfer, not the publisher:
-# the same trust as the cluster's tag-pinned image.
+# the same trust as the cluster's tag-pinned image. Each drift-heal fetches the checksum file from
+# GitHub, even if the archive is cached.
 - name: Download the Blocky release
-  ansible.builtin.get_url:
-    url: "https://github.com/0xERR0R/blocky/releases/download/{{ blocky_fallback_version }}/blocky_{{ blocky_fallback_version }}_Linux_x86_64.tar.gz"
-    dest: "/var/cache/node-maintenance/blocky/blocky_{{ blocky_fallback_version }}_Linux_x86_64.tar.gz"
-    checksum: "sha256:https://github.com/0xERR0R/blocky/releases/download/{{ blocky_fallback_version }}/blocky_checksums.txt"
-    owner: root
-    group: root
-    mode: "0644"
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/tasks/get-url-retry.yml"
+    apply:
+      tags: [blocky-fallback]
+  vars:
+    get_url_retry_url: "https://github.com/0xERR0R/blocky/releases/download/{{ blocky_fallback_version }}/blocky_{{ blocky_fallback_version }}_Linux_x86_64.tar.gz"
+    get_url_retry_dest: "/var/cache/node-maintenance/blocky/blocky_{{ blocky_fallback_version }}_Linux_x86_64.tar.gz"
+    get_url_retry_checksum: "sha256:https://github.com/0xERR0R/blocky/releases/download/{{ blocky_fallback_version }}/blocky_checksums.txt"
+    get_url_retry_mode: "0644"
   tags: [blocky-fallback]
 
 - name: Unpack the Blocky binary
