@@ -19,6 +19,14 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/branch-drop-selfcheck.XXXXXX") || exit 2
 [[ -n $tmp && -d $tmp ]] || exit 2
 tmp=$(cd "$tmp" && pwd -P) || exit 2
 trap 'rm -rf "$tmp"' EXIT
+# Older git keeps --drop-config's section by design (no show-ref --exists), so B2 would fail.
+git init -q "$tmp/probe" || exit 2
+st=0
+git -C "$tmp/probe" show-ref --exists refs/heads/none 2>/dev/null || st=$?
+[[ $st != 129 ]] || {
+  echo "branch-drop-selfcheck needs git 2.43 or newer (show-ref --exists)" >&2
+  exit 2
+}
 pass=0 fail=0
 ok() {
   pass=$((pass + 1))
@@ -179,6 +187,121 @@ done
 exec "$REAL_GIT" "$@"
 EOF
 check "drop --remote keeps a remote branch that moves after the check (lease)" '[[ $(FIX_R="$R" FIX_A="$A" FIX_C1="$c1" REAL_GIT=$(command -v git) PATH="$tmp/wlbin:$PATH" run drop --repo "$R" --branch b11 --expect "$c2" --remote origin) == 3 ]] && [[ $(remote_has "$A" b11) == "$c1" ]]'
+
+# --drop-config: remove the deleted branch's config section, and nothing else.
+cfg() { g config --local --get "$1"; }
+g branch c1b "$c2"
+g config branch.c1b.remote origin
+check "B1 drop without --drop-config leaves the branch config" '[[ $(run drop --repo "$R" --branch c1b --expect "$c2") == 0 ]] && [[ -z $(local_has c1b) ]] && [[ $(cfg branch.c1b.remote) == origin ]]'
+g config --remove-section branch.c1b
+g branch c2b "$c2"
+g config branch.c2b.remote origin
+g config branch.c2b.merge refs/heads/c2b
+g config branch.c2b.extra.merge refs/heads/x
+# A second repository with a same-named section, where the run starts: the flag must not reach it.
+O="$tmp/other"
+git init -q -b main "$O"
+git -C "$O" config branch.c2b.remote keepme
+check "B2 --drop-config removes the section, keeps a neighbour and another repo's section" '[[ $(cd "$O" && run drop --drop-config --repo "$R" --branch c2b --expect "$c2") == 0 ]] && [[ -z $(local_has c2b) ]] && [[ -z $(cfg branch.c2b.remote) ]] && [[ -z $(cfg branch.c2b.merge) ]] && [[ $(cfg branch.c2b.extra.merge) == refs/heads/x ]] && [[ $(git -C "$O" config --get branch.c2b.remote) == keepme ]]'
+g config --remove-section branch.c2b.extra
+# Another session recreates the branch right after the delete.
+cat >"$tmp/wlbin/git" <<'EOF'
+#!/usr/bin/env bash
+"$REAL_GIT" "$@"
+rc=$?
+if [[ $rc == 0 && " $* " == *" update-ref --no-deref -d refs/heads/c3b "* ]]; then
+  "$REAL_GIT" -C "$FIX_R" branch c3b "$FIX_C1"
+  "$REAL_GIT" -C "$FIX_R" config branch.c3b.remote newowner
+fi
+exit $rc
+EOF
+g branch c3b "$c2"
+g config branch.c3b.remote origin
+check "B3 a branch recreated after the delete keeps its config, exit 0 with a NOTE" '[[ $(FIX_R="$R" FIX_C1="$c1" REAL_GIT=$(command -v git) PATH="$tmp/wlbin:$PATH" run drop --drop-config --repo "$R" --branch c3b --expect "$c2") == 0 ]] && [[ $(local_has c3b) == "$c1" ]] && [[ $(cfg branch.c3b.remote) == newowner ]] && grep -q "NOTE: c3b exists again" "$tmp/out"'
+# Listing the config prints a matching name, then fails.
+cat >"$tmp/wlbin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" config --local --list --name-only "* ]]; then printf 'branch.c4b.remote\0'; exit 1; fi
+exec "$REAL_GIT" "$@"
+EOF
+g branch c4b "$c2"
+g config branch.c4b.remote origin
+check "B4 a failed config read leaves the config, deletes the ref, exit 0 with a NOTE" '[[ $(REAL_GIT=$(command -v git) PATH="$tmp/wlbin:$PATH" run drop --drop-config --repo "$R" --branch c4b --expect "$c2") == 0 ]] && [[ -z $(local_has c4b) ]] && [[ $(cfg branch.c4b.remote) == origin ]] && grep -q "could not read its config" "$tmp/out"'
+g config --remove-section branch.c4b
+g branch c5b "$c2"
+g config branch.c5b.remote origin
+cfgdir=$(g rev-parse --path-format=absolute --git-common-dir)
+: >"$cfgdir/config.lock"
+check "B5 a held config lock leaves the section, deletes the ref, exit 0 with a NOTE" '[[ $(run drop --drop-config --repo "$R" --branch c5b --expect "$c2") == 0 ]] && [[ -z $(local_has c5b) ]] && grep -q "its config section branch.c5b is left" "$tmp/out"'
+rm -f "$cfgdir/config.lock"
+check "B5 the section is still there after the lock goes" '[[ $(cfg branch.c5b.remote) == origin ]]'
+g config --remove-section branch.c5b
+check "B6 create with --drop-config exits 2" '[[ $(run create --drop-config --repo "$R" --branch x) == 2 ]]'
+# Only a neighbour's section exists: there is nothing to remove, so no NOTE.
+g branch c7b "$c2"
+g config branch.c7b.extra.merge refs/heads/x
+check "B7 a branch with only a neighbour's section: exit 0, no NOTE, the neighbour kept" '[[ $(run drop --drop-config --repo "$R" --branch c7b --expect "$c2") == 0 ]] && [[ -z $(local_has c7b) ]] && ! grep -q NOTE "$tmp/out" && [[ $(cfg branch.c7b.extra.merge) == refs/heads/x ]]'
+g config --remove-section branch.c7b.extra
+
+# A stopped `rebase --update-refs` names a second branch it will move when it continues.
+U="$tmp/ur"
+ug() { git -C "$U" -c user.email=x@x.invalid -c user.name=x -c commit.gpgsign=false "$@"; }
+git init -q -b main "$U"
+echo b >"$U/f" && ug add f && ug commit -qm base
+ug switch -qc low && echo l >"$U/l" && ug add l && ug commit -qm low
+ug switch -qc top && echo t >"$U/t" && ug add t && ug commit -qm top
+ug switch -q main
+# shellcheck disable=SC2034 # used inside the check string
+low=$(ug rev-parse low)
+ug worktree add -q "$tmp/ur-wt" top
+(cd "$tmp/ur-wt" && git -c user.email=x@x.invalid -c user.name=x -c commit.gpgsign=false \
+  rebase -q --update-refs --force-rebase --exec false main >/dev/null 2>&1) || true
+check "B8 fixture: the stopped rebase will update low" 'grep -qxF refs/heads/low "$(git -C "$tmp/ur-wt" rev-parse --absolute-git-dir)/rebase-merge/update-refs"'
+check "B8 a branch a stopped rebase --update-refs will move is kept" '[[ $(run drop --repo "$U" --branch low --expect "$low") == 3 ]] && [[ $(ug rev-parse low) == "$low" ]]'
+(cd "$tmp/ur-wt" && git rebase --abort)
+# A worktree whose .git file points at a missing dir is listed, not prunable, and unreadable.
+ug branch b9 main
+# shellcheck disable=SC2034 # used inside the check string
+b9=$(ug rev-parse b9)
+ug worktree add -q --detach "$tmp/ur-un" main
+echo "gitdir: $tmp/nonexistent" >"$tmp/ur-un/.git"
+check "B9 an unreadable worktree keeps the branch" '[[ $(run drop --repo "$U" --branch b9 --expect "$b9") == 3 ]] && [[ $(ug rev-parse b9) == "$b9" ]]'
+rm -rf "$tmp/ur-un"
+check "B9 fixture: that worktree is now prunable" 'ug worktree list --porcelain | grep -q "^prunable"'
+check "B9 a prunable worktree does not block the delete" '[[ $(run drop --repo "$U" --branch b9 --expect "$b9") == 0 ]] && ! ug show-ref -q --verify refs/heads/b9'
+# Only the post-delete check calls show-ref --exists, so the wrapper fails just that lookup.
+cat >"$tmp/wlbin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" show-ref --exists "* ]]; then exit "$FIX_ST"; fi
+exec "$REAL_GIT" "$@"
+EOF
+ug branch b10 main
+ug config branch.b10.remote origin
+check "B10 a failed lookup after the delete leaves the config, exit 0 with a NOTE" '[[ $(FIX_ST=1 REAL_GIT=$(command -v git) PATH="$tmp/wlbin:$PATH" run drop --drop-config --repo "$U" --branch b10 --expect "$b9") == 0 ]] && [[ $(ug config branch.b10.remote) == origin ]] && grep -q "could not check whether it exists again" "$tmp/out"'
+ug branch b11 main
+ug config branch.b11.remote origin
+check "B11 a git without show-ref --exists leaves the config, exit 0 with a NOTE" '[[ $(FIX_ST=129 REAL_GIT=$(command -v git) PATH="$tmp/wlbin:$PATH" run drop --drop-config --repo "$U" --branch b11 --expect "$b9") == 0 ]] && [[ $(ug config branch.b11.remote) == origin ]] && grep -q "could not check whether it exists again" "$tmp/out"'
+# Unreadable rebase state keeps even a branch the rebase does not name, so b12 proves the
+# read error, not a match. Mode 000 blocks reads only for a non-root user; each fixture
+# check proves the read fails.
+(cd "$tmp/ur-wt" && git -c user.email=x@x.invalid -c user.name=x -c commit.gpgsign=false \
+  rebase -q --update-refs --force-rebase --exec false main >/dev/null 2>&1) || true
+urgd=$(git -C "$tmp/ur-wt" rev-parse --absolute-git-dir)
+ug branch b12 main
+# shellcheck disable=SC2034 # used inside the check string
+b12=$(ug rev-parse b12)
+for st in update-refs head-name; do
+  chmod 000 "$urgd/rebase-merge/$st"
+  check "B12 fixture: $st cannot be read" '! cat "$urgd/rebase-merge/$st" >/dev/null 2>&1'
+  check "B12 an unreadable $st keeps an unrelated branch" '[[ $(run drop --repo "$U" --branch b12 --expect "$b12") == 3 ]] && [[ $(ug rev-parse b12) == "$b12" ]]'
+  chmod 644 "$urgd/rebase-merge/$st"
+done
+chmod 0444 "$urgd/rebase-merge"
+check "B13 fixture: rebase-merge can be read but not searched" 'test -r "$urgd/rebase-merge" && ! test -e "$urgd/rebase-merge/head-name"'
+check "B13 a rebase-merge directory without search permission keeps an unrelated branch" '[[ $(run drop --repo "$U" --branch b12 --expect "$b12") == 3 ]] && [[ $(ug rev-parse b12) == "$b12" ]]'
+chmod 755 "$urgd/rebase-merge"
+check "B13 control: after search permission is restored, the same stopped rebase lets the unrelated branch go" '[[ $(run drop --repo "$U" --branch b12 --expect "$b12") == 0 ]] && ! ug show-ref -q --verify refs/heads/b12'
+(cd "$tmp/ur-wt" && git rebase --abort)
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

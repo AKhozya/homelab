@@ -8,14 +8,21 @@ set -euo pipefail
 #     Push refs/heads/<name> to the remote as a new branch. Fails if the
 #     remote already has that ref. Records the creation in the repo's ledger.
 #
-#   branch-drop.sh drop --repo <repo> --branch <name> --expect <full-oid> [--remote <name>]
+#   branch-drop.sh drop [--drop-config] --repo <repo> --branch <name> --expect <full-oid> [--remote <name>]
 #     Delete the local branch if it still points at <oid> and no worktree uses
-#     it (checked out, or in a rebase or bisect). With --remote, also delete the
-#     remote branch, but only if the ledger records that this script created it
-#     at the same push URL, and only if it still points at <oid>.
+#     it (checked out, in a rebase or bisect, or due for update by a stopped
+#     `rebase --update-refs`), and only if every worktree can be read. With
+#     --remote, also delete the remote branch, but only if the ledger records
+#     that this script created it at the same push URL, and only if it still
+#     points at <oid>.
+#     With --drop-config, also remove the branch's config section
+#     (branch.<name>.*) after the local delete, as `git branch -d` does. If that
+#     part fails, a NOTE says what was left; the exit status does not change.
 #
-# Exit: 0 everything asked for was done; 3 something was kept (reason on
-# stderr); 2 usage, environment or git error. Every remote check runs before
+# Exit: 0 create pushed and recorded the branch, or drop removed each ref
+# asked for or found it already gone (a --drop-config failure leaves a NOTE,
+# not a status); 3 something was kept (reason on stderr); 2 usage,
+# environment or git error. Every remote check runs before
 # any change, so exit 2 from a remote check means nothing changed.
 #
 # Limit: a remote branch that someone deletes and recreates at the same commit
@@ -33,15 +40,20 @@ kept() {
   rc=3
 }
 usage() {
-  sed -n '6,19s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
+  sed -n '6,26s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
   exit 2
 }
 
 [[ $# -ge 1 ]] || usage
 cmd=$1
 shift
-repo="" branch="" expect="" remote=""
+repo="" branch="" expect="" remote="" drop_config=0
 while [[ $# -gt 0 ]]; do
+  if [[ $1 == --drop-config ]]; then
+    drop_config=1
+    shift
+    continue
+  fi
   [[ $# -ge 2 ]] || usage
   case $1 in
   --repo) repo=$2 ;;
@@ -54,7 +66,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n $repo && -n $branch ]] || usage
 case $cmd in
-create) [[ -z $expect ]] || usage ;;
+create) [[ -z $expect && $drop_config == 0 ]] || usage ;;
 drop) [[ $expect =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "--expect needs a full oid, not: ${expect:-<empty>}" ;;
 *) usage ;;
 esac
@@ -116,26 +128,105 @@ remote_oid() {
   out=$(git -C "$repo" ls-remote "$1" "$ref") || die "ls-remote failed for $1"
   printf '%s' "${out%%[[:space:]]*}"
 }
+note() {
+  printf 'branch-drop: NOTE: %s\n' "$*" >&2
+}
+# show-ref --exists (git 2.43+) tells a missing ref (exit 2) from a failed
+# lookup (exit 1); --verify reports both, and a dangling symbolic ref, as 1.
+# Older git rejects the flag (129), which reads as unknown, so the config stays.
+# merge-worktree.sh keeps a copy of this rule in branch_state.
+ref_state() { # prints present, absent or unknown
+  local st=0
+  git -C "$repo" show-ref --exists "$ref" 2>/dev/null || st=$?
+  case $st in
+  0) echo present ;;
+  2) echo absent ;;
+  *) echo unknown ;;
+  esac
+}
+# Runs after the ref is gone. The section is named, not the oid, so a branch
+# recreated in between would lose its config: check for it first. The window
+# between that check and --remove-section stays open.
+drop_branch_config() {
+  local rec=() n st err found=0
+  case $(ref_state) in
+  present)
+    note "$branch exists again; its config is left"
+    return 0
+    ;;
+  unknown)
+    note "deleted $branch; could not check whether it exists again, so its config is left"
+    return 0
+    ;;
+  esac
+  # The last record is git's exit status: a listing can print names and then fail.
+  while IFS= read -r -d '' n; do rec+=("$n"); done < <(
+    st=0
+    git -C "$repo" config --local --list --name-only -z 2>/dev/null || st=$?
+    printf '%s\0' "$st"
+  )
+  st=${rec[${#rec[@]} - 1]}
+  if [[ $st != 0 ]]; then
+    note "deleted $branch; could not read its config (git config exited $st)"
+    return 0
+  fi
+  # branch.a.b.merge belongs to branch a.b, not to branch a.
+  for n in "${rec[@]}"; do
+    [[ ${n%.*} == "branch.$branch" ]] && found=1
+  done
+  ((found)) || return 0
+  if ! err=$(git -C "$repo" config --local --remove-section "branch.$branch" 2>&1); then
+    note "deleted $branch; its config section branch.$branch is left ($err)"
+  fi
+}
 in_ledger() {
   [[ -f $ledger ]] && grep -qxF -e "$(url_key "$1")"$'\t'"$ref" "$ledger"
 }
-# True if any worktree has the branch checked out, or is rebasing or bisecting
-# it. During a rebase the porcelain list shows that worktree as "detached", so
-# the branch is found only in the worktree's rebase state files.
+# True if any worktree has the branch checked out, is rebasing or bisecting it,
+# or will update it when a stopped `rebase --update-refs` continues. During a
+# rebase the porcelain list shows that worktree as "detached", so the branch is
+# found only in the worktree's rebase state files. A worktree whose git dir
+# cannot be read counts as a user: nothing shows that it is not rebasing.
 in_use() {
-  local wt line gd f
+  local wt line gd f d v paths=() prunable=() i st
   # Captured first: grep -q on a pipe can stop early, and under pipefail the
   # SIGPIPE would read as "not in use".
   wt=$(git -C "$repo" worktree list --porcelain) || die "worktree list failed"
   grep -qxF -e "branch $ref" <<<"$wt" && return 0
   while IFS= read -r line; do
-    [[ $line == "worktree "* ]] || continue
-    gd=$(git -C "${line#worktree }" rev-parse --absolute-git-dir 2>/dev/null) || continue
-    for f in rebase-merge/head-name rebase-apply/head-name; do
-      [[ -f $gd/$f && $(<"$gd/$f") == "$ref" ]] && return 0
-    done
-    [[ -f $gd/BISECT_START && $(<"$gd/BISECT_START") == "$branch" ]] && return 0
+    case $line in
+    "worktree "*)
+      paths+=("${line#worktree }")
+      prunable+=(0)
+      ;;
+    prunable*) prunable[${#prunable[@]} - 1]=1 ;;
+    esac
   done <<<"$wt"
+  for i in "${!paths[@]}"; do
+    [[ ${prunable[$i]} == 1 ]] && continue
+    gd=$(git -C "${paths[$i]}" rev-parse --absolute-git-dir 2>/dev/null) || return 0
+    # State that exists but cannot be read may name the branch, so it counts as a match. A
+    # state directory without search permission hides its files from -e.
+    for d in rebase-merge rebase-apply; do
+      [[ -e $gd/$d && ! (-r $gd/$d && -x $gd/$d) ]] && return 0
+    done
+    for f in rebase-merge/head-name rebase-apply/head-name BISECT_START; do
+      [[ -e $gd/$f ]] || continue
+      v=$(cat -- "$gd/$f" 2>/dev/null) || return 0
+      if [[ $f == BISECT_START ]]; then
+        [[ $v == "$branch" ]] && return 0
+      else
+        [[ $v == "$ref" ]] && return 0
+      fi
+    done
+    # Lines of ref, old oid, new oid; only a ref line can equal refs/heads/<b>.
+    # grep exits 1 for no match; a read error (2) counts as a match.
+    if [[ -e $gd/rebase-merge/update-refs ]]; then
+      st=0
+      grep -qxF -e "$ref" "$gd/rebase-merge/update-refs" 2>/dev/null || st=$?
+      [[ $st == 1 ]] || return 0
+    fi
+  done
   return 1
 }
 
@@ -182,11 +273,12 @@ if [[ -z $local_oid ]]; then
 elif [[ $local_oid != "$expect" ]]; then
   kept "local $branch is at $local_oid, not $expect"
 elif in_use; then
-  kept "local $branch is in use by a worktree (checked out, rebasing or bisecting)"
+  kept "local $branch is in use by a worktree (checked out, rebasing, bisecting or due for update by a stopped rebase), or a worktree cannot be read"
 else
   # The oid argument makes git refuse the delete if the branch moved since the check.
   git -C "$repo" update-ref --no-deref -d "$ref" "$expect" || die "update-ref failed for $branch"
   printf 'deleted local %s (restore: git -C %q branch %q %s)\n' "$branch" "$repo" "$branch" "$expect"
+  ((drop_config)) && drop_branch_config
 fi
 
 if [[ -n $remote ]]; then

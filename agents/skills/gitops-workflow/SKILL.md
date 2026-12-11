@@ -16,7 +16,7 @@ git worktree add .claude/worktrees/<task> -b wt-<task> && cd .claude/worktrees/<
 ```
 
 If you need why the main tree is guarded, or the worktree mechanics, read reference-edge-cases.md § "Why the main tree is guarded".
-Flux source = `branch: main`, so finish by merging `wt-<task>` into main through a PR (step 3), then `fr`. Worktree branches are invisible to the cluster until merged. `merge-worktree.sh --teardown` removes the worktree and branch after the merge. Solo session, no other agent session running? `touch .claude/.allow-main-edits` (gitignored) to edit the main tree directly; one-off `WORKTREE_GUARD_SKIP=1`.
+Flux source = `branch: main`, so finish by merging `wt-<task>` into main through a PR (step 3), then `fr`. Worktree branches are invisible to the cluster until merged. `merge-worktree.sh --teardown` removes the worktree and branch after the merge. If the cleanup keeps either (a stopped rebase, uncommitted files, a branch that moved), `merge-worktree.sh` exits 3 and names what was kept. If git is older than 2.43, teardown exits 3 after it removes the branch, because it cannot confirm the deletion. Solo session, no other agent session running? `touch .claude/.allow-main-edits` (gitignored) to edit the main tree directly; one-off `WORKTREE_GUARD_SKIP=1`.
 
 ### 1. Plan
 - Identify affected resources
@@ -81,7 +81,7 @@ Also one `add`+`commit` per call (no `commit && commit` batching). See bash-scri
 | Exit | Meaning | Next |
 |---|---|---|
 | 0 | merged, primary tree synced | 3c, then `fr`, verify |
-| 3 | merged on GitHub, but a later step failed (fetch, lock, primary sync, teardown) | 3c and `fr` anyway: Flux reads GitHub, not the local checkout. Then fix the primary tree by hand or ask the operator. Never reset it |
+| 3 | merged on GitHub, but a later step failed (fetch, lock, primary sync, teardown), or the teardown kept the worktree or the branch | 3c and `fr` anyway: Flux reads GitHub, not the local checkout. If the message names a kept worktree or branch, or a branch it could not check, inspect that one; otherwise fix the primary tree by hand or ask the operator. Never reset it |
 | 5 | merge outcome unknown | `gh pr view <n> --json state`: MERGED → treat as 3; OPEN or CLOSED → treat as 1. If the lookup fails, the outcome stays unknown: no `fr`, ask the operator |
 | 4 | branch pushed, no GitHub login (the in-cluster bot) | give the operator the compare URL. Nothing is deployed, so no `fr` |
 | 1 | stopped before the merge | nothing is deployed. Read the message, fix, re-run. An open PR stays open |
@@ -107,7 +107,7 @@ Reviewers MUST check the diff against `.claude/review-invariants.md` — semanti
 
 `merge-worktree.sh` merges only after the required checks pass. Those checks ran on GitHub's test merge of the branch with `main` as it was when GitHub made that test merge. The ruleset does not require the branch to be up to date, so if `main` moved since, the real merge commit is untested until its own `validate.yaml` run on `main` finishes. After exit 0 or 3, watch that run before `fr`.
 
-**If the change is docs, markdown or assets only, skip 3b, the 3c watch and `fr`.** The required checks still run on the PR, so the merge waits for them. If you need why, read reference-edge-cases.md § "Why a docs-only change skips the 3c watch and `fr`". The pre-commit peer review (3b) applies to substantive code/config commits; docs/markdown are exempt. Pure docs/memory flow = commit → `merge-worktree.sh` → done. Mixed md+yaml change → watch CI normally.
+**If the change is docs, markdown or assets only, skip the 3c watch and `fr`.** The required checks still run on the PR, so the merge waits for them. If you need why, read reference-edge-cases.md § "Why a docs-only change skips the 3c watch and `fr`". If the diff is non-trivial, complete 3b before you commit, docs-only changes included (homelab `AGENTS.md`). Mixed md+yaml change → watch CI normally.
 
 If you read a CI result or change `validate.yaml`, read reference-edge-cases.md § "validate.yaml jobs" for its jobs, legs and run time.
 

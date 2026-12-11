@@ -158,6 +158,17 @@ case "$1 ${2:-}" in
     echo "head commit does not match" >&2
     exit 1
   }
+  if [ -e "$GHS/merge_without_tip" ]; then
+    # GitHub records the head as merged, but the commit on main does not contain it.
+    w="$GHS/merge-$$"
+    git clone -q "$ORIGIN" "$w"
+    git -C "$w" commit -q --allow-empty -m "Merge pull request #$n"
+    git -C "$w" push -q origin HEAD:main
+    prs | jq --argjson n "$n" --arg mc "$(git -C "$w" rev-parse HEAD)" --arg h "$sha" \
+      'map(if .number == $n then .state = "MERGED" | .mergeCommit = {oid: $mc} | .headRefOid = $h else . end)' | save
+    unlock
+    exit 0
+  fi
   w="$GHS/merge-$$"
   git clone -q "$ORIGIN" "$w"
   git -C "$w" merge -q --no-ff "origin/$h" -m "Merge pull request #$n"
