@@ -2061,9 +2061,11 @@ t_ctrl_c_ends_read() {
   # A call that waited for the read would wait for the deadline; the 60 s SIGKILL comes long
   # before it, so the status tells the two apart.
   export DBSW_DEADLINE_AT=$(($(now) + 600))
-  # A background job of this shell ignores SIGINT; perl restores the default before exec.
+  # A background job of this shell ignores SIGINT, and the caller may have blocked it; perl
+  # restores the default and unblocks it before exec.
   # shellcheck disable=SC2016 # Perl code
-  "$REAL_PERL" -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' \
+  "$REAL_PERL" -MPOSIX -e '$SIG{INT} = "DEFAULT"; sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGINT)) or exit 127;
+    setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' \
     "$SCRIPT" mysql-move worker-node >"$T/out" 2>"$T/err" &
   pid=$!
   # The group SIGINT goes out only after the script reached its stalled read (stall.ready).
