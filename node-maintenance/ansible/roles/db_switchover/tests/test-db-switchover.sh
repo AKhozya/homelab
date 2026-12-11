@@ -2072,6 +2072,12 @@ t_ctrl_c_ends_read() {
   if wait_for 60 test -e "$T/k/stall.ready"; then
     ok "ctrl_c_ends_read: the pod read stalls"
     kill -INT -- -"$pid"
+    echo "DIAG kill status $? pid $pid"
+    for d in 0.3 7; do
+      sleep "$d"
+      echo "DIAG ps after ${d}s:"
+      ps -eo pid,pgid,ppid,stat,etimes,args | grep -E 'PGID|db-switchover|timeout|kubectl|sleep' | grep -v grep
+    done
   else
     bad "ctrl_c_ends_read: the pod read stalls"
   fi
@@ -2080,6 +2086,13 @@ t_ctrl_c_ends_read() {
   wait_or_kill "$pid" 60
   rc=$WOK_RC
   chk_true "ctrl_c_ends_read: the read ended" wait_for 60 all_gone cmd
+  ls -la "$T/k" 2>&1 | head -40
+  echo "DIAG rc $rc; stall.pids:"
+  cat "$T/k/stall.pids" 2>&1
+  echo "DIAG script stderr:"
+  cat "$T/err" 2>&1
+  echo "DIAG kubectl calls:"
+  cat "$T/k/kubectl.argv" 2>/dev/null | cut -c1-160
   # Before the marker write no guard is armed: SIGINT ends the call with its usual status.
   chk "ctrl_c_ends_read: the usual SIGINT status" 130 "$rc"
   chk "ctrl_c_ends_read: no result line" 0 "$(wc -c <"$T/out" | tr -d ' ')"
