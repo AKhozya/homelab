@@ -192,6 +192,8 @@ sync_primary() { # pr-number
     # A commit added to the branch after TIP is not merged: keep the branch and worktree.
     [ "$(g rev-parse "refs/heads/$BRANCH")" = "$TIP" ] ||
       stop 3 "MERGED at $mc; '$BRANCH' moved past $TIP during the merge, so no teardown"
+    # If teardown removes the current directory, child shells report getcwd errors at startup.
+    cd "$PRIMARY" || stop 3 "MERGED at $mc; cannot enter the primary worktree $PRIMARY, so no teardown"
     wt="$(g worktree list --porcelain |
       awk -v b="refs/heads/$BRANCH" '/^worktree /{p=substr($0,10)} $0=="branch "b{print p; exit}')"
     if [ -n "${wt:-}" ] && [ "$wt" != "$PRIMARY" ]; then
