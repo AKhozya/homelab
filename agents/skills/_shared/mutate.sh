@@ -18,6 +18,7 @@
 # Exit 0 KILLED   — suite went red, the anchor is covered
 #      1 SURVIVED — suite stayed green, the anchor is a coverage gap
 #      2 VOID     — the run proved nothing, ignore any verdict you inferred
+#      130/141/143 — stopped by INT, PIPE or TERM after the restore; no verdict
 #
 # VOID is the point of this script. Each guard below fired for real and turned a
 # believable verdict into a lie: an anchor that also matched a comment, a mutant
@@ -39,12 +40,21 @@ TEST_CMD=""
 CHECK_CMD=""
 LABEL=""
 NO_CHECK=0
+CHECK_SET=0
 BASELINE=1
 ANCHOR_SET=0
 REPLACE_SET=0
 BACKUP=""
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/mutate.XXXXXX")" || exit 2
+# A relative path gets "./": mktemp, cp and cmp read a leading "-" as an option,
+# cmp reads "-" as stdin, and zsh expands a leading "=" in the printed recovery
+# command. A case, not $(...), because $(...) strips trailing newlines.
+TMP_BASE="${TMPDIR:-/tmp}"
+case "$TMP_BASE" in
+/*) ;;
+*) TMP_BASE="./$TMP_BASE" ;;
+esac
+TMP="$(mktemp -d "$TMP_BASE/mutate.XXXXXX")" || exit 2
 ANCHOR_F="$TMP/anchor"
 REPLACE_F="$TMP/replace"
 LOG="$TMP/log"
@@ -54,18 +64,20 @@ log() { printf '%s\n' "$*" >&2; }
 # shellcheck disable=SC2329  # invoked by trap
 cleanup() {
   local rc=$?
+  # A signal trap passes its own status: $? there is the previous command's, and 0 would read as KILLED.
+  [ $# -eq 0 ] || rc=$1
   # Ignored, not cleared: a second Ctrl-C landing inside the restore below would
   # otherwise kill the script with the mutant half written back.
   trap '' INT TERM PIPE
   trap - EXIT
   if [ -n "$BACKUP" ] && [ -f "$BACKUP" ]; then
-    command cp -f "$BACKUP" "$FILE"
-    if cmp -s "$BACKUP" "$FILE"; then
+    command cp -f -- "$BACKUP" "$FILE"
+    if cmp -s -- "$BACKUP" "$FILE"; then
       rm -rf "$TMP"
     else
       log "MUTANT LEFT IN TREE: could not restore $FILE"
       log "  backup kept at: $BACKUP"
-      log "  recover with:   command cp -f $BACKUP $FILE"
+      log "  recover with:   command cp -f -- $(printf '%q' "$BACKUP") $(printf '%q' "$FILE")"
       printf 'VOID  restore failed\n'
       exit 2
     fi
@@ -76,7 +88,10 @@ cleanup() {
 }
 # PIPE is trapped so a closed stdout (`| head`) unwinds through the restore
 # instead of killing the script with the mutant still applied.
-trap cleanup EXIT INT TERM PIPE
+trap cleanup EXIT
+trap 'cleanup 130' INT
+trap 'cleanup 141' PIPE
+trap 'cleanup 143' TERM
 
 void() {
   log "VOID: $*"
@@ -85,7 +100,7 @@ void() {
 }
 
 usage() {
-  sed -n '2,20p' "$0" >&2
+  sed -n '2,21p' "$0" >&2
   exit 2
 }
 
@@ -113,7 +128,7 @@ while [ $# -gt 0 ]; do
     ;;
   --anchor-file)
     need_val $# "$1"
-    command cp -f "$2" "$ANCHOR_F" || exit 2
+    command cp -f -- "$2" "$ANCHOR_F" || exit 2
     ANCHOR_SET=1
     shift 2
     ;;
@@ -125,7 +140,7 @@ while [ $# -gt 0 ]; do
     ;;
   --replace-file)
     need_val $# "$1"
-    command cp -f "$2" "$REPLACE_F" || exit 2
+    command cp -f -- "$2" "$REPLACE_F" || exit 2
     REPLACE_SET=1
     shift 2
     ;;
@@ -137,6 +152,7 @@ while [ $# -gt 0 ]; do
   --check)
     need_val $# "$1"
     CHECK_CMD="$2"
+    CHECK_SET=1
     shift 2
     ;;
   --no-check)
@@ -179,10 +195,20 @@ if [ -z "$CHECK_CMD" ] && [ "$NO_CHECK" = 0 ]; then
   log "--check <cmd> is required (or pass --no-check for a language with no build step)"
   exit 2
 fi
+# If --no-check overrides --check, the script skips the check and can report
+# KILLED for a mutant that does not build.
+if [ "$CHECK_SET" = 1 ] && [ "$NO_CHECK" = 1 ]; then
+  log "--check and --no-check exclude each other"
+  exit 2
+fi
 
 if [ -z "$LABEL" ]; then
   LABEL="$FILE: $(head -1 "$ANCHOR_F" | cut -c1-60)"
 fi
+case "$FILE" in
+/*) ;;
+*) FILE="./$FILE" ;;
+esac
 
 if command -v git >/dev/null && git rev-parse --git-dir >/dev/null 2>&1; then
   git diff --quiet -- "$FILE" 2>/dev/null ||
@@ -194,8 +220,8 @@ fi
 # and a baseline suite that rewrites the file (a formatter, a generator) would leave
 # the "original" already modified.
 PROVISIONAL="$TMP/backup"
-command cp -f "$FILE" "$PROVISIONAL" || void "backup copy failed"
-cmp -s "$FILE" "$PROVISIONAL" || void "backup does not match source"
+command cp -f -- "$FILE" "$PROVISIONAL" || void "backup copy failed"
+cmp -s -- "$FILE" "$PROVISIONAL" || void "backup does not match source"
 BACKUP="$PROVISIONAL"
 
 # A suite that is already red marks every mutant KILLED.
@@ -205,7 +231,7 @@ if [ "$BASELINE" = 1 ]; then
     tail -20 "$LOG" >&2
     void "baseline red"
   fi
-  cmp -s "$FILE" "$BACKUP" || void "the test command rewrote $FILE"
+  cmp -s -- "$FILE" "$BACKUP" || void "the test command rewrote $FILE"
 fi
 
 # Byte-exact literal replace in python, so the anchor never crosses a shell or
@@ -235,11 +261,11 @@ fi
 [ "$rc" = 0 ] || void "mutation failed (python exit $rc)"
 
 # Catches the case where anchor and replacement are the same text.
-if cmp -s "$FILE" "$BACKUP"; then
+if cmp -s -- "$FILE" "$BACKUP"; then
   void "file unchanged after mutation"
 fi
 MUTANT="$TMP/mutant"
-command cp -f "$FILE" "$MUTANT"
+command cp -f -- "$FILE" "$MUTANT"
 
 if [ "$NO_CHECK" = 0 ]; then
   if ! sh -c "$CHECK_CMD" >"$LOG" 2>&1; then
@@ -251,14 +277,14 @@ fi
 
 # A check or generator step that rewrites the file would run the suite against
 # something other than the mutant, and a green suite would read as SURVIVED.
-cmp -s "$FILE" "$MUTANT" || void "the check command rewrote $FILE; the mutant is gone"
+cmp -s -- "$FILE" "$MUTANT" || void "the check command rewrote $FILE; the mutant is gone"
 
 sh -c "$TEST_CMD" >"$LOG" 2>&1
 suite=$?
 
 # Checked after the run as well as before it: a suite that repairs the file it is testing
 # passes for the wrong reason, and green would read as SURVIVED.
-cmp -s "$FILE" "$MUTANT" || void "the test command rewrote $FILE; the suite did not finish against the mutant"
+cmp -s -- "$FILE" "$MUTANT" || void "the test command rewrote $FILE; the suite did not finish against the mutant"
 
 if [ "$suite" = 0 ]; then
   printf 'SURVIVED  %s\n' "$LABEL"
