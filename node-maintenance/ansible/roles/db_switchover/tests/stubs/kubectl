@@ -44,6 +44,9 @@ STUBS_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 stall() {
   local i=0
+  # If a SIGINT arrives while `sleep` runs and that `sleep` still exits 0, bash drops the SIGINT. A
+  # trap runs in both cases, so a Ctrl-C always ends this stub, as it ends the real kubectl.
+  trap 'trap - INT; kill -INT $BASHPID' INT
   while [[ ! -e $STUB_K/release ]]; do
     if ((i++ >= 1200)); then
       : >"$STUB_K/sync-failed"
