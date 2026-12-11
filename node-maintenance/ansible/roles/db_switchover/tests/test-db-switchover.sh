@@ -5,7 +5,7 @@
 # new_env sets DBSW_POLL_INTERVAL=0.1, so read retries and catch-up polls pause 0.1 s, not the
 # production 2 s; t_poll_interval checks the 2 s, and t_catchup_deadline_in_sleep uses it.
 # Needs: bash 5.2+ (run_watched's waits; see its contract; the script itself needs 5.0), jq, perl,
-# GNU timeout (`timeout` or `gtimeout`). Run as a normal user: the permission tests (unwritable
+# GNU timeout (`gnutimeout`, `gtimeout` or `timeout`). Run as a normal user: the permission tests (unwritable
 # and mode-0000 directories) mean nothing as root.
 # Run: bash node-maintenance/ansible/roles/db_switchover/tests/test-db-switchover.sh
 set -uo pipefail
@@ -30,11 +30,13 @@ REAL_PERL="$(command -v perl)" || {
   echo "perl is required" >&2
   exit 1
 }
-STUB_REAL_TIMEOUT="$(command -v timeout || command -v gtimeout)" || {
-  echo "GNU timeout (timeout or gtimeout) is required" >&2
+# The nodes run GNU timeout. uutils timeout, the default `timeout` on Ubuntu 26.04, exits 124 on a
+# SIGINT instead of dying from it, so the script would retry a read after a Ctrl-C.
+STUB_REAL_TIMEOUT="$(command -v gnutimeout || command -v gtimeout || command -v timeout)" || {
+  echo "GNU timeout (gnutimeout, gtimeout or timeout) is required" >&2
   exit 1
 }
-if ! "$STUB_REAL_TIMEOUT" --version >/dev/null 2>&1; then
+if [[ $("$STUB_REAL_TIMEOUT" --version 2>/dev/null) != *"GNU coreutils"* ]]; then
   echo "$STUB_REAL_TIMEOUT is not GNU timeout" >&2
   exit 1
 fi
@@ -2061,23 +2063,15 @@ t_ctrl_c_ends_read() {
   # A call that waited for the read would wait for the deadline; the 60 s SIGKILL comes long
   # before it, so the status tells the two apart.
   export DBSW_DEADLINE_AT=$(($(now) + 600))
-  # A background job of this shell ignores SIGINT, and the caller may have blocked it; perl
-  # restores the default and unblocks it before exec.
+  # A background job of this shell ignores SIGINT; perl restores the default before exec.
   # shellcheck disable=SC2016 # Perl code
-  "$REAL_PERL" -MPOSIX -e '$SIG{INT} = "DEFAULT"; sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGINT)) or exit 127;
-    setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' \
+  "$REAL_PERL" -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' \
     "$SCRIPT" mysql-move worker-node >"$T/out" 2>"$T/err" &
   pid=$!
   # The group SIGINT goes out only after the script reached its stalled read (stall.ready).
   if wait_for 60 test -e "$T/k/stall.ready"; then
     ok "ctrl_c_ends_read: the pod read stalls"
     kill -INT -- -"$pid"
-    echo "DIAG kill status $? pid $pid"
-    for d in 0.3 7; do
-      sleep "$d"
-      echo "DIAG ps after ${d}s:"
-      ps -eo pid,pgid,ppid,stat,etimes,args | grep -E 'PGID|db-switchover|timeout|kubectl|sleep' | grep -v grep
-    done
   else
     bad "ctrl_c_ends_read: the pod read stalls"
   fi
@@ -2086,13 +2080,6 @@ t_ctrl_c_ends_read() {
   wait_or_kill "$pid" 60
   rc=$WOK_RC
   chk_true "ctrl_c_ends_read: the read ended" wait_for 60 all_gone cmd
-  ls -la "$T/k" 2>&1 | head -40
-  echo "DIAG rc $rc; stall.pids:"
-  cat "$T/k/stall.pids" 2>&1
-  echo "DIAG script stderr:"
-  cat "$T/err" 2>&1
-  echo "DIAG kubectl calls:"
-  cat "$T/k/kubectl.argv" 2>/dev/null | cut -c1-160
   # Before the marker write no guard is armed: SIGINT ends the call with its usual status.
   chk "ctrl_c_ends_read: the usual SIGINT status" 130 "$rc"
   chk "ctrl_c_ends_read: no result line" 0 "$(wc -c <"$T/out" | tr -d ' ')"

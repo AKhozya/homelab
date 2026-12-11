@@ -138,10 +138,7 @@ jobs:
             echo "skipped: no change to $role or validate.yaml"
             exit 0
           fi
-          # Check whether the CI step blocks SIGINT (SigBlk mask 0x2). mapfile reads this shell's own status.
-          mapfile -t st </proc/self/status || true
-          printf '%s\n' "${st[@]}" | grep -E '^Sig(Blk|Ign):' || true
-          KUBECONFIG=/nonexistent bash "$role/tests/test-db-switchover.sh" t_ctrl_c_ends_read
+          KUBECONFIG=/nonexistent bash "$role/tests/run-parallel.sh" -j "$(nproc)"
       - name: Offline tests for the Cloudflare route sync
         run: python3 -m unittest discover -s infrastructure/configs/cloudflare/route-sync/tests -v
 
