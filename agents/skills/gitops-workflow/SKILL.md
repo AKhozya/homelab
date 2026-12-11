@@ -107,7 +107,7 @@ Reviewers MUST check the diff against `.claude/review-invariants.md` — semanti
 
 `merge-worktree.sh` merges only after the required checks pass. Those checks ran on GitHub's test merge of the branch with `main` as it was when GitHub made that test merge. The ruleset does not require the branch to be up to date, so if `main` moved since, the real merge commit is untested until its own `validate.yaml` run on `main` finishes. After exit 0 or 3, watch that run before `fr`.
 
-**If the change is docs, markdown or assets only, skip 3b, the 3c watch and `fr`.** The required checks still run on the PR, so the merge waits for them. If you need why, read reference-edge-cases.md § "Why a docs-only change skips the 3c watch and `fr`". The pre-commit peer review (3b) applies to substantive code/config commits; docs/markdown are exempt. Pure docs/memory flow = commit → `merge-worktree.sh` → done. Mixed md+yaml change → watch CI normally.
+**If the change is docs, markdown or assets only, skip the 3c watch and `fr`.** The required checks still run on the PR, so the merge waits for them. If you need why, read reference-edge-cases.md § "Why a docs-only change skips the 3c watch and `fr`". If the diff is non-trivial, complete 3b before you commit, docs-only changes included (homelab `AGENTS.md`). Mixed md+yaml change → watch CI normally.
 
 If you read a CI result or change `validate.yaml`, read reference-edge-cases.md § "validate.yaml jobs" for its jobs, legs and run time.
 
