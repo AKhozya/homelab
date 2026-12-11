@@ -100,10 +100,15 @@ after Flux has applied the step before it:
 | 3 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 4 | resource governance entry for `executor` | none |
 
-Step 2 runs setup at `http://localhost:4400` while `BETTER_AUTH_URL` names the final https
-origin. If that origin pair fails (evidence row 23), set `BETTER_AUTH_URL` to
-`http://localhost:4400` for step 2 only and change it back in step 3. If someone else
-claimed the instance first, delete the PVC's data and repeat step 2.
+Step 2 sets `BETTER_AUTH_URL=http://localhost:4400`, and step 3 changes it to the https
+origin. Executor trusts only the `BETTER_AUTH_URL` origin. In spike 2, setup from
+`http://localhost:4400` succeeded while `BETTER_AUTH_URL` named the https origin, but every
+later sign-in or dashboard change from that origin returned 403 `INVALID_ORIGIN` (evidence
+row 23). A browser sends its origin on each such request, so the dashboard over
+port-forward would fail right after setup. If the owner's data does not work after the
+switch in step 3 (evidence row 24), delete the PVC's data and repeat step 2: nothing
+outside Executor depends on it yet. If someone else claimed the instance first, do the
+same.
 
 A rebuild or a restore follows the same order: no ingress rule until the owner has
 signed in and checked the instance (section 6).
@@ -167,7 +172,9 @@ intended tool list of each connection in `apps/executor/README.md`.
 | Rule | Reason |
 | --- | --- |
 | Each bot gets its own account and connection | a new grant for the same user, URL and client revokes an older grant unused in the last hour |
-| A bot's connection lists only tools that need no approval, and no destructive tool | an approval needs the bot's browser session |
+| A bot's connection lists only tools that need no approval, and no destructive tool | approval mode `automatic` runs an `always()` tool without asking anyone (spike 2), so only the connection's tool list keeps such a tool from a bot |
+| Each app's audience lists every group that uses it, the owner's own group included | an audience is a closed list: in spike 2, sharing an app to `bots` alone took it away from the owner, whose calls then returned `UnknownTool` |
+| The Mac clients sign in with OAuth, not a personal access token | a browser approval needs an OAuth grant in mode `browser`. A token call got an approval link, but the approval page refused it (403) |
 | Upstream keys are app-level accounts | every caller of the app uses the key through Executor. No app is shared with `bots` until evidence row 14 passes |
 
 ### 6. Percy's interface
@@ -218,7 +225,9 @@ Phase 1 adds Executor beside the Mac's existing servers and removes nothing from
 ## Evidence: assumptions and spike results
 
 Spikes ran 2026-12-11 on the Mac with throwaway instances, a throwaway tunnel, VPC
-Service and Worker, all deleted afterwards. Docs and source were read at upstream commit
+Service and Worker, all deleted afterwards. "Spike 2" is the second round that evening,
+on a fresh beta.84 container with three test apps, a member account and a scoped
+connection. Docs and source were read at upstream commit
 `21bfe4b` (2026-12-11 HEAD), not at the beta.84 tag.
 
 | # | Item | Tier | Evidence |
@@ -235,25 +244,26 @@ Service and Worker, all deleted afterwards. Docs and source were read at upstrea
 | 10 | Codex calls tools after that sign-in | ⚠️ | not run |
 | 11 | Claude Code's interactive `/mcp` OAuth sign-in against Executor | ⚠️ | not run; needs the owner at a terminal |
 | 12 | Exa wrapper app with an app-level key works | ✅ | deployed on beta.84; `web_search_exa` returned results (owner token) |
-| 13 | Exa wrapper works through a bot's scoped connection | ⚠️ | not run: the app was never shared to the bot group |
-| 14 | No upstream key reaches a caller, including in error, streamed and over-1 MiB replies | ⚠️ | the spike's check could not fail. Docs say the fetch proxy masks placed secrets in replies up to 1 MiB only |
+| 13 | Exa wrapper works through a bot's scoped connection | ✅ | spike 2: the bot's connection named only `web_search_exa`. Search listed that one Exa tool, a search returned results, and `web_fetch_exa` returned `GrantForbidden (HTTP 403)` |
+| 14 | No upstream key reaches a caller, including in error, streamed and over-1 MiB replies | 🟡 | spike 2 placed a random key as a header to two echo services. On success the reply held a placeholder (`exsec2_…`), not the key; in a thrown error it held `[redacted]`; an Exa reply held no Exa key. A control check found a planted key. Not run: over 1 MiB (both echo services refused a 1.2 MB body) and streamed replies. Docs say masking stops at 1 MiB |
 | 15 | Hot `tar` of `/app/data` restores cleanly | 🟡 | one sample under 40 concurrent calls |
 | 16 | beta.84 runs as uid 1000, read-only root, no capabilities | 🟡 | spike in Docker; the image's root-owned `/app/data` needed a manual chown there. Kubernetes `fsGroup` should replace that, not yet run |
 | 17 | Workers VPC stays available and its API stays compatible | 🟡 | open beta since 2025-11-05; binding API unchanged since launch. An ongoing dependency, not a one-off check |
 | 18 | Bind lets Percy's deploy token attach the `executor` service and nothing wider | ⚠️ | not run; error 10196 is the expected failure if Bind is missing |
 | 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ⚠️ | spikes used `http://localhost` |
 | 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
-| 21 | A connection can limit an app to read-only tools | 🟡 | `ToolScope` in source has `all`, `readOnly`, `selected`; only `selected` was run |
-| 22 | Approval mode `browser` asks the owner when Claude Code or Codex calls a tool marked `always()` | ⚠️ | not run |
-| 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ⚠️ | not run |
+| 21 | A connection can limit an app to read-only tools | ✅ | spike 2: with `readOnly`, search showed only the query tool. Calls to a mutation, an `always()` tool and a `"denied"` tool each returned `UnknownTool` |
+| 22 | Approval mode `browser` asks the owner when Claude Code or Codex calls a tool marked `always()` | ✅ | spike 2, owner OAuth grant in mode `browser`: the call returned `approval-required` with a link. `resume` stayed pending until the owner answered. The approval API refused a request without a session (401). The owner's session approved it, and `resume` completed the call. A decline made `resume` return `ApprovalDenied` |
+| 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ✅ refuted | spike 2: setup returned 200 and its session listed the organization. A second sign-in and a token creation from that origin returned 403 `INVALID_ORIGIN`; the same sign-in from the https origin worked. Section 2 changed |
+| 24 | Owner, organization and apps created while `BETTER_AUTH_URL=http://localhost:4400` keep working after it changes to the https origin | ⚠️ | not run |
 
 **Validate before build** (every item below ✅):
 
 | When | Items |
 | --- | --- |
-| first plan task, on a disposable instance | 16 (in Kubernetes), 20 (read the docs at the beta.84 release commit), 23 |
-| first plan, against the real deployment | 10, 11, 13 (disposable bot grant), 19, 21, 22 |
-| first plan, before Exa is shared to `bots` | 14, with a sentinel key and an upstream that echoes it back, so a leak would show |
+| first plan task, on a disposable instance | 16 (in Kubernetes), 20 (read the docs at the beta.84 release commit), 24 |
+| first plan, against the real deployment | 10, 11, 19 |
+| first plan, before Exa is shared to `bots` | 14: the over-1 MiB and streamed cases, with an upstream that echoes the key in a large reply |
 | first plan, done condition | 15, by the first restore drill |
 | Percy's plan | 18 |
 | every upgrade and monthly review | 17 |
