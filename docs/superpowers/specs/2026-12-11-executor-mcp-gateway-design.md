@@ -1,7 +1,7 @@
 # Executor MCP gateway: design
 
-Date: 2026-12-11. Status: approved by the owner on 2026-12-11, except the backup choice in
-section 7, which is pending. Nothing is built.
+Date: 2026-12-11. Status: approved by the owner on 2026-12-11, including the backup choice
+in section 7. Nothing is built.
 
 ## Intent
 
@@ -25,7 +25,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | Non-goal | Moving servers that must run on the Mac (mirroir, the Codex `node_repl`) |
 | Non-goal | Moving the claude.ai connectors (Slack, Gmail, Drive, Calendar, Docs); claude.ai manages them |
 | Non-goal | High availability. One replica; PGlite allows no more |
-| Non-goal | A nightly backup of Executor's volume in phase 1. Executor is rebuilt from Git, the README and 1Password (section 7; the author's recommendation, pending the owner) |
+| Non-goal | A nightly backup of Executor's volume in phase 1. Executor is rebuilt from Git, the README and 1Password (section 7; owner's decision, 2026-12-11) |
 | Anti-goal | A public Executor hostname, even behind Cloudflare Access |
 | Anti-goal | A Percy sandbox that holds anything but a per-turn credential. On Percy's side, only its Worker, a trusted service, keeps an Executor token |
 
@@ -246,12 +246,11 @@ app builds sit in `/app/data/apps-host`. Read in source at `21bfe4b`:
 A consistent copy needs Executor stopped. Its `EXECUTOR_STORAGE_EXPORT` mode writes a
 database dump, but only from an instance that serves nothing else.
 
-**Backup choice, pending the owner.** The author's recommendation: no nightly backup in
+**Backup choice, the owner's decision (2026-12-11).** No nightly backup in
 phase 1, and the rebuild is the recovery path, because phase 1 has no state that a
 rebuild cannot recreate except client grants. Add a nightly backup that stops Executor
 briefly (export mode or a stopped-pod copy) when the first upstream OAuth sign-in or the
-first app with its own records, schedules or webhooks arrives. The steps below assume the
-recommendation. Everything a rebuild needs lives outside the volume:
+first app with its own records, schedules or webhooks arrives. The steps below follow it. Everything a rebuild needs lives outside the volume:
 
 | Data | Kept in |
 | --- | --- |
