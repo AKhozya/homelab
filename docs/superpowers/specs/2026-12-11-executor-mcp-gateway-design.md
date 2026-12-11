@@ -1,6 +1,7 @@
 # Executor MCP gateway: design
 
-Date: 2026-12-11. Status: draft for the owner's approval. Nothing is built.
+Date: 2026-12-11. Status: approved by the owner on 2026-12-11, except the backup choice in
+section 7, which is pending. Nothing is built.
 
 ## Intent
 
@@ -24,7 +25,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | Non-goal | Moving servers that must run on the Mac (mirroir, the Codex `node_repl`) |
 | Non-goal | Moving the claude.ai connectors (Slack, Gmail, Drive, Calendar, Docs); claude.ai manages them |
 | Non-goal | High availability. One replica; PGlite allows no more |
-| Non-goal | A backup of Executor's volume. Executor is rebuilt from Git, the README and 1Password (section 7, author's call) |
+| Non-goal | A nightly backup of Executor's volume in phase 1. Executor is rebuilt from Git, the README and 1Password (section 7; the author's recommendation, pending the owner) |
 | Anti-goal | A public Executor hostname, even behind Cloudflare Access |
 | Anti-goal | A Percy sandbox that holds anything but a per-turn credential. On Percy's side, only its Worker, a trusted service, keeps an Executor token |
 
@@ -97,7 +98,7 @@ If setup is incomplete, whoever reaches Executor first can become its owner, and
 Executor has no setup token. So every step below keeps one rule: **no route through an
 ingress rule reaches Executor while it has no owner.** Two layers hold it (section 1): the
 owner guard keeps the pod from starting without `.owner-set`, and the owner readiness
-sidecar keeps an ownerless pod out of the Service. Kyverno also denies a workload in
+sidecar keeps the pod out of the Service while initial setup is open. Kyverno also denies a workload in
 a namespace whose NetworkPolicy does not exist yet, and Flux dry-runs a whole revision
 before it applies any object. So each step merges only after Flux has applied the step
 before it.
@@ -106,7 +107,7 @@ before it.
 | --- | --- | --- |
 | 1 | namespace, ServiceAccount, NetworkPolicy with egress rules and **no ingress rule** | Flux `apps` Ready on this revision |
 | 2 | Secret, PVC, Deployment with `ALLOW_NO_OWNER=true`, Service | the owner-setup steps below are done |
-| 3 | `ALLOW_NO_OWNER=false` | a new pod started after this revision and is Ready, so the guard found `.owner-set` and the sidecar saw initial setup done. The owner's sign-in in step 2 is the ownership check |
+| 3 | `ALLOW_NO_OWNER=false` | a new pod started after this revision and is Ready, so the guard found `.owner-set` and the sidecar saw initial setup done. The owner's sign-in in owner-setup step 3 is the ownership check |
 | 4 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 5 | resource governance entry for `executor` | none |
 
@@ -229,8 +230,28 @@ Executor's docs ask for a backup taken while Executor is stopped, or from an ato
 snapshot. `local-path` has no snapshots, and the shared nightly job copies files while
 pods run. A restored archive would also bring back grants, tool lists and app versions
 that were removed after it was taken, so a safe restore needs every step a rebuild needs.
-So Executor gets **no nightly backup**, and the rebuild is the recovery path. Everything a
-rebuild needs lives outside the volume:
+Executor keeps nearly all its state in one PGlite database, `/app/data/hosted.pglite`;
+app builds sit in `/app/data/apps-host`. Read in source at `21bfe4b`:
+
+| State in the database | After a rebuild |
+| --- | --- |
+| owner and bot accounts, organization, groups, audiences, connections | recreated from the README and 1Password |
+| app code and builds | redeployed from Git |
+| upstream API keys (encrypted with `EXECUTOR_ENCRYPTION_KEY`) | re-entered from 1Password |
+| upstream OAuth sign-ins (none in phase 1) | lost; the owner signs in again |
+| client grants and OAuth tokens | lost; each client signs in again |
+| approval history and tool-call log | lost; Executor deletes old log rows on its own |
+| apps' own records, schedules, workflows, webhooks, events (the Exa wrapper uses none) | lost |
+
+A consistent copy needs Executor stopped. Its `EXECUTOR_STORAGE_EXPORT` mode writes a
+database dump, but only from an instance that serves nothing else.
+
+**Backup choice, pending the owner.** The author's recommendation: no nightly backup in
+phase 1, and the rebuild is the recovery path, because phase 1 has no state that a
+rebuild cannot recreate except client grants. Add a nightly backup that stops Executor
+briefly (export mode or a stopped-pod copy) when the first upstream OAuth sign-in or the
+first app with its own records, schedules or webhooks arrives. The steps below assume the
+recommendation. Everything a rebuild needs lives outside the volume:
 
 | Data | Kept in |
 | --- | --- |
@@ -276,8 +297,8 @@ Upgrade, with the only copy of the volume:
 4. Merge the upgrade PR with `replicas: 1`. Wait until the new pod is Ready and the
    Service's EndpointSlice lists it as ready.
 5. Only now, after the copy and with the new pod Ready, sign in as the owner through a
-   port-forward with the https `Origin` header, and create a personal access token for
-   this check. With it, call the unscoped `/mcp` endpoint (the scoped `mac` URL refuses
+   port-forward with the https `Origin` header. With the session it returns, and the
+   same https `Origin` header, create a personal access token for this check. With it, call the unscoped `/mcp` endpoint (the scoped `mac` URL refuses
    a token): run `search`, then `call` a read-only tool with no approval rule, such as
    Exa search. This checks tool execution only. A token issues no OAuth grant, so no
    client's grant changes. Delete the token after the check. The copy predates the
@@ -303,7 +324,7 @@ Git before the next drill.
 | --- | --- | --- | --- |
 | Exa (`exa-key`, Percy's `EXA_API_KEY`) | Mac stdio, Percy | phase 1 | Executor app: `mcpRouter` on `https://mcp.exa.ai/mcp`, provider with `secrets` + `header("x-api-key")`, app-level account |
 | Voiceflow | Mac HTTP + OAuth | phase 2 | app with `oauth2({ discover })`, as Executor's Axiom example |
-| agentic-coding-school, superlogical | Mac + Codex, HTTP | phase 2 | `mcpRouter`; auth to check per server |
+| two other remote MCP servers the owner uses (named in the Mac configs) | Mac + Codex, HTTP | phase 2 | `mcpRouter`; auth to check per server |
 | docfork | Mac stdio (`npx`) | phase 2 if a hosted endpoint exists | Executor cannot run stdio servers (upstream #2605 open) |
 | Home Assistant (`ha-mcp`) | Mac stdio | later | HA's own MCP server integration is off (404). Needs it turned on, egress to `home-assistant`, and `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH=true`, which widens what any app can reach |
 | mirroir, Codex `node_repl` | Mac only | no | local devices and processes |
