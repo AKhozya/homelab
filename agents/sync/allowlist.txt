@@ -49,6 +49,9 @@ _shared/md-sections.sh
 _shared/md-sections-selfcheck.sh
 _shared/merge-worktree.sh
 _shared/mutate.sh
+_shared/mutate-selfcheck.sh
+_shared/mutate-list.sh
+_shared/mutate-list-selfcheck.sh
 _shared/node-crash-probe.sh
 _shared/np-coverage.sh
 _shared/np-gap.sh

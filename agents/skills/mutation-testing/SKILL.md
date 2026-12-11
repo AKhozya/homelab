@@ -1,6 +1,6 @@
 ---
 name: mutation-testing
-description: "Use before claiming a test covers a behaviour, and after fixing a review finding that came with a new test. Runs _shared/mutate.sh to break the code on purpose and require the suite to go red. Returns VOID rather than a verdict when the mutant never applied, did not compile, the suite was already red, or the restore failed. Covers picking mutants that still compile, keeping anchors unique, and looping over several anchors."
+description: "Use before claiming a test covers a behaviour, and after fixing a review finding that came with a new test. Runs _shared/mutate.sh to break the code on purpose and require the suite to go red. Returns VOID rather than a verdict when the mutant never applied, did not compile, the suite was already red, or the restore failed. Covers picking mutants that still compile, keeping anchors unique, and running a list of mutants with _shared/mutate-list.sh."
 user-invocable: false
 ---
 
@@ -36,6 +36,7 @@ only for a language with no build step.
 | 0 | KILLED | suite went red — the anchor is covered |
 | 1 | SURVIVED | suite stayed green — coverage gap, write the test |
 | 2 | VOID | the run proved nothing; do not report a verdict |
+| 130, 141, 143 | none | if `mutate.sh` catches INT, PIPE or TERM, it restores the file and exits. Run the mutant again |
 
 Multi-line anchors go through `--anchor-file` / `--replace-file`, which read raw
 bytes and never cross a shell boundary.
@@ -52,24 +53,74 @@ tells you nothing about the test.
 | `x === undefined` | `x !== undefined` |
 | deleting a call | keep the call, drop its argument or swap two arguments |
 | a constant `-76` | a neighbouring value the test should reject |
+| in bash with `--check 'shellcheck …'`, deleting a variable's last use, or `x=$x` | keep the use and break the value: for example, append to a pattern a suffix that no input the tests use contains (`re='^-0-g[0-9a-f]+NEVER$'`). If the deleted line was the last use, shellcheck reports SC2034 (unused); `x=$x` gives SC2269. Either makes the mutant VOID |
 
 Mutating an off-by-one boundary is the strongest form: it fails only if the test
 asserts the boundary rather than the happy path.
 
 ## Loop over several anchors
 
-Run one mutant per invocation and let the shell drive the list. Reuse
-`--no-baseline` after the first call so the clean-tree suite run happens once.
+If you have more than one mutant, write the list as JSON and run
+`_shared/mutate-list.sh`. It:
+
+- checks the whole list before the first run;
+- calls `mutate.sh` once per mutant;
+- runs the baseline suite only on the first call;
+- stops if `mutate.sh` exits with anything other than 0 or 1.
 
 ```bash
-M=~/.agents/skills/_shared/mutate.sh
-T='bun test src/transcribe.test.ts'; C='bun run typecheck'
-"$M" --file src/config.ts --anchor 'value >= 0' --replace 'value > 0' --test "$T" --check "$C"
-"$M" --file src/config.ts --anchor 'raw.trim() === ""' --replace 'raw.trim() !== ""' \
-     --test "$T" --check "$C" --no-baseline
+cat > mutants.json <<'EOF'
+[{"file": "src/config.ts", "anchor": "value >= 0", "replace": "value > 0", "label": "boundary"},
+ {"file": "src/config.ts", "anchor": "raw.trim() === \"\"", "replace": "raw.trim() !== \"\""}]
+EOF
+~/.agents/skills/_shared/mutate-list.sh --list mutants.json \
+  --test 'bun test src/transcribe.test.ts' --check 'bun run typecheck'
 ```
 
-Each run restores the file before exiting, so a mutant never reaches a commit.
+**Not run:** the `bun` commands stand for your project's suite and check. The
+JSON ran through `mutate-list.sh` against a stand-in `grep` suite, which killed
+both mutants.
+
+| Exit | Means |
+| --- | --- |
+| 0 | every mutant KILLED |
+| 1 | at least one SURVIVED, and no VOID |
+| 2 | a VOID or another `mutate.sh` exit stopped the list (the `STOPPED` line names the entry), or the input is invalid |
+
+If you call `mutate.sh` by hand for each mutant, pass `--no-baseline` to a call
+only if an earlier call ran the same `--test` command on the current, unmutated
+tree and it passed. A call with `--no-baseline` skips that check, so if the suite
+already fails, `mutate.sh` can report KILLED for that existing failure. A new
+or changed test command needs its own baseline: one that always fails reports
+KILLED for every mutant. Stop the list if a call exits with anything other than
+0 or 1.
+
+If a mutant can make the suite hang, put `timeout` inside `--test`, as in
+`--test 'timeout -k 10 120 bash selfcheck.sh'`, never around `mutate-list.sh`.
+`-k 10` sends KILL 10 seconds after TERM, for a suite that ignores TERM. On
+2026-12-06 a `timeout` around `mutate-list.sh` ended the list while the file
+still held a mutant. We do not know why the restore did not run.
+
+`mutate.sh` reports a timeout as KILLED, like any other red run, and keeps no
+log that would tell the two apart. A timeout can come from the mutant or from
+a slow machine. Set the limit well above the baseline's run time. If a mutant can make the code
+loop forever, a limit far above the baseline only delays its kill: about three
+times the baseline's run time keeps both risks small. On 2026-12-07 a 900-second
+limit on a 60-second suite let one such mutant run for 10 minutes. If one test
+can loop, also put a `timeout` on that test inside the suite. If a kill
+decides a verdict and the run took about as long as the limit, run the test
+that covers the mutated line on its own, under the same limit, first without
+the mutant and then with it. If it passes in time without the mutant and times
+out with it, count the kill. Otherwise, report the timeout as unverified. Two
+things can prevent you from confirming the kill:
+
+- A mutant can slow an unrelated test until the whole suite times out.
+- If you run the test alone, it can fail because it needs setup from an
+  earlier test.
+
+Each run tries to restore the file before it exits. If the restore fails,
+`mutate.sh` reports VOID `restore failed` and prints the backup path and a copy
+command that you can run as printed.
 
 ## Why VOID exists
 
@@ -89,14 +140,14 @@ A VOID result is not a failure of the run — it is the run refusing to lie.
 
 ## Do not edit, test and restore in your own loop
 
-A shell loop that calls `mutate.sh` once per anchor is correct (above). Do not write a loop that edits the file, runs the tests and restores the file itself. Such a loop repeats the faults that the script guards against:
+If you call `mutate.sh` in your own loop, stop the loop on any exit other than 0 or 1. Do not write a loop that edits the file, runs the tests and restores the file itself. Such a loop repeats the faults that the script guards against:
 
 | Trap | What happens in a hand-written loop | How `mutate.sh` avoids it |
 | --- | --- | --- |
 | the anchor also matches a comment | the loop can edit the comment instead of the code, so the tests pass without testing a change | VOID `anchor matches N places` |
 | the mutant does not compile | the suite fails to build, which reads as KILLED | pass `--check <compile command>`; the script then reports VOID `mutant fails check` |
 | `cp` is an interactive alias (`cp -i`) | the restore copy waits for a "y" that never arrives, or skips the file, so the mutant stays in the tree | calls `command cp -f`, which bypasses any alias (search `mutate.sh` for `command cp -f`) |
-| the output goes through `\| head` | if `head` exits early, the next write gets SIGPIPE; if that kills the loop before its restore line, the mutant stays in the tree | traps `PIPE` and restores the file before it exits (`trap cleanup EXIT INT TERM PIPE`) |
+| the output goes through `\| head` | if `head` exits early, the next write gets SIGPIPE; if that kills the loop before its restore line, the mutant stays in the tree | traps `PIPE` and restores the file before it exits with 141 |
 
 ## What it does not check
 
