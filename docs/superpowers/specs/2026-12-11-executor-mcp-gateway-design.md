@@ -106,16 +106,17 @@ before it.
 | --- | --- | --- |
 | 1 | namespace, ServiceAccount, NetworkPolicy with egress rules and **no ingress rule** | Flux `apps` Ready on this revision |
 | 2 | Secret, PVC, Deployment with `ALLOW_NO_OWNER=true`, Service | the owner-setup steps below are done |
-| 3 | `ALLOW_NO_OWNER=false` | a new pod started after this revision and is Ready, so the guard found `.owner-set` and the sidecar saw an owner |
+| 3 | `ALLOW_NO_OWNER=false` | a new pod started after this revision and is Ready, so the guard found `.owner-set` and the sidecar saw initial setup done. The owner's sign-in in step 2 is the ownership check |
 | 4 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 5 | resource governance entry for `executor` | none |
 
-Owner setup, in step 2. The pod is Running but not Ready until setup is done, because
-the readiness sidecar waits for an owner. So do not wait for Ready or for the rollout to
+Owner setup, in step 2. The pod is Running but not Ready until initial setup has
+created a user or an organization (row 27). A Ready pod does not prove that the owner
+can sign in; step 3 below does. So do not wait for Ready or for the rollout to
 finish. If setup takes longer, `DeploymentReplicasMismatch` fires after 10 minutes and
 `PodRunningNotReady` after 15; both are expected here.
 
-1. When the Executor container is running, run `kubectl port-forward` to the pod.
+1. If the Executor container is running, run `kubectl port-forward` to the pod.
    Port-forward does not pass NetworkPolicy.
 2. Complete setup on `http://localhost:4400`, in a browser or with `curl`.
 3. Sign in with `curl` through the port-forward, with the header
@@ -274,9 +275,13 @@ Upgrade, with the only copy of the volume:
    PVC restore in `docs/disaster-recovery/README.md`. Copy that directory.
 4. Merge the upgrade PR with `replicas: 1`. Wait until the new pod is Ready and the
    Service's EndpointSlice lists it as ready.
-5. Through a port-forward, call a read-only tool with a personal access token made for
-   this check. A token issues no OAuth grant, so no client's grant changes. Delete the
-   token after the check; the copy holds no trace of it.
+5. Only now, after the copy and with the new pod Ready, sign in as the owner through a
+   port-forward with the https `Origin` header, and create a personal access token for
+   this check. With it, call the unscoped `/mcp` endpoint (the scoped `mac` URL refuses
+   a token): run `search`, then `call` a read-only tool with no approval rule, such as
+   Exa search. This checks tool execution only. A token issues no OAuth grant, so no
+   client's grant changes. Delete the token after the check. The copy predates the
+   token, so a rollback does not bring it back.
 6. If step 4 or 5 fails, roll back:
    1. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
    2. On the node, set the new directory aside and put the copy back.
@@ -388,8 +393,8 @@ Not covered:
 - a caller in the `traefik`, `cloudflare-tunnel` or `uptime-kuma` namespace that dials
   the pod's IP directly, while the pod runs without an owner (database lost, `.owner-set`
   kept). Readiness guards only the Service. None of those components dials pod IPs
-  today. A VPC Network binding could; the monthly VPC check (section 4) confirms that the
-  account has none.
+  today. A VPC Network binding could; the monthly VPC check (section 4) fails if it finds
+  a VPC Network on the homelab tunnel.
 
 ## Left to the builder
 
