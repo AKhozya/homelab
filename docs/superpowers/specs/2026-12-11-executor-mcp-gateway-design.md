@@ -25,7 +25,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | Non-goal | Moving the claude.ai connectors (Slack, Gmail, Drive, Calendar, Docs); claude.ai manages them |
 | Non-goal | High availability. One replica; PGlite allows no more |
 | Anti-goal | A public Executor hostname, even behind Cloudflare Access |
-| Anti-goal | A sandbox that holds anything but a per-turn credential. Only Percy's Worker, a trusted service, keeps an Executor token |
+| Anti-goal | A Percy sandbox that holds anything but a per-turn credential. On Percy's side, only its Worker, a trusted service, keeps an Executor token |
 
 ## Constraints
 
@@ -56,15 +56,18 @@ comparison page is <https://claude.ai/artifact/5LiGVAH8pgUDQUnYw8quQN>.
 | --- | --- |
 | Executor deployed, backed up, monitored | Percy's code change, Percy's production grant, and the Bind-permission check (Percy's repo) |
 | The owner account; the Exa app from Git | Phase 2 server moves |
-| Claude Code and Codex on the Mac added to Executor, beside their current servers | Removing any local server from the Mac, with the edits it needs (section 8) |
+| Claude Code and Codex on the Mac added to Executor, beside their current servers | Removing any local server from the Mac, with the edits that "Changes of meaning" lists for it |
 | Executor side for Percy: `percy` account, `bots` group, scoped connection, Exa shared to the group, VPC Service; a check with a disposable bot grant, revoked afterwards | Otto |
 
 The first plan is done when:
 
-- Executor runs, and a restore drill into an isolated instance passes (section 7);
+- Executor runs, and both drills of section 7 pass on isolated instances: an archive
+  restore and a rebuild from Git, the README and 1Password;
 - Claude Code and Codex both call an Exa tool through the `mac` connection;
-- a disposable grant on the `percy` connection can call the allowed tools and is refused
-  the others.
+- in each Mac client, a call to an `always()` tool shows the approval link; an approval
+  lets the call finish and a decline makes it fail (evidence row 25);
+- a disposable grant on the `percy` connection can call the allowed tools, and Executor
+  refuses the others.
 
 ## Design
 
@@ -81,37 +84,37 @@ The first plan is done when:
 | Writable paths | PVC at `/app/data`; emptyDir at `/app/motel-data` and `/tmp` |
 | Storage | `local-path` PVC `executor-data`, `prune: disabled` annotation, pod pinned to `worker-node` so the nightly PVC backup finds it |
 | Secrets (SOPS) | `EXECUTOR_ENCRYPTION_KEY` (64 hex), `BETTER_AUTH_SECRET` (≥32 chars). Both in SOPS so a lost volume does not also lose the keys |
-| Other env | `BETTER_AUTH_URL=https://executor.h0melab.work` from rollout step 3 on (section 2), `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
+| Other env | `BETTER_AUTH_URL=https://executor.h0melab.work`, `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
+| Empty-volume guard | an init container stops the pod if `/app/data` holds no Executor database, unless the Deployment sets `ALLOW_EMPTY_DATA=true` (section 2). Which file marks a set-up database is the builder's to find (evidence row 24) |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
 | Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
 
 ### 2. Rollout order (author's call)
 
-Until first-run setup, whoever reaches Executor first becomes its owner. Kyverno also
-denies a workload in a namespace whose NetworkPolicy does not exist yet, and Flux
-dry-runs a whole revision before it applies any object. So each step below merges only
-after Flux has applied the step before it:
+If setup is incomplete, whoever reaches Executor first can become its owner, and
+Executor has no setup token. Kyverno also denies a workload in a namespace whose
+NetworkPolicy does not exist yet, and Flux dry-runs a whole revision before it applies
+any object. So each step below merges only after Flux has applied the step before it:
 
 | Step | Ships | Gate before the next step |
 | --- | --- | --- |
 | 1 | namespace, ServiceAccount, NetworkPolicy with egress rules and **no ingress rule** | Flux `apps` Ready on this revision |
-| 2 | Secret, PVC, Deployment, Service | pod Ready. The owner runs `kubectl port-forward` to the pod; port-forward does not pass NetworkPolicy. The owner completes setup and signs in a second time |
-| 3 | `BETTER_AUTH_URL` changed to the https origin; ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
+| 2 | Secret, PVC, Deployment with `ALLOW_EMPTY_DATA=true`, Service | pod Ready. The owner runs `kubectl port-forward` to the pod; port-forward does not pass NetworkPolicy. The owner completes setup, then signs in through the port-forward with `curl` and the header `Origin: https://executor.h0melab.work` |
+| 3 | `ALLOW_EMPTY_DATA=false`; ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 4 | resource governance entry for `executor` | none |
 
-Step 2 sets `BETTER_AUTH_URL=http://localhost:4400`, and step 3 changes it to the https
-origin. Executor trusts only the `BETTER_AUTH_URL` origin. In spike 2, setup from
-`http://localhost:4400` succeeded while `BETTER_AUTH_URL` named the https origin, but every
-later sign-in or dashboard change from that origin returned 403 `INVALID_ORIGIN` (evidence
-row 23). A browser sends its origin on each such request, so the dashboard over
-port-forward would fail right after setup. If the owner's data does not work after the
-switch in step 3 (evidence row 24), delete the PVC's data and repeat step 2: nothing
-outside Executor depends on it yet. If someone else claimed the instance first, do the
-same.
+`BETTER_AUTH_URL` is the https origin from step 2 on. Executor compares the origin of a
+sign-in and of each dashboard change with it, so a browser on the port-forward can
+complete setup but nothing after it. In spike 2, setup from `http://localhost:4400`
+succeeded; a later sign-in from that origin returned 403 `INVALID_ORIGIN`, and the same
+sign-in with the https origin succeeded (evidence row 23). If someone else claimed the
+instance first, delete the PVC's data and repeat step 2.
 
-A rebuild or a restore follows the same order: no ingress rule until the owner has
-signed in and checked the instance (section 7).
+After step 3, Git holds open ingress rules. If the volume is ever empty again (a cluster
+rebuilt from `main`, a lost PVC), the empty-volume guard keeps the pod from starting, so
+nobody can claim the instance; the Uptime Kuma monitor alerts. Recovery goes back
+through steps 2 and 3, as section 7 describes.
 
 ### 3. Network paths
 
@@ -165,15 +168,17 @@ Each agent's connection limits each app (one wrapped MCP server) in one of three
 | a named list | the server is not yours, or the agent needs a few tools only |
 
 The app's code sets which tools ask first (`withApprovals` with `always()`) or never run
-(`"denied"`). The spike ran both. App code applies to every caller, so a difference
-between agents comes only from the connection's tool list. The owner records the
-intended tool list of each connection in `apps/executor/README.md`.
+(`"denied"`), for every caller. The spikes saw both: an `always()` call waited for the
+owner (row 22), and a `"denied"` tool did not run. For each agent, the connection's tool
+list sets which tools it can call, and the connection's approval mode sets whether an
+`always()` call waits for a person. `apps/executor/README.md` records each connection's
+tool list and approval mode, each app's audience, and each group's members.
 
 | Rule | Reason |
 | --- | --- |
 | Each bot gets its own account and connection | a new grant for the same user, URL and client revokes an older grant unused in the last hour |
 | A bot's connection lists only tools that need no approval, and no destructive tool | approval mode `automatic` runs an `always()` tool without asking anyone (spike 2), so only the connection's tool list keeps such a tool from a bot |
-| Each app's audience lists every group that uses it, the owner's own group included | an audience is a closed list: in spike 2, sharing an app to `bots` alone took it away from the owner, whose calls then returned `UnknownTool` |
+| Each app's audience lists every group that uses it, the owner's own group included | an audience is a closed list. In spike 2, with an app shared with `bots` only, its access record showed `canUse: false` for the owner, and the owner's calls to its tools returned `UnknownTool` (row 26) |
 | The Mac clients sign in with OAuth, not a personal access token | a browser approval needs an OAuth grant in mode `browser`. A token call got an approval link, but the approval page refused it (403) |
 | Upstream keys are app-level accounts | every caller of the app uses the key through Executor. No app is shared with `bots` until evidence row 14 passes |
 
@@ -189,7 +194,7 @@ intended tool list of each connection in `apps/executor/README.md`.
 | Concurrent refresh | safe: replaying the old refresh token within one hour returns the same new tokens |
 | Executor unreachable or slow | the Worker gives up after a bounded time, keeps the grant, and the turn continues without Executor tools |
 | `invalid_grant` | the Worker does not retry, alerts the owner in Slack, and the turn continues without Executor tools until a new device sign-in |
-| Production grant | issued by a device sign-in as `percy` once the Worker can receive and store it (Percy's plan) |
+| Production grant | the owner grants Percy access with a device sign-in as `percy`, once the Worker can receive and store the tokens (Percy's plan) |
 
 ### 7. Backup and restore (author's call)
 
@@ -200,13 +205,14 @@ the rebuild path.
 
 | Item | Decision |
 | --- | --- |
-| Nightly | add `executor/executor-data/*executor-data*` to `CRITICAL_PVCS` in `pvc-backup-cronjob.yaml` (three fields: namespace, PVC, source pattern) and raise `PVC_EXPECTED` in `backup-replication/cronjob.yaml` from 14 to 15 in the same commit. Merge it after the PVC exists, and between the 03:30 UTC replication run and the next 03:10 UTC backup run |
+| Nightly | add `executor/executor-data/*executor-data*` to `CRITICAL_PVCS` in `pvc-backup-cronjob.yaml` (three fields: namespace, PVC, source pattern) and raise `PVC_EXPECTED` in `backup-replication/cronjob.yaml` from 14 to 15 in the same commit. Merge it after the PVC exists, in the day, and before 03:10 UTC check that both live CronJobs carry the change. If only one does at 03:10, that night's replication fails its count check, alerts and replicates nothing; the next night's runs agree. Do not start a replication Job by hand: a re-run is destructive |
 | Consistency | a hot `tar` of PGlite files may not restore. One spike sample did; that is not proof |
 | Before upgrades | scale the Deployment to 0 through Git, copy `/app/data`, scale back. This is the only consistent copy |
 | App sources | the source of every custom Executor app (for example the Exa wrapper) lives in Git under `apps/executor/executor-apps/` |
-| Rebuild (the guarantee) | follow section 2 on an empty PVC; redeploy apps from Git; re-enter upstream keys from 1Password; recreate bot accounts and connections from the README; re-grant every client |
-| Restore from an archive | follow section 2: no ingress rule until checked. Compare accounts, connections and tool lists with the README. Revoke every grant, then re-grant each client. A restored database can hold grants or wider tool lists that were revoked after the backup, so no old grant survives a restore |
-| Drill | monthly, restore the latest archive into an isolated instance and check one account, one scoped connection and one Exa call. If it fails, record it and rely on the rebuild path |
+| Rebuild (the guarantee) | in one PR, remove Executor's ingress rules and set `ALLOW_EMPTY_DATA=true`; after Flux applies it, follow steps 2 and 3 of section 2 on an empty PVC; redeploy apps from Git; re-enter upstream keys from 1Password; recreate bot accounts and connections from the README; re-grant every client |
+| Restore from an archive | in one PR, remove Executor's ingress rules; after Flux applies it, copy the archive in. Before any grant, make every setting match the README: connection tool lists, approval modes, app audiences and group members. Then revoke every grant, re-grant each client, and check that a tool removed after the backup is refused. A restored database can hold grants or wider settings that were removed after the backup. Restore the ingress rules last |
+| Archive drill | monthly, restore the latest archive into an isolated instance and check one account, one scoped connection and one Exa call. If it fails, record it in `docs/HOMELAB_ANALYSIS.md` and run the rebuild drill that month |
+| Rebuild drill | in the first plan, and then with each quarterly DR drill: rebuild an isolated instance from Git, the README and 1Password, and check one allowed call and one refused call. This tests the guarantee |
 
 ### 8. Which servers move
 
@@ -254,8 +260,10 @@ connection. Docs and source were read at upstream commit
 | 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
 | 21 | A connection can limit an app to read-only tools | ✅ | spike 2: with `readOnly`, search showed only the query tool. Calls to a mutation, an `always()` tool and a `"denied"` tool each returned `UnknownTool` |
 | 22 | Approval mode `browser` holds a call to an `always()` tool until the owner answers in a signed-in browser | ✅ | spike 2, owner OAuth grant in mode `browser`, with a script as the client: the call returned `approval-required` with a link. `resume` stayed pending until the owner answered. The approval API refused a request without a session (401). The owner's session approved it, and `resume` completed the call. A decline made `resume` return `ApprovalDenied`. Whether Claude Code and Codex show the link to the owner is checked with rows 10 and 11 |
-| 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ✅ refuted | spike 2: setup returned 200 and its session listed the organization. A second sign-in and a token creation from that origin returned 403 `INVALID_ORIGIN`; the same sign-in from the https origin worked. Section 2 changed |
-| 24 | Owner, organization and apps created while `BETTER_AUTH_URL=http://localhost:4400` keep working after it changes to the https origin | ⚠️ | not run |
+| 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ✅ refuted in part | spike 2: setup returned 200 and its session listed the organization. A second sign-in and a token creation from that origin returned 403 `INVALID_ORIGIN`. The same sign-in sent to `localhost:4400` with the https origin header returned 200. Section 2 uses that |
+| 24 | An init container in the beta.84 image can tell an empty `/app/data` from a set-up one | ⚠️ | not run |
+| 25 | Claude Code and Codex show the approval link for an `always()` tool and finish or fail the call after the owner's answer | ⚠️ | not run; row 22 used a script as the client |
+| 26 | An app's audience is a closed list | ✅ | spike 2: shared with `bots` only, the app's access record showed `canUse: false` for the owner; the owner's token call to `tools.shared.read` and an owner OAuth grant's call to `tools.shared.asks` each returned `UnknownTool`. After the owner's group joined the audience, the same grant's search listed the app's tools |
 
 **Validate before build** (every item below ✅):
 
@@ -264,7 +272,7 @@ connection. Docs and source were read at upstream commit
 | first plan task, on a disposable instance | 16 (in Kubernetes), 20 (read the docs at the beta.84 release commit), 24 |
 | first plan, against the real deployment | 10, 11, 19 |
 | first plan, before Exa is shared to `bots` | 14: the over-1 MiB and streamed cases, with an upstream that echoes the key in a large reply |
-| first plan, done condition | 15, by the first restore drill |
+| first plan, done condition | 15, by the first archive drill; 25 |
 | Percy's plan | 18 |
 | every upgrade and monthly review | 17 |
 
@@ -278,6 +286,9 @@ connection. Docs and source were read at upstream commit
 | Percy's Exa moves from a sandbox key to Executor | Percy's turn runner, its environment and tests (Percy's plan lists them) | Percy's Exa depends on the homelab; if the homelab is down, Percy runs without Exa |
 | Mac Exa moves to Executor (after phase 1) | `~/.claude/CLAUDE.md` and its repo copy `agents/rules/CLAUDE.global.md` name `mcp__exa-key__web_search_exa` and `web_fetch_exa`; `~/.claude/reference/tools.md` Exa section; Claude Code's MCP registration in `~/.claude.json`; Codex's `[mcp_servers]` in `~/.codex/config.toml` and its sign-in | tool names change to `mcp__executor__call` for search and fetch; all of these change in the same step |
 | A server's tools move behind `mcp__executor__*` | `~/.claude/settings.json` allow list (`mcp__homeassistant__*`, `mcp__docfork__*`) | Claude Code allows `mcp__executor__*`; the `mac` connection and the apps' approval rules become the gate for every tool behind Executor (owner's choice, 2026-12-11) |
+| An app shared with `bots` also lists the owner's group | app provisioning steps in `apps/executor/README.md`; rebuild and restore steps (section 7) | if the owner's group is missing, the owner loses the app while the `mac` tool list still names it |
+| The Mac clients sign in with OAuth, not a personal access token | Claude Code's registration in `~/.claude.json`; Codex's `[mcp_servers]` in `~/.codex/config.toml`; the re-sign-in steps in `apps/executor/README.md` | a token config reaches tools, but every approval fails with 403 |
+| After step 3, an empty volume stops the pod | `docs/disaster-recovery/README.md` (cluster rebuild order), the Uptime Kuma monitor | a rebuilt cluster shows Executor down until the owner runs steps 2 and 3 again |
 | App count 17 → 18 | `AGENTS.md`, `docs/HOMELAB_ANALYSIS.md`, `docs/subsystems/apps.md`, `networking.md` | update after merge |
 | New secrets | `docs/SECRETS_ROTATION.md` | add the encryption key, the auth secret, and Percy's grant (re-grant on rotation) |
 
@@ -289,7 +300,9 @@ connection. Docs and source were read at upstream commit
 | Percy's `invalid_grant` alert | Percy's grant revoked, expired or lost after a restore |
 | Monthly review VPC Service comparison (section 4) | VPC Service deleted, or its tunnel, host or port changed |
 | Nightly PVC backup job | `executor-data` not found: the job fails that PVC by name. The replication count only checks the total |
-| Monthly restore drill | an archive that does not restore |
+| Monthly archive drill | an archive that does not restore |
+| Rebuild drill (first plan, then quarterly) | a rebuild that the README, Git and 1Password cannot complete |
+| Empty-volume guard | Executor starting on an empty volume while ingress rules exist, which would let anyone who reaches it claim it |
 
 Not covered: a broken upstream MCP server behind Executor. Executor reports that per call.
 
