@@ -21,6 +21,7 @@ setup() { # case-name
   mkdir -p "$C/bin" "$C/skills/_shared" "$C/ghs"
   cp "$SUT" "$C/skills/_shared/merge-worktree.sh"
   cp "$SHARED/worktree-cleanup.sh" "$C/skills/_shared/worktree-cleanup.sh" 2>/dev/null || true
+  cp "$SHARED/branch-drop.sh" "$C/skills/_shared/branch-drop.sh" 2>/dev/null || true
   cp "$HERE/gh-stub.sh" "$C/bin/gh"
   chmod +x "$C/bin/gh" "$C/skills/_shared/"*.sh
   echo '[]' >"$C/ghs/prs.json"
@@ -287,5 +288,94 @@ setup nothing
 git -C "$C/primary" worktree add -q "$C/wt-empty" -b wt-empty 2>/dev/null
 run wt-empty
 check "nothing ahead of main: exit 1" test "$RC" = 1
+
+# --- teardown keeps and reports what the cleanup or branch-drop.sh kept ---
+run_from() { # dir branch [args...]: like run, from another directory
+  local d="$1" b="$2"
+  shift 2
+  RC=0
+  OUT="$(cd "$d" && PATH="$C/bin:$PATH" GHS="$C/ghs" ORIGIN="$C/origin.git" MW_POLL_SECONDS=0 \
+    MW_LOCK_WAIT_SECONDS=2 bash "$C/skills/_shared/merge-worktree.sh" "$b" "$@" 2>&1)" || RC=$?
+}
+has_ref() { git -C "$C/primary" show-ref -q --verify "refs/heads/$1"; }
+stub_cleanup() { # body: a stand-in for worktree-cleanup.sh that exits 0
+  printf '#!/usr/bin/env bash\n%s\n' "$1" >"$C/skills/_shared/worktree-cleanup.sh"
+}
+stop_rebase() { # worktree: a stopped rebase that leaves the worktree clean and detached
+  (cd "$1" && git rebase -q --force-rebase --exec false HEAD~1 >/dev/null 2>&1) || true
+}
+
+setup keepboth # M1
+stub_cleanup 'exit 0'
+run wt-a --teardown
+check "M1 cleanup kept both: exit 3 naming the worktree" eval 'test "$RC" = 3 && grep -q "teardown kept the worktree .*/wt-a;" <<<"$OUT" && test -d "$C/wt-a" && has_ref wt-a'
+
+setup keepbranch # M2
+stub_cleanup 'git -C "$2" worktree remove "$4"'
+run wt-a --teardown
+check "M2 cleanup removed only the worktree: exit 3 naming the branch" eval 'test "$RC" = 3 && grep -q "teardown kept branch '\''wt-a'\''" <<<"$OUT" && test ! -d "$C/wt-a" && has_ref wt-a'
+
+setup keepdir # M4
+stub_cleanup 'git -C "$2" update-ref -d refs/heads/wt-a'
+run wt-a --teardown
+check "M4 cleanup removed only the ref: exit 3 naming the worktree" eval 'test "$RC" = 3 && grep -q "teardown kept the worktree .*/wt-a;" <<<"$OUT"'
+
+setup rebasing # M3
+stop_rebase "$C/wt-a"
+tip="$(git -C "$C/primary" rev-parse wt-a)"
+check "M3 fixture: the worktree is detached and rebasing wt-a" eval '! git -C "$C/primary" worktree list --porcelain | grep -qx "branch refs/heads/wt-a" && test -d "$(git -C "$C/wt-a" rev-parse --absolute-git-dir)/rebase-merge"'
+run wt-a --teardown
+check "M3 a branch a detached worktree is rebasing: exit 3, branch kept" eval 'test "$RC" = 3 && test "$(git -C "$C/primary" rev-parse wt-a)" = "$tip" && grep -q "kept branch '\''wt-a'\''" <<<"$OUT"'
+
+setup notontip # M5
+touch "$C/ghs/merge_without_tip"
+git -C "$C/primary" worktree remove "$C/wt-a"
+tip="$(git -C "$C/primary" rev-parse wt-a)"
+run_from "$C/primary" wt-a --teardown
+check "M5 a recorded merge whose commit lacks the tip: exit 3, branch kept" eval 'test "$RC" = 3 && grep -q "$tip is not on origin/main, so branch '\''wt-a'\'' is kept" <<<"$OUT" && test "$(git -C "$C/primary" rev-parse wt-a)" = "$tip"'
+
+setup recreated # M6
+git -C "$C/primary" worktree remove "$C/wt-a"
+tip="$(git -C "$C/primary" rev-parse wt-a)"
+cat >"$C/bin/git" <<EOF
+#!/usr/bin/env bash
+$(printf '%q' "$(command -v git)") "\$@"
+rc=\$?
+if [[ \$rc == 0 && " \$* " == *" update-ref "*" -d refs/heads/wt-a "* ]]; then
+  $(printf '%q' "$(command -v git)") -C $(printf '%q' "$C/primary") update-ref refs/heads/wt-a $tip
+fi
+exit \$rc
+EOF
+chmod +x "$C/bin/git"
+run_from "$C/primary" wt-a --teardown
+rm -f "$C/bin/git"
+check "M6 the branch exists again after the delete: exit 3" eval 'test "$RC" = 3 && grep -q "branch '\''wt-a'\'' exists again" <<<"$OUT"'
+
+setup unreadable # M7
+git -C "$C/primary" config branch.wt-a.description keep
+stop_rebase "$C/wt-a"
+tip="$(git -C "$C/primary" rev-parse wt-a)"
+echo "gitdir: $C/nonexistent" >"$C/wt-a/.git"
+run_from "$C/primary" wt-a --teardown
+check "M7 an unreadable worktree in a detached rebase: exit 3, ref and config kept" eval 'test "$RC" = 3 && grep -q "worktree .*/wt-a is unreadable, so branch '\''wt-a'\'' is kept" <<<"$OUT" && test "$(git -C "$C/primary" rev-parse wt-a)" = "$tip" && test "$(git -C "$C/primary" config branch.wt-a.description)" = keep'
+
+setup nohelper # M8
+rm "$C/skills/_shared/branch-drop.sh"
+git -C "$C/primary" worktree remove "$C/wt-a"
+tip="$(git -C "$C/primary" rev-parse wt-a)"
+run_from "$C/primary" wt-a --teardown
+check "M8 branch-drop.sh missing: exit 3, branch kept" eval 'test "$RC" = 3 && grep -q "branch-drop.sh not found next to this script, so branch '\''wt-a'\'' is kept" <<<"$OUT" && test "$(git -C "$C/primary" rev-parse wt-a)" = "$tip"'
+
+setup lookupfails # M9
+git -C "$C/primary" worktree remove "$C/wt-a"
+cat >"$C/bin/git" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" show-ref --exists "* ]]; then exit 1; fi
+exec $(printf '%q' "$(command -v git)") "\$@"
+EOF
+chmod +x "$C/bin/git"
+run_from "$C/primary" wt-a --teardown
+rm -f "$C/bin/git"
+check "M9 a failed lookup after the delete: exit 3" eval 'test "$RC" = 3 && grep -q "could not check whether branch '\''wt-a'\'' still exists" <<<"$OUT"'
 
 exit "$fail"

@@ -495,7 +495,19 @@ if want S10; then
   run gh-nohead full --gh --apply
   check "S10: unset origin/HEAD: no lookup" empty "$RUNS/gh-nohead/calls"
   check "S10: unset origin/HEAD: one note, nothing else changes" \
-    same base-nohead gh-nohead "NOTE --gh: origin/HEAD is unset; no PR lookup"
+    same base-nohead gh-nohead "NOTE --gh: origin/HEAD is unset or points at a missing ref; no PR lookup"
+  # A dangling origin/HEAD names a base that no longer exists: no lookup against it.
+  build
+  g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+  run base-dangling full --apply
+  build
+  g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+  run gh-dangling full --gh --apply
+  check "S10: dangling origin/HEAD: no lookup" empty "$RUNS/gh-dangling/calls"
+  check "S10: dangling origin/HEAD: one --gh note, nothing else changes" \
+    same base-dangling gh-dangling "NOTE --gh: origin/HEAD is unset or points at a missing ref; no PR lookup"
+  check "S10: dangling origin/HEAD: the cleanup's own note, once" \
+    bash -c '[[ $(grep -c "^NOTE: origin/HEAD is unset or points at a missing ref" "$1") == 1 ]]' _ "$RUNS/gh-dangling/stderr"
 fi
 
 if want S11; then

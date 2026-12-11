@@ -1,6 +1,6 @@
 ---
 name: worktree-cleanup
-description: Use after a PR merges (including squash merges) or when asked to clean up stale git worktrees or local branches. Removes merged or squash-merged clean worktrees and their branches, plus orphan branches whose upstream is gone. A squash-merged branch is deleted only if origin/HEAD holds its exact change. With --gh it also lists kept branches whose merged GitHub PR head is their tip, and deletes none of them. Dry-run by default.
+description: Use after a PR merges (including squash merges) or when asked to clean up stale git worktrees or local branches. Removes merged or squash-merged clean worktrees and their branches, plus orphan branches whose upstream is gone. Merged means the tip is on origin/HEAD; a squash-merged branch is deleted only if origin/HEAD holds its exact change. Every branch delete goes through branch-drop.sh. With --gh it also lists kept branches whose merged GitHub PR head is their tip, and deletes none of them. Dry-run by default.
 ---
 
 # Worktree cleanup
@@ -33,16 +33,28 @@ If your merged branch has no worktree, first run `git -C <repo> worktree list`. 
 
 | If the scan lists your branch as | Run |
 | --- | --- |
-| an orphan merged branch (`would remove  orphan merged branch <name>`) | read its oid with `git -C <repo> rev-parse refs/heads/<name>`. If `git -C <repo> merge-base --is-ancestor <oid> refs/remotes/origin/HEAD` does not exit 0, keep the branch; do not run `git branch -D`. If `merge-base` exits 0, run `~/.agents/skills/_shared/branch-drop.sh drop --repo <repo> --branch <name> --expect <oid>`. If `drop` exits 3, the branch stays in place; report the reason `drop` prints |
-| squash-merged (`would remove  squash-merged branch <name> (restore: …)`) | `~/.agents/skills/_shared/branch-drop.sh drop --repo <repo> --branch <name> --expect <oid>`, with the oid from that restore command. If the branch moved or a worktree uses it, the script keeps the branch and exits 3; report the reason it prints |
-| neither | keep the branch. A `--gh` note for it does not change this: ask the operator |
+| `would remove  orphan merged branch <name> (restore: …)` or `would remove  squash-merged branch <name> (restore: …)` | `~/.agents/skills/_shared/branch-drop.sh drop --drop-config --repo <repo> --branch <name> --expect <oid>`, with the oid from that restore command. If the branch moved or a worktree uses it, the script keeps the branch and exits 3; report the reason it prints |
+| anything else, a `KEPT` line on stderr included | keep the branch. A `--gh` note for it does not change this: ask the operator |
 
 | Verdict | What `--apply` does |
 |---|---|
-| `MERGED-CLEAN` | removes the worktree and its branch (`git branch --delete`) |
-| `SQUASH-MERGED` | removes the worktree and its branch (`git update-ref -d <ref> <oid>`), printing `restore: git -C <repo> branch <name> <oid>` |
+| `MERGED-CLEAN` (the tip is an ancestor of `origin/HEAD`) | removes the worktree, then its branch |
+| `SQUASH-MERGED` | removes the worktree, then its branch |
 | `FRESH` (branch never moved since creation) | a scan keeps it. If you name its path, the script removes it |
-| `DIRTY`, `UNMERGED`, `LOCKED`, `PRUNABLE`, `MAIN` | nothing |
+| `BUSY` (a rebase, bisect, merge, cherry-pick or revert is stopped there, or its git dir cannot be read) | nothing |
+| `MAIN` (the primary worktree, or a linked worktree on the branch the primary has checked out, `main` if the primary is detached, or on `origin/HEAD`'s branch) | nothing |
+| `DIRTY`, `UNMERGED`, `LOCKED`, `PRUNABLE` | nothing |
+
+Each branch delete runs `branch-drop.sh drop --drop-config` at the oid the script checked, and prints `restore: git -C <repo> branch <name> <oid>`. The restore command brings back the commit, not the branch's config (its upstream or description). The script keeps the branch in these cases, with a line on stderr that says why (`KEPT`, unless the row says otherwise):
+
+| If | Why |
+| --- | --- |
+| the branch moved after the check, a worktree has it checked out, rebasing or bisecting, a stopped `rebase --update-refs` will move it, or a rebase state file there cannot be read | `branch-drop.sh` deletes only at the checked oid, and only an unused branch |
+| a merged branch has a live upstream that lacks its tip | `git branch -d` refuses the same branch. A squash-merged branch skips this check: the squash check already proved that `origin/HEAD` holds its change |
+| `git worktree remove` failed | the script could not confirm that the worktree is gone |
+| any non-prunable worktree is unreadable (its `.git` file points at a missing dir), or the script's own `git worktree list` fails | nothing shows whether a rebase there uses the branch. One `NOTE` names the cause, and no branch is deleted in that run |
+| a worktree becomes unreadable, or `branch-drop.sh`'s own listing fails, after that check | `branch-drop.sh` checks again before each delete. It keeps that branch with a `KEPT` or `FAILED` line; the run goes on to the next branch |
+| `branch-drop.sh` is not next to the script | the script has no other way to delete |
 
 `--gh` asks GitHub about each named `UNMERGED` branch, worktree or orphan, with one `gh pr list` per branch. The lookups run once, after all local actions have finished, the removals and the prune included. The first match starts this section at the end of stdout, and each later match adds one line:
 
@@ -55,13 +67,13 @@ A note says only that a PR whose head was exactly that commit merged into `origi
 
 | If | `--gh` does |
 | --- | --- |
-| `origin/HEAD` is unset, `gh` or `jq` is missing, or `remote.origin.url` is not `git@github.com:`, `https://github.com/` or `ssh://git@github.com/` | prints one `NOTE --gh:` line on stderr and looks nothing up |
+| `origin/HEAD` is unset or points at a missing ref, `gh` or `jq` is missing, or `remote.origin.url` is not `git@github.com:`, `https://github.com/` or `ssh://git@github.com/` | prints one `NOTE --gh:` line on stderr and looks nothing up |
 | a lookup fails, times out or finds no match | prints no note for that branch; the run and its exit status do not change |
 | `timeout` is installed | runs each lookup under `timeout -k 5 30` |
 | `timeout` is missing | runs each lookup with no time limit, after all local actions |
 | the local branch name differs from the PR's branch, or the name has more than 200 merged PRs | may print no note; the branch stays, as without `--gh` |
 
-A scan also checks orphan branches, those with no worktree: every `wt-*` branch, and every branch whose upstream is gone. It deletes them under the same merged and squash-merged rules, keeps the rest as `UNMERGED`, then runs `git worktree prune`. The scan never touches a branch outside `wt-*` that has no upstream.
+A scan also checks orphan branches, those with no worktree: every `wt-*` branch, and every branch whose upstream is gone. It deletes them under the same merged and squash-merged rules, keeps the rest as `UNMERGED`, then runs `git worktree prune`. It skips the default branch and any branch the worktree pass already decided. The scan never touches a branch outside `wt-*` that has no upstream.
 
 **Squash-merged** means: the branch changed at least one path since its merge base with `origin/HEAD`, and every such path holds the same mode and blob on `origin/HEAD` as on the branch tip. The script compares them with the plumbing command `diff-tree --no-renames`, which reads no diff config, attributes or merge drivers. A rebase-merged branch gets the same verdict.
 
@@ -70,9 +82,9 @@ A scan also checks orphan branches, those with no worktree: every `wt-*` branch,
 | main edits one of those paths after the merge, even in an unrelated line | the rule is strict on purpose. In one app repo, most old branches touched `NEXT.md` |
 | GitHub resolved a conflict in a path the branch changed, and the result differs from the branch tip | the merged blob differs from the branch tip |
 | the branch has no net change | nothing proves it merged |
-| `origin/HEAD` is unset | there is no remote default branch to compare against. `git remote set-head origin -a` sets it |
+| `origin/HEAD` is unset or points at a missing ref | there is no remote default branch to compare against. The script then deletes no branch, merged or squash-merged, and prints one `NOTE` on stderr. `git remote set-head origin -a` sets it; on git 2.48 or later a plain `git fetch` also recreates it |
 
-The squash check compares against `origin/HEAD`, not the branch the primary worktree has checked out, because the squash merge happens on the remote.
+Both checks compare against `origin/HEAD`, not the branch the primary worktree has checked out, because the merge happens on the remote. A branch merged only into an unpushed local `main` is kept.
 
 | Rejected check | Why |
 |---|---|
@@ -83,8 +95,8 @@ Self-check: run `~/.agents/skills/_shared/worktree-cleanup-selfcheck.sh` after a
 
 | Script | Fixture | Covers |
 | --- | --- | --- |
-| `worktree-cleanup-selfcheck.sh` (29 cases) | a scratch repo with a bare remote | a dry run that changes nothing, kept branches still at their original tips, a mode-only change, a branch with no net change, unmerged and dirty worktrees that survive, a repo path with a space and an apostrophe, hostile merge and diff config, the primary worktree on another branch, an unset `origin/HEAD`, and a restore command that brings back the same commit from another directory |
-| `worktree-cleanup-gh-selfcheck.sh` (65 cases) | a second scratch repo with a `trunk` default branch, a `github.com` origin URL and a stubbed `gh` | `--gh` runs, most compared with the same run without `--gh`, the rest with the expected `gh` calls; the table below lists the cases that check more. Topics: origin URL forms, two origin URLs, missing tools, failed, malformed or slow lookups, fork and incomplete PR records, the caller's stdin and `GH_REPO`, a `git config` that prints a URL and then fails, a branch in two worktrees, and a branch that moves before the lookup |
+| `worktree-cleanup-selfcheck.sh` (101 cases) | a scratch repo with a bare remote, plus one small repo per later case | a dry run that changes nothing, kept branches still at their original tips, a mode-only change, a branch with no net change, unmerged and dirty worktrees that survive, a repo path with a space and an apostrophe, hostile merge and diff config, the primary worktree on another branch, an unset or dangling `origin/HEAD`, a restore command that brings back the same commit from another directory, merged-ness against `origin/HEAD` with a stale or unpushed local `main`, one `BUSY` case per stopped operation, a branch a stopped `rebase --update-refs` will move, an unreadable worktree, a failed worktree listing, a live upstream that lacks the tip, a branch that moves during the run, a failed worktree removal, config removal and a held config lock, and a missing `branch-drop.sh` |
+| `worktree-cleanup-gh-selfcheck.sh` (68 cases) | a second scratch repo with a `trunk` default branch, a `github.com` origin URL and a stubbed `gh` | `--gh` runs, most compared with the same run without `--gh`, the rest with the expected `gh` calls; the table below lists the cases that check more. Topics: origin URL forms, two origin URLs, missing tools, failed, malformed or slow lookups, fork and incomplete PR records, the caller's stdin and `GH_REPO`, a `git config` that prints a URL and then fails, a branch in two worktrees, and a branch that moves before the lookup |
 
 | Case | Also checks |
 | --- | --- |
@@ -119,11 +131,17 @@ Gotchas:
   | --- | --- |
   | a call that names the real binary (`/opt/homebrew/bin/git`, `/usr/bin/git`) | PATH does not lead to the wrapper |
   | git's own sub-calls (shell aliases, hooks), if the wrapper cannot build its mirror or `/opt/homebrew/bin/git` is missing | git starts them from its real exec folder |
+- If git is older than 2.43 (no `show-ref --exists`), these calls cannot confirm that a deleted branch is gone:
+
+  | Call | Result |
+  | --- | --- |
+  | `branch-drop.sh drop --drop-config` | deletes the branch, leaves its config, and prints a `NOTE` |
+  | `merge-worktree.sh --teardown` | removes the branch, then exits 3, with or without a worktree |
 - `--repo` takes a PATH, not a repo name — `--repo homelab` exits 3 `not a git repo`.
 - Eviction only covers brokers this script is about to strand. A broker whose worktree was
   already deleted, or one simply left over from an old session, is invisible here — the broker
   has no idle timeout and never reaps itself. Those are `_shared/codex-hygiene.sh`, run before
   every Codex dispatch.
 - `UNMERGED` orphan branches accumulate (abandoned experiments). Script surfaces them but never deletes; review manually and force-delete yourself if truly dead.
-- Merged-ness = worktree **HEAD oid** is ancestor of the main worktree's checked-out branch (full ref — tag-shadow-safe; correct for detached HEADs). Rebase-then-merge histories still pass.
+- Merged-ness = worktree **HEAD oid** is an ancestor of `origin/HEAD` (full ref — tag-shadow-safe; correct for detached HEADs). Rebase-then-merge histories still pass.
 - **Gitignored files don't count as dirty** — a worktree holding only ignored artifacts (build output, node_modules) is removable. Ignored ≠ work.

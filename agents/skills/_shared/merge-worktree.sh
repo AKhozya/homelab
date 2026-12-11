@@ -197,12 +197,73 @@ sync_primary() { # pr-number
     if [ -n "${wt:-}" ] && [ "$wt" != "$PRIMARY" ]; then
       echo "==> teardown worktree $wt (+ branch)"
       "$HERE/worktree-cleanup.sh" --repo "$PRIMARY" --apply "$wt" || stop 3 "MERGED at $mc; teardown of $wt failed"
+      # The cleanup exits 0 when it keeps something (BUSY, DIRTY, a moved branch).
+      [ ! -e "$wt" ] || stop 3 "MERGED at $mc; teardown kept the worktree $wt; see the cleanup output"
+      case "$(branch_state)" in
+      absent) ;;
+      present) stop 3 "MERGED at $mc; teardown kept branch '$BRANCH'; see the cleanup output" ;;
+      *) stop 3 "MERGED at $mc; could not check whether branch '$BRANCH' still exists; inspect it" ;;
+      esac
     else
-      # The old-value argument makes the delete fail if the branch moved after the check above.
-      g update-ref -d "refs/heads/$BRANCH" "$TIP" || stop 3 "MERGED at $mc; could not delete branch '$BRANCH'"
+      drop_merged_branch "$mc"
     fi
   fi
   exit 0
+}
+
+# show-ref --exists (git 2.43+) tells a missing ref (exit 2) from a failed lookup (exit 1);
+# --verify reports both, and a dangling symbolic ref, as 1. Older git rejects the flag (129),
+# which reads as unknown, so teardown stops 3. branch-drop.sh keeps a copy of this rule in
+# ref_state.
+branch_state() { # prints present, absent or unknown
+  local st=0
+  g show-ref --exists "refs/heads/$BRANCH" 2>/dev/null || st=$?
+  case "$st" in
+  0) echo present ;;
+  2) echo absent ;;
+  *) echo unknown ;;
+  esac
+}
+
+# No worktree has the branch checked out, but a detached one may be rebasing or bisecting it.
+# branch-drop.sh keeps the branch then, and deletes it only at $TIP. It also keeps the branch
+# if a worktree is unreadable; this check runs first so the message names that worktree.
+drop_merged_branch() { # merge-commit
+  local mc="$1" wl line out rc=0 paths=() prunable=() i
+  wl="$(g worktree list --porcelain)" || stop 3 "MERGED at $mc; git worktree list failed, so branch '$BRANCH' is kept"
+  while IFS= read -r line; do
+    case "$line" in
+    "worktree "*)
+      paths+=("${line#worktree }")
+      prunable+=(0)
+      ;;
+    prunable*) prunable[${#prunable[@]} - 1]=1 ;;
+    esac
+  done <<<"$wl"
+  for i in "${!paths[@]}"; do
+    [ "${prunable[$i]}" = 1 ] && continue
+    git -C "${paths[$i]}" rev-parse --absolute-git-dir >/dev/null 2>&1 ||
+      stop 3 "MERGED at $mc; worktree ${paths[$i]} is unreadable, so branch '$BRANCH' is kept"
+  done
+  # The PR's base is main, whatever origin/HEAD names.
+  g merge-base --is-ancestor "$TIP" refs/remotes/origin/main ||
+    stop 3 "MERGED at $mc; $TIP is not on origin/main, so branch '$BRANCH' is kept"
+  [ -x "$HERE/branch-drop.sh" ] ||
+    stop 3 "MERGED at $mc; branch-drop.sh not found next to this script, so branch '$BRANCH' is kept"
+  out="$("$HERE/branch-drop.sh" drop --drop-config --repo "$PRIMARY" --branch "$BRANCH" --expect "$TIP" 2>&1)" || rc=$?
+  case "$rc" in
+  0)
+    printf '%s\n' "$out"
+    # branch-drop.sh exits 0 with a NOTE if the branch was recreated after its delete.
+    case "$(branch_state)" in
+    absent) ;;
+    present) stop 3 "MERGED at $mc; branch '$BRANCH' exists again; inspect it" ;;
+    *) stop 3 "MERGED at $mc; could not check whether branch '$BRANCH' still exists; inspect it" ;;
+    esac
+    ;;
+  3) stop 3 "MERGED at $mc; kept branch '$BRANCH': $(sed -n 's/^branch-drop: kept: //p' <<<"$out" | head -1)" ;;
+  *) stop 3 "MERGED at $mc; could not delete branch '$BRANCH': $out" ;;
+  esac
 }
 
 # A MERGED PR whose recorded head is not TIP: someone merged another head of this branch.
