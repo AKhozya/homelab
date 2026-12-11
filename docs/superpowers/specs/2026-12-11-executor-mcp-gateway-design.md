@@ -49,6 +49,19 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 The owner picked B on 2026-12-11, with A as the fallback if Workers VPC breaks. The
 comparison page is <https://claude.ai/artifact/5LiGVAH8pgUDQUnYw8quQN>.
 
+## Scope of the first plan (author's call)
+
+| In the first plan (homelab repo) | Later, each with its own plan |
+| --- | --- |
+| Executor deployed, backed up, monitored | Percy's code change (Percy's repo) |
+| The owner account; the Exa app from Git | Phase 2 server moves |
+| Claude Code and Codex on the Mac **added** to Executor, beside their current servers | Removing any local server from the Mac, with the dotfiles edits it needs (`CLAUDE.md`, `tools.md`, `settings.json`) |
+| Executor side for Percy: `percy` account, `bots` group, scoped connection, Exa shared to the group, first device sign-in, VPC Service | Otto |
+
+Done for the first plan: Executor runs, survives a restore drill, and both Mac clients
+call an Exa tool through it. Validation items 13 and 18 move to Percy's plan, because
+they need Percy's deploy token.
+
 ## Design
 
 ### 1. Executor in the cluster
@@ -67,7 +80,7 @@ comparison page is <https://claude.ai/artifact/5LiGVAH8pgUDQUnYw8quQN>.
 | Other env | `BETTER_AUTH_URL=https://executor.h0melab.work`, `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
 | Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
-| First-run setup | The owner opens the LAN URL and creates the owner account right after the first deploy. Until then anyone on the LAN who opens the URL first becomes owner |
+| First-run setup | Until setup, whoever opens the URL first becomes owner. So the first commit ships no Ingress; the owner runs `kubectl port-forward` to the Service, sets up the owner account at `http://localhost:4400` with `BETTER_AUTH_URL` still the final https origin, and a second commit adds the Ingress (author's call) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
 
 ### 2. Network paths
@@ -89,7 +102,7 @@ NetworkPolicy changes:
 | `executor` egress | DNS via the shared component; TCP 443 to `0.0.0.0/0` except RFC 1918 (npm registry for app installs, upstream MCP servers, Executor catalog) |
 | `cloudflare-tunnel` egress | add `executor` namespace, TCP 4400 |
 
-**The cloudflared egress policy is the real boundary for VPC Services.** A VPC Service
+**The cloudflared egress policy decides what a VPC Service can reach.** A VPC Service
 or a VPC Network binding can reach any address cloudflared can reach, and that traffic
 does not pass Cloudflare Access. The spike reached n8n's `/healthz` this way. This
 exposure exists today for every origin in that policy (PRE-EXISTING); this design adds
@@ -191,8 +204,8 @@ Service and Worker, all deleted afterwards. Docs and source were read at upstrea
 | 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ⚠️ | spikes used `http://localhost` |
 | 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
 
-**Validate before build** (every item below ✅): 10, 11, 13, 14, 16, 18 and 19 in the
-first plan task, against the real deployment where possible; 15 by a restore drill after
+**Validate before build** (every item below ✅): 10, 11, 14, 16 and 19 in the first plan
+task, against the real deployment where possible; 13 and 18 in Percy's plan; 15 by a restore drill after
 the first nightly backup; 17 and 20 by reading the beta's release notes at each upgrade.
 
 ## Changes of meaning
