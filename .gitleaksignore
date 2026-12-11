@@ -1,0 +1,2 @@
+# ProcessingNodeToken in a captured orchestrator reply: a random ID for each process start, not a credential.
+c99eae5cb99195b5eeb2ee34267f70be2d3f7af3:node-maintenance/ansible/roles/db_switchover/tests/fixtures/orc-audit.json:generic-api-key:1
