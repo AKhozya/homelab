@@ -47,7 +47,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | C. Run Executor in Cloudflare (Executor Cloud) | direct | Not self-hosted; the owner asked for the homelab |
 
 The owner picked B on 2026-12-11. If Workers VPC stops working, Percy runs without
-Executor tools (section 5); moving to A would need a new decision by the owner. The
+Executor tools (section 6); moving to A would need a new decision by the owner. The
 comparison page is <https://claude.ai/artifact/5LiGVAH8pgUDQUnYw8quQN>.
 
 ## Scope of the first plan (author's call)
@@ -56,12 +56,12 @@ comparison page is <https://claude.ai/artifact/5LiGVAH8pgUDQUnYw8quQN>.
 | --- | --- |
 | Executor deployed, backed up, monitored | Percy's code change, Percy's production grant, and the Bind-permission check (Percy's repo) |
 | The owner account; the Exa app from Git | Phase 2 server moves |
-| Claude Code and Codex on the Mac added to Executor, beside their current servers | Removing any local server from the Mac, with the edits it needs (section 7) |
+| Claude Code and Codex on the Mac added to Executor, beside their current servers | Removing any local server from the Mac, with the edits it needs (section 8) |
 | Executor side for Percy: `percy` account, `bots` group, scoped connection, Exa shared to the group, VPC Service; a check with a disposable bot grant, revoked afterwards | Otto |
 
 The first plan is done when:
 
-- Executor runs, and a restore drill into an isolated instance passes (section 6);
+- Executor runs, and a restore drill into an isolated instance passes (section 7);
 - Claude Code and Codex both call an Exa tool through the `mac` connection;
 - a disposable grant on the `percy` connection can call the allowed tools and is refused
   the others.
@@ -74,14 +74,14 @@ The first plan is done when:
 | --- | --- |
 | Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84` |
 | Why beta.84 | Latest is beta.87. Upstream issue #2666 (per-app tools fail in Claude Code) is open on .87. beta.84 has no per-app tool mode, so the bug cannot occur; .85–.87 notes list only small fixes |
-| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod backup first (section 6) |
+| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod backup first (section 7) |
 | Namespace | `executor`, files in `apps/executor/` per `app-scaffold` |
 | Replicas | 1, strategy `Recreate` (PGlite holds a file lock) |
 | Pod security | pod: `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`, `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault`. Container: `allowPrivilegeEscalation: false`, drop all capabilities, `readOnlyRootFilesystem: true` |
 | Writable paths | PVC at `/app/data`; emptyDir at `/app/motel-data` and `/tmp` |
 | Storage | `local-path` PVC `executor-data`, `prune: disabled` annotation, pod pinned to `worker-node` so the nightly PVC backup finds it |
 | Secrets (SOPS) | `EXECUTOR_ENCRYPTION_KEY` (64 hex), `BETTER_AUTH_SECRET` (≥32 chars). Both in SOPS so a lost volume does not also lose the keys |
-| Other env | `BETTER_AUTH_URL=https://executor.h0melab.work`, `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
+| Other env | `BETTER_AUTH_URL=https://executor.h0melab.work` from rollout step 3 on (section 2), `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
 | Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
@@ -97,7 +97,7 @@ after Flux has applied the step before it:
 | --- | --- | --- |
 | 1 | namespace, ServiceAccount, NetworkPolicy with egress rules and **no ingress rule** | Flux `apps` Ready on this revision |
 | 2 | Secret, PVC, Deployment, Service | pod Ready. The owner runs `kubectl port-forward` to the pod; port-forward does not pass NetworkPolicy. The owner completes setup and signs in a second time |
-| 3 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
+| 3 | `BETTER_AUTH_URL` changed to the https origin; ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 4 | resource governance entry for `executor` | none |
 
 Step 2 sets `BETTER_AUTH_URL=http://localhost:4400`, and step 3 changes it to the https
@@ -111,7 +111,7 @@ outside Executor depends on it yet. If someone else claimed the instance first, 
 same.
 
 A rebuild or a restore follows the same order: no ingress rule until the owner has
-signed in and checked the instance (section 6).
+signed in and checked the instance (section 7).
 
 ### 3. Network paths
 
@@ -253,7 +253,7 @@ connection. Docs and source were read at upstream commit
 | 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ⚠️ | spikes used `http://localhost` |
 | 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
 | 21 | A connection can limit an app to read-only tools | ✅ | spike 2: with `readOnly`, search showed only the query tool. Calls to a mutation, an `always()` tool and a `"denied"` tool each returned `UnknownTool` |
-| 22 | Approval mode `browser` asks the owner when Claude Code or Codex calls a tool marked `always()` | ✅ | spike 2, owner OAuth grant in mode `browser`: the call returned `approval-required` with a link. `resume` stayed pending until the owner answered. The approval API refused a request without a session (401). The owner's session approved it, and `resume` completed the call. A decline made `resume` return `ApprovalDenied` |
+| 22 | Approval mode `browser` holds a call to an `always()` tool until the owner answers in a signed-in browser | ✅ | spike 2, owner OAuth grant in mode `browser`, with a script as the client: the call returned `approval-required` with a link. `resume` stayed pending until the owner answered. The approval API refused a request without a session (401). The owner's session approved it, and `resume` completed the call. A decline made `resume` return `ApprovalDenied`. Whether Claude Code and Codex show the link to the owner is checked with rows 10 and 11 |
 | 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ✅ refuted | spike 2: setup returned 200 and its session listed the organization. A second sign-in and a token creation from that origin returned 403 `INVALID_ORIGIN`; the same sign-in from the https origin worked. Section 2 changed |
 | 24 | Owner, organization and apps created while `BETTER_AUTH_URL=http://localhost:4400` keep working after it changes to the https origin | ⚠️ | not run |
 
