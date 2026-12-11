@@ -18,6 +18,21 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-11 — no NIC link drops for nine days after a cable change
+
+The likely cause of the drops since 28 November is one Ethernet cable. The test does not rule out a loose plug, because a cable change also reseats both ends.
+
+| Date (UTC) | Change by the operator | CP `enp3s0` after it | worker-node `enp4s0` after it |
+|---|---|---|---|
+| 2026-11-27 | new cable and new switch port on the CP | drops on 28 and 29 November | no drops |
+| 2026-11-29 about 13:25 | the CP and worker-node swap cables and switch ports | no drops | drops on 30 November, 1 and 2 December |
+| 2026-12-02 18:22 | new cable on worker-node, same switch port | no drops | no drops |
+
+The last row covers 2026-12-02 18:25 to 2026-12-11 17:58. In that time every CP sample of `node_network_carrier_changes_total` read 2. worker-node read 36 until the 2026-12-05 reboot reset it, and 2 afterwards.
+
+- The CP's drops up to 22 November predate this cable. Their cause remains uncertain.
+- The CP once had 57 quiet days between drops (18 September to 13 November), so nine days do not prove a fix.
+
 ### 2026-12-07 — Kubelet liveness checks now use n8n database readiness
 
 A planned CNPG switchover of `main-postgres` at 15:12–15:13 UTC left n8n 3.4.5 Running but not Ready for 4 h. A manual `kubectl delete pod` fixed it.
