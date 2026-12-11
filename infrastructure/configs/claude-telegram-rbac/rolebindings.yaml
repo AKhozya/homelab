@@ -47,6 +47,8 @@
 # | authentik                          | SSO credentials, and access to every app that uses it   |
 # | traefik                            | the ingress controller and its TLS credentials          |
 # | databases, percona-mysql, obsidian | database data and credentials                           |
+# | executor                           | a shell reads the key and database that protect every   |
+# |                                    | upstream API key. It can also write `.owner-set`        |
 # | backup-replication, n8n,           | zero exec calls in the bot's transcripts                |
 # | trivy-scan, home-assistant         |                                                         |
 # | default, kube-public,              | no workloads                                            |
