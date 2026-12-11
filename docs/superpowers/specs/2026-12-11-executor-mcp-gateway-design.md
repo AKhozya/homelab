@@ -26,14 +26,14 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | Non-goal | High availability. One replica; PGlite allows no more |
 | Anti-goal | A public Executor hostname, even behind Cloudflare Access |
 | Anti-goal | Any bot or sandbox that holds a long-lived Executor token or an upstream API key |
-| Anti-goal | Mac sessions that lose their tools when the Mac is away from home, with no fallback |
 
 ## Constraints
 
 | Constraint | Source |
 | --- | --- |
 | GitOps only; image pinned; NetworkPolicy for every ingress; Kyverno resource limits; `readOnlyRootFilesystem` | `AGENTS.md` hard invariants |
-| The homelab repo is public. Keep Percy internals at interface level here | `gh repo view` |
+| The homelab repo is public. Keep Percy internals at interface level here | `gh repo view`; owner chose this repo, 2026-12-11 |
+| The Mac stays on the home network, so LAN-only access is enough for it | owner, 2026-12-11 |
 | Stay on Executor v2 beta, not 1.6.x | owner, 2026-12-11 |
 | Percy's code lives in its own repo, which another session owns. This doc gives the interface; Percy's plan is written there | owner's repo rules |
 | Executor stores everything in PGlite under `/app/data`; no external Postgres option | Executor self-host docs |
@@ -120,9 +120,18 @@ one more origin and does not widen it further.
 
 | Principal | Account | Connection | Tools |
 | --- | --- | --- | --- |
-| Owner on the Mac | owner | none (full access) or a personal scoped connection | all |
+| Owner on the Mac | owner | scoped connection `mac` (owner's choice, 2026-12-11), approval mode `browser` | per app, as below |
 | Percy | member account `percy` (bot) in group `bots` | scoped connection `percy`, tool mode `optimized` | only the tools picked for Percy |
 | Otto (later) | its own member account | its own connection | its own list |
+
+Access is set per agent and per MCP server: each agent has its own connection, and the
+connection limits each app (one wrapped MCP server) in one of three ways: all tools, only tools marked
+read-only, or a named list. A wrapped MCP server marks its own tools read-only
+(`readOnlyHint`), so for a server you do not control, use a named list or override the
+marks with `mcpRouter`'s `kinds` map. A tool that must ask first, or must never run, is
+set in the app's code with `withApprovals` (`always()` or `"denied"`); the spike proved
+both. The `mac` connection gets the same treatment as the bots, except that its approval
+mode `browser` lets Executor ask the owner in the browser.
 
 Rules:
 
@@ -203,9 +212,11 @@ Service and Worker, all deleted afterwards. Docs and source were read at upstrea
 | 18 | Percy's deploy token can bind a VPC Service with Bind only | ⚠️ | not run; error 10196 is the expected failure |
 | 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ⚠️ | spikes used `http://localhost` |
 | 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
+| 21 | A connection can limit an app to read-only tools | 🟡 | `ToolScope` in source has `all`, `readOnly`, `selected`; only `selected` was run |
+| 22 | Approval mode `browser` asks the owner in the browser when Claude Code or Codex calls a tool marked `always()` | ⚠️ | not run |
 
-**Validate before build** (every item below ✅): 10, 11, 14, 16 and 19 in the first plan
-task, against the real deployment where possible; 13 and 18 in Percy's plan; 15 by a restore drill after
+**Validate before build** (every item below ✅): 10, 11, 14, 16, 19, 21 and 22 in the
+first plan task, against the real deployment where possible; 13 and 18 in Percy's plan; 15 by a restore drill after
 the first nightly backup; 17 and 20 by reading the beta's release notes at each upgrade.
 
 ## Changes of meaning
@@ -216,7 +227,7 @@ the first nightly backup; 17 and 20 by reading the beta's release notes at each 
 | `CRITICAL_PVCS` gains an entry; `PVC_EXPECTED` 14 → 15 | `pvc-backup-cronjob`, `backup-replication`, `backup-nightly-verify` skill, `docs/subsystems/backup-restore.md` | both numbers move in one commit, or replication fails the count check |
 | Percy's Exa moves from a sandbox key to Executor | Percy `box/run-turn.mjs`, `src/turn.ts`, `src/env.ts`, its tests and setup docs | Percy's Exa depends on the homelab; if the homelab is down, Percy runs without Exa |
 | Mac Exa moves to Executor (after phase 1) | `~/.claude/CLAUDE.md` "Web search and tools" table names `mcp__exa-key__web_search_exa`; `~/.claude/reference/tools.md` Exa section | tool names change to `mcp__executor__call`; both files must change in the same step |
-| A server's tools move behind `mcp__executor__*` | `~/.claude/settings.json` allow list (`mcp__homeassistant__*`, `mcp__docfork__*`) | one allow rule for `mcp__executor__*` would allow every tool behind Executor, destructive ones included. Executor's approval policy then becomes the only gate |
+| A server's tools move behind `mcp__executor__*` | `~/.claude/settings.json` allow list (`mcp__homeassistant__*`, `mcp__docfork__*`) | Claude Code allows `mcp__executor__*`; the `mac` connection and the apps' approval rules become the gate for every tool behind Executor (owner's choice, 2026-12-11) |
 | App count 17 → 18 | `docs/HOMELAB_ANALYSIS.md`, `docs/subsystems/apps.md`, `networking.md` | update after merge |
 | New secrets | `docs/SECRETS_ROTATION.md` | add the encryption key, the auth secret, and Percy's grant (re-grant on rotation) |
 
