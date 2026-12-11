@@ -5,6 +5,10 @@ resources:
   - namespace.yaml
   - serviceaccount.yaml
   - networkpolicy.yaml
+  - executor-env-secret.yaml
+  - storage.yaml
+  - deployment.yaml
+  - service.yaml
 
 components:
   - ../components/allow-dns-egress

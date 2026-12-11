@@ -1,0 +1,167 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: executor
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  # Executor locks /app/data (.executor.lock) and refuses a second instance on the volume.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: executor
+  template:
+    metadata:
+      labels:
+        app: executor
+    spec:
+      serviceAccountName: executor
+      automountServiceAccountToken: false
+      priorityClassName: homelab-standard
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Owner guard (design section 2): Executor has no setup token. If /app/data/.owner-set
+        # is missing and ALLOW_NO_OWNER is not true, the pod does not start. The owner writes
+        # the marker after setup.
+        - name: owner-guard
+          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84
+          command:
+            - /bin/sh
+            - -c
+            - |
+              if [ -f /app/data/.owner-set ] || [ "$ALLOW_NO_OWNER" = true ]; then exit 0; fi
+              echo "owner guard: no /app/data/.owner-set and ALLOW_NO_OWNER is not true; see docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md section 2" >&2
+              exit 1
+          env:
+            - name: ALLOW_NO_OWNER
+              value: "true"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: executor
+          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84
+          ports:
+            - name: http
+              containerPort: 4400
+          envFrom:
+            - secretRef:
+                name: executor-env
+          env:
+            - name: BETTER_AUTH_URL
+              value: https://executor.h0melab.work
+            - name: EXECUTOR_NO_UPDATE_CHECK
+              value: "1"
+            - name: DO_NOT_TRACK
+              value: "1"
+            - name: EXECUTOR_APP_WORKERS
+              value: "8"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          # First start migrates the database.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 4400
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 4400
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 4400
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            # The beta.84 measurement shows 660-840Mi idle and a 1474Mi peak under 10 parallel 4 MB replies.
+            requests:
+              cpu: 100m
+              memory: 1Gi
+            limits:
+              cpu: 2000m
+              memory: 2560Mi
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: motel-data
+              mountPath: /app/motel-data
+            - name: tmp
+              mountPath: /tmp
+        # Owner readiness (design section 2): if Executor reports initial setup as open, the pod
+        # is not Ready and gets no Service traffic. If the database disappears but .owner-set
+        # remains on the volume, the guard still allows startup, so this check covers that case.
+        - name: owner-ready
+          image: busybox:1.38.0
+          command:
+            - /bin/sh
+            - -c
+            - trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  body=$(wget -qO- -T 3 http://127.0.0.1:4400/api/auth/self-host/config) &&
+                    printf '%s' "$body" | grep -Eq '"setup": ?false'
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: executor-data
+        - name: motel-data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
