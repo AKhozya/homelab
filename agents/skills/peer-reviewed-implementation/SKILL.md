@@ -9,6 +9,8 @@ Use this for substantive implementation work. Skip for tiny one-line edits,
 pure read-only review, or when the user explicitly requests a different
 workflow.
 
+If the task uses a bounded state model, delivers a proof archive, or files a batch of audit issues, follow [audit evidence and publication](reference-audit-evidence.md).
+
 ## Workflow
 
 1. **Isolate**
@@ -27,19 +29,20 @@ workflow.
    - Update the plan when research changes scope, risk, or file targets.
 
 4. **Pre-Implementation Review**
+   - Before dispatch, follow "Plans" in `~/.codex/AGENTS.md` for tracing changes of
+     meaning and sending the spec and plan to a fresh reader.
    - Run `scripts/reviewer-peer --current <current-family> --format json` from
      this skill.
    - If the picker returns a reviewer, ask it to review the plan. Dispatch it
      with `scripts/reviewer-peer review`, in the form for your family
      that `reference-review-dispatch.md` gives. Pass no `--effort`: the wrapper
      uses the `effort` the picker prints.
-   - If the picker returns `self-review`, if the reviewer is unavailable or
-     reaches a rate limit, or if the user explicitly waives peer review, review
-     the plan yourself at the `effort` the picker prints. Tell the user why you
-     reviewed it yourself.
+   - If the picker cannot find a peer, the user waives review or the dispatch
+     fails, follow the [fallback rules](reference-review-dispatch.md#what-the-exit-code-means).
    - Load the `receiving-code-review` / `receive-review` skill when available.
-   - Receive feedback through that discipline: understand, verify, evaluate,
-     then act. Do not blindly implement review comments.
+   - If a peer reviews the plan, follow [Receiving findings](#receiving-findings).
+   - If two rounds in a row find the same class of defect, apply the
+     root-cause rule in step 7.
 
 5. **Implement**
    - Make the smallest change that satisfies the plan.
@@ -50,9 +53,8 @@ workflow.
    - Run focused checks first.
    - Broaden checks only when the change touches shared behavior or release
      surfaces.
-   - A test written for this change is a claim until a mutant dies: break the line
-     it covers with `mutation-testing` (`_shared/mutate.sh`) and require the suite
-     to go red.
+   - Follow the mutation-testing rule in "Verification" in `~/.codex/AGENTS.md`
+     for new or changed tests and existing tests used to verify this change.
    - If the change touches a CI gate, run the gate's own step body once per
      branch. Do not read it and reason. A secret-scanning gate passed review on
      2026-08-08 with every fallback branch exiting 0; running each branch found
@@ -83,10 +85,19 @@ workflow.
      in the form for your family, and follow `reference-review-dispatch.md`: it
      covers the review file, the prompt and what the exit code means. Pass no
      `--effort`.
-   - If `reviewer-peer` returns `self-review`, review the diff yourself at the
-     `effort` the picker prints. Tell the user why no peer ran. Apply the round
-     table.
+   - If the picker cannot find a peer, the user waives review or the dispatch
+     fails, follow the [fallback rules](reference-review-dispatch.md#what-the-exit-code-means).
    - Process findings through `receiving-code-review` / `receive-review`.
+   - If a peer reviews the code, follow [Receiving findings](#receiving-findings).
+   - A finding in this round and a finding in the last round are the same class
+     of defect if one underlying cause explains both. If you accept the findings
+     of such a class and they are INTRODUCED:
+     - fix the cause, not each finding;
+     - if the round table calls for a re-review, name the cause in that
+       request.
+
+     The round table still decides whether to fix, re-review, commit or report
+     to the user.
    - Severity decides whether you may commit. The round count decides when to
      escalate. The round table is in `~/.codex/AGENTS.md`, heading "Round table".
 
@@ -95,6 +106,26 @@ workflow.
 8. **Commit and Push**
    - Commit only after verification and review findings are addressed.
    - Push only when the user asked for push or the repo workflow requires it.
+
+## Receiving findings
+
+Check each finding against the requirement and the cited code or plan before
+acting on it. Look for a case that would disprove the claim. If a focused
+runtime check can settle the claim, run it. Assess the diagnosis and the
+proposed fix separately. A fix for a real defect can still break a caller or
+violate a requirement.
+
+| If | Then |
+| --- | --- |
+| You disagree with the diagnosis, severity, tag or fix | In your report to the user for this round, put the finding under **Disagreements**. State the reviewer's claim, what you dispute and your evidence. |
+| The claim has more than one plausible meaning after you check the cited evidence | Clarify the meaning before making any fixes. State the possible readings. If the question concerns the user's intent or the round table requires you to stop, ask the user. Otherwise ask the peer which reading they meant. |
+| The evidence cannot settle the claim | In your report to the user for this round, mark the claim **Unverified** and name the missing evidence. If neither agent can obtain it within the authorized scope and the finding affects whether the change can proceed, ask the user for the evidence or a decision before the next dispatch. |
+
+A disputed or unverified finding stays open. Count open INTRODUCED findings
+at their reported severity when applying the round table. If you dispute a
+tag, count the finding as INTRODUCED until the peer agrees. If the table
+calls for another review, send the peer each open dispute with its evidence
+and each unverified finding with the evidence still needed.
 
 ## Agent-Neutral Reading
 

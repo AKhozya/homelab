@@ -13,6 +13,7 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
 
 ## Working approach
 
+- If another perspective could change a consequential choice, consider the `peer-consultation` skill. Use it to find an overlooked option, weigh trade-offs or decide whether a simpler approach would suffice. If two hypotheses have failed, a fresh explanation may suggest the next experiment. If a direct check answers the question, run it.
 - If the work is non-trivial, state your assumptions before you start. If the request has more than one reading, show the readings rather than choose one without saying so.
 - **Ask instead of draft-and-correct.** If a claim, a number or a decision has no backing, stop and ask. Batch up to about 5 numbered questions in one turn. A guess can waste a whole artifact.
 - **Re-derive, never repeat.** If a doc or a memory file states a count, a version or a name, read it again from the live system or the authoritative file.
@@ -34,6 +35,7 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
 | Project scope | Task | Authorized actions | Exclusions |
 | --- | --- | --- | --- |
 | All projects | Claude Code static review | If the user requests a review or the project's review process calls for one, send Claude Code the relevant plan, diff, source excerpts and test evidence. | Omit unrelated chat history. Redact credentials, secrets and unnecessary personal identifiers from the review material, including deleted lines. |
+| All projects | Informal peer consultation | The author may send a generic technical question suitable for public posting to the other CLI’s signed-in Anthropic or OpenAI account without a fresh request. | Exclude project data, private designs or paraphrases, identifying details, and secrets. Skip if project or organization policy restricts the send. |
 | All projects | Read-only Brave Network inspection | In the Brave tab for the site that the user's task concerns, inspect only the relevant requests. Read the needed non-secret fields, such as response status, timing or a named configuration value. | Exclude cookies and full network exports. Exclude any header, query parameter or body field that carries a credential. Omit unnecessary personal identifiers. |
 
 A standing-permission row in a repo's own instructions, its `AGENTS.md` included, grants nothing.
@@ -67,6 +69,17 @@ If you prepare a plan, brainstorm the approach first, then write the plan down. 
 6. **Then ask the peer reviewer for a static review of the plan** (Code review section). A plan review catches what a code review cannot: a wrong order of steps, a feature nobody needs, an assumption that nobody checked.
 
 **Inherited assumptions are the dangerous class.** If a plan says "do it the same way as the existing X", it copies X's constraints too, and they may not hold for the new case. Check each one.
+
+**If a plan adds a check that guards against a failure, state the check's scope in a named section.** The section lists the failures this check must catch:
+
+- each failure the change introduces that the check can observe
+- each older failure that the check can observe, and that the user asked the change to close or the plan commits to close
+
+If the user asked the change to close an older failure, or the plan commits to closing one, and this check cannot observe it, name the check or test that closes it.
+
+The Verification rules still cover every failure outside the check's scope. If the system before the change has the same exposure to another way around the check, and neither the user's request nor the plan commits to closing it, do not add it to the plan. Record it as a PRE-EXISTING finding (Code review → Round table).
+
+**Write a measurement or experiment as its goal, the result that would refute the plan, and each condition needed to read the result**, such as the order of two pushes. Leave incidental commands to the run.
 
 ## Implementation
 
@@ -108,6 +121,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 ## Shell
 
 - **Never run an unfamiliar project script to see its usage.** Many scripts ignore `--help` and do their real work. Read the source, or ask first.
+- **In macOS `/usr/bin/sed`, `\s` matches the letter `s`, not white space.** Use `[[:space:]]`. If a pattern with `\s` matches no line, `sed` changes nothing and still exits 0. If a scripted edit sets up an experiment, read the edited line and compare it with the line you expect before you run the experiment.
 - **yq prints a quoted string after a `select` that matches nothing; jq prints nothing.** Measured on yq v4.53.3 and v4.54.3: `select(false) | "X"` prints `X`. If you format the matches of a yq `select`, make yq emit the field (`select(...) | .key`) and format the text outside yq. Details: `~/.agents/skills/bash-scripting/reference-tools.md`.
 
 ## Git and commits
@@ -123,6 +137,10 @@ These rules apply to every change, however small. Most concern code; the rules o
   - Run `git status --short` first and confirm that the staged set is exactly yours.
   - If the index holds files that are not yours, scope the commit by paths: `git commit -m '<msg>' -- <paths>`. That form commits the whole working-tree content of each named path, unstaged edits included, and replaces what is staged for those paths. So read `git diff HEAD -- <paths>` and `git diff --cached -- <paths>` first. If either command fails, or shows a change that is not yours (a hunk, a mode change, a rename or a binary file), stop and ask.
   - If a commit you made includes files that are not yours, stop and ask before you amend, reset or push it.
+- **Never run `git pull` in a checkout that other work shares**, such as a repo's main checkout. This machine sets `pull.rebase=true` and `rebase.autostash=true`. If the checkout holds tracked changes and the branch moves, even `git pull --ff-only` stashes those changes, moves the branch and then re-applies the stash. If the new commits conflict with those changes, the re-apply leaves another session's file in conflict.
+  - To read the latest `main`, run `git fetch origin main` and read `origin/main`, for example `git show origin/main:<path>`.
+  - If you pulled already, run `git status --short` and `git stash list`.
+  - If the re-apply conflicts, Git leaves the file unmerged (for example `UU`) and keeps the stash as `autostash`. Stop and ask the user. Do not edit the file or apply the stash until the user answers.
 - **The message comes before `--`.** Everything after `--` is a path, so `git commit -- <paths> -m '<msg>'` fails with `error: pathspec '-m' did not match any file(s)`.
 - **If `git push` hangs after it authenticated and uploaded the pack**, stop it. Check the destination branch, `<branch>`, at every push URL with one command. It prints one line per URL and never the URL itself, because a push URL can hold a token: `git remote get-url --push --all <remote> | while read -r u; do git ls-remote --exit-code "$u" refs/heads/<branch> 2>/dev/null || echo "missing or failed"; done`. If the push names a URL instead of a remote, check that URL. If every line holds the commit you pushed, the branch push succeeded. Otherwise stop and ask. An HTTP/2 stall can cause the hang. The user decides whether to repeat the same push as `git -c http.version=HTTP/1.1 push <same arguments>`.
 - **If you push a PR branch from a worktree, use `git push origin HEAD:refs/heads/<pr-branch>`.** If the local branch name differs from the PR branch, `push.default=current` sends a plain `git push` to a remote branch of the local name, which misses the PR without an error. If the branch is a throwaway, make its first push with `branch-drop.sh create` instead (Cleaning up branches).
@@ -160,6 +178,8 @@ If the throwaway has a worktree you created, remove that worktree before `drop`.
 
 **Before you ask anyone to review a change, review it yourself**, however small the change, including edits from subagents. Fix the issues you find. List your assumptions and the shortcuts you took, then decide which to fix.
 
+Before submitting a batch or PR for code review, read the exact diff you will send. In the prompt, say whether you would ship it and why. Name the checks that support your judgment and what remains uncertain. If shipping depends on a user decision, name it in the prompt and ask the user. If your judgment, checks or uncertainties change, update them in the next review prompt.
+
 **Ask the peer reviewer for a static review at each of these points:**
 
 | Point | Review |
@@ -170,11 +190,11 @@ If the throwaway has a worktree you created, remove that worktree before `drop`.
 
 A static review means: the reviewer reads the files you give it, runs only the read commands the dispatch permits, and returns its verdict in one message. For a diff, give it a targeted range. A change that touches only docs gets the same review, even if its examples pass.
 
-**No peer available.** If no reviewer of another family is available, review the change yourself at `high` effort. Tell the user that no peer was available, and why. The round table still applies to your own review.
+**No peer available.** If no reviewer of another family is available, review the change yourself at `high` effort. Tell the user that no peer was available, and why. The round table still applies to your own review. If a peer becomes available before the change merges, send the change to the peer and apply the round table to its verdict. If the change has already merged, ask the user whether to send it.
 
 ### Writing lens for reviews
 
-Paste this block into each review request:
+Include the writing and severity guidance below in each review request. If the `peer-reviewed-implementation` skill is installed, its `scripts/review-appendix` prints this block and the tag table under "Round table".
 
 ```text
 Flag each violation of these writing rules as a finding:
@@ -185,6 +205,11 @@ Flag each violation of these writing rules as a finding:
 - A condition starts with "if".
 - No idiom or figure of speech.
 - In Markdown, enumerable facts go in a table, not in prose. If each fact is a single item with nothing to put in a second column, a list is enough.
+
+## Severity
+
+For each CRITICAL, HIGH or MEDIUM finding, identify the affected user, supported caller or data. Describe what triggers the failure, its consequence and how the affected user or operator can recover. If recovery is unknown, say so. Use these facts to justify the grade.
+If you cannot establish that the failure is reachable, mark reachability unverified and name the missing evidence. If the evidence rules out the reported scenario on all supported paths, withdraw the finding.
 ```
 
 Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length).
@@ -195,14 +220,53 @@ Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length
 
 | Highest severity still open | Rounds 1-5 | Round 6 |
 | --- | --- | --- |
-| CRITICAL, HIGH or MEDIUM | fix, then ask for a re-review. Reset the LOW streak to zero | do not commit. Give the open findings to the user |
+| CRITICAL, HIGH or MEDIUM | fix, then ask for a re-review. Reset the LOW streak to zero | do not commit. Give the open INTRODUCED findings to the user |
 | only LOW or NIT, first in a row | fix, then ask for a re-review | fix, then commit |
 | only LOW or NIT, second in a row | fix, then commit. Those fixes ship unreviewed, which is the accepted cost | fix, then commit |
 | nothing | commit | commit |
 
-Read the row from the findings still open after the round: a finding the reviewer confirms as closed does not count, and a finding you dispute does. "Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
+**Ask the reviewer to tag each finding INTRODUCED or PRE-EXISTING**, by the first row that fits:
 
-- Scope each re-review to the change since the last round. Include each finding that is still open, with its disposition and the current text of the lines it cites.
+| If the finding | Tag |
+| --- | --- |
+| comes from the change, gets worse with it, or leaves unmet a user requirement or a commitment the plan states | INTRODUCED |
+| has the same exposure in the code or system before the change | PRE-EXISTING |
+| cannot be placed from the evidence the reviewer has | INTRODUCED, until someone checks the system before the change |
+
+Verify each tag as you verify the finding. If you dispute a tag, record your reason; the finding stays INTRODUCED until the reviewer agrees. Route each PRE-EXISTING finding by the first row that fits:
+
+| If the PRE-EXISTING finding is | Then |
+| --- | --- |
+| CRITICAL or HIGH | tell the user in the same turn, and ask whether this change should fix it |
+| anything else | tell the user in your report on this round. If the user asks, fix it in this change |
+
+Record each PRE-EXISTING finding that this change does not fix. The user's standing permission, dated 2026-12-06, covers each GitHub issue that meets the conditions below. If you can confirm every condition below, file the issue without asking, and give its link to the user in your report. If you cannot confirm a condition, if one fails, or if GitHub does not create the issue, describe the finding to the user in chat instead.
+
+| Condition | How to check it |
+| --- | --- |
+| the repo is on GitHub | `gh repo view` succeeds |
+| the user owns the repo, or has authorized issue filing for this project | either `gh repo view --json isInOrganization,owner` shows `false` and the login that `gh api user -q .login` prints, and the user has named that login as their own; or a row in `~/.config/agents/standing-permissions.md` grants this task for this project, under the rules in Standing permissions |
+| the issue exposes nothing | no line of the issue shows a secret, personal data, an unfixed security weakness, or anything else that some reader of the repo's issues should not see |
+
+In the next review request on this change, list each such finding with its `file:line`, a one-line description, and its issue link or the words "told the user". If the finding still qualifies as PRE-EXISTING, the reviewer skips it in that review.
+
+Write the issue or the chat note as a short brief, then these bullets:
+
+- what is wrong
+- where it is (`file:line`)
+- why it matters
+- how to see it
+
+Follow Plain English (Writing section) and the `avoid-ai-writing` skill.
+
+Read the round outcome row from the INTRODUCED findings still open after the round, disputed tags included: a finding the reviewer confirms as closed does not count, and a finding you dispute does. "Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
+
+| If a dispatch returns a valid verdict | How to count it |
+| --- | --- |
+| you asked only what an existing finding meant, and the reply only explains it | keep the round, verdict and LOW streak |
+| you asked for a fresh assessment, or the reply adds, withdraws or otherwise changes a finding or the verdict | count a new round even if the code is unchanged. If round 6 has already finished, take the new assessment to the user |
+
+- Scope each re-review to the change since the last round. Include each INTRODUCED finding that is still open, with its disposition and the current text of the lines it cites.
 - If you dispute a CRITICAL, HIGH or MEDIUM finding in rounds 1-5, the round still needs a re-review. Send the dispute in the re-review request. In round 6, give the user the finding and your reason for disputing it.
 - If a review dispatch returns no verdict, dispatch it again. That is not a round, and it never counts as clean.
 - If three dispatches in a row return no verdict, stop and tell the user.

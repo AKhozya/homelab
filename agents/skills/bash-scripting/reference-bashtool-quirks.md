@@ -88,6 +88,40 @@ grep -qiE 'redirect.uri|not.allowed' f  # correct
 
 Real bug (2026-06-02): `_shared/oidc-verify.sh` used `rg -qi` inside an `[[ ... ]] || rg ...` guard; non-interactively rg errored, the `||` fell through to else, and the redirect_uri allowlist probe silently reported PASS (false-negative). Fixed → `grep -qiE`. The kb-hygiene scripts use grep for the same reason.
 
+## 8. zsh has no `PIPESTATUS`
+
+The Bash tool's shell is zsh (§5). zsh keeps the exit status of each pipeline command in the lower-case array `pipestatus`, and it indexes that array from 1. `${PIPESTATUS[0]}` expands to nothing, so a check that prints it shows an empty value and proves nothing.
+
+```bash
+false | true; echo "[${PIPESTATUS[0]}] [${pipestatus[1]}]"   # → [] [1] (zsh 5.9, 2026-12-08)
+```
+
+**Fix**: if zsh runs the command, read `${pipestatus[1]}`, or run the first command without a pipe. Inside a `#!/usr/bin/env bash` script `${PIPESTATUS[0]}` works.
+
+| Case | Observed |
+| --- | --- |
+| 2026-12-07, two Bash-tool checks that echoed `${PIPESTATUS[0]}` after a pipe | each printed `exit=` with no number |
+
+## 9. A SIGINT to your own process group ends the Bash-tool call
+
+A test of Ctrl-C behaviour often sends SIGINT to a whole process group: `process.kill(-pgid, 'SIGINT')` or `kill -INT -<pgid>`. If the test shares the Bash tool's process group, that signal reaches the tool's shell too. If you move the call into a script that still shares the tool's group, the signal still reaches the shell.
+
+**Fix**:
+
+1. Start the process under test as its own group leader. In Node: `const p = spawn(node, [script], { detached: true })`.
+2. Wait for its ready line. The target prints it after it starts its children and installs its SIGINT handler.
+3. Send SIGINT to that group only: `process.kill(-p.pid, 'SIGINT')`.
+
+| Case | Observed |
+| --- | --- |
+| 2026-12-07, SIGINT to the test's own group from a Bash-tool call | the call ended: exit 1, no output |
+| the same test with the target as group leader, one attached and one `detached: true` child | `{"attached":"SIGINT","detached":0}` |
+
 ## What each section holds
 
 Each section in this file carries the full diagnosis + workaround + the real session bug. §1–6 are interactive-tool-only (in a script the normal rules apply); §7 is the inverse — `rg` works interactively but is absent inside scripts.
+
+| Section | Applies |
+| --- | --- |
+| §8 | wherever zsh runs the command: a Bash-tool call or a zsh script |
+| §9 | to any process in the Bash tool's process group, a script that the tool starts included |

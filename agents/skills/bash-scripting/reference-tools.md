@@ -64,3 +64,12 @@ Fix: make yq emit the field (`select(...) | .key`), and format the text outside 
 | Bad | Why | Fix |
 |---|---|---|
 | `rg <pat>` to sweep ALL refs of a string | `rg` honors `.gitignore` → skips git-TRACKED files inside ignored dirs (`.backup/`, `.claude/`) → silent miss | `git grep <pat>` (tracked-only, ignores `.gitignore`) or `rg --no-ignore`. Real bug 2026-06-12: `rg 'clusters/staging'` missed `.backup/` DR-runbook refs; cavecrew caught them. Stage such files with `git add -f`. |
+
+## Trap: GNU-only flags in macOS `/usr/bin` tools
+
+On macOS 27.2.1 (2026-12-11), both flags report `invalid option`:
+
+| Flag | Use instead |
+| --- | --- |
+| `xargs -a <file>` | `xargs <cmd> < <file>`, if `<cmd>` does not read stdin: GNU `-a` leaves stdin to `<cmd>`, the redirect does not. `gxargs` is not on `PATH` |
+| `uniq -w <n>` | `guniq -w <n>` (coreutils), or compare a cut prefix in `awk` |

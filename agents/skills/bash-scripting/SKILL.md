@@ -48,7 +48,14 @@ Relax only with explicit local override:
 | `kubectl … -o json \| jq '.items[]…'` as a safety check | `jq` exits 0 on empty input, so a failed read looks like "none" (the permissive answer) | shape-check first: `jq -e 'type == "object" and (.items \| type) == "array"'` (memory `gotchas.md` "`jq` exits 0 on EMPTY input"; `_shared/restart-workload.sh` `json_list_ok`) |
 | a predicate function relying on `set -e` | if `if`, `!`, or a non-final position in an `&&`/`\|\|` list tests a function's status, errexit is off for its whole body, so a read error falls through to "not blocked" | `if ! var="$(…)"; then return <blocked>; fi` on every call |
 | a helper that `exit`s, called as `var="$(helper)"` | `exit` ends only the substitution subshell, never the caller. If Bash ignores errexit for the caller, the caller carries on with whatever `var` captured | check the assignment's status: `if ! var="$(helper)"; then …; fi` |
+| `reply=$(cmd)` when trailing newlines matter, as in a protocol reply | `$(...)` strips every trailing newline, so `ok` and `ok\n\n` look the same | end the output with a sentinel: `reply=$(rc=0; cmd \|\| rc=$?; printf 'x%d' "$rc")`, then `rc=${reply##*x}` and `reply=${reply%x*}`. The `\|\|` keeps the sentinel if `inherit_errexit` is on. If `cmd` is a shell function, the `\|\|` also turns off errexit in its body, so a function that relies on `set -e` runs on after a failed step and can return 0. A separate script keeps its own `set -e`. A variable cannot hold a NUL byte, so this does not work for binary output |
+| `cmd >>"$f" 2>/dev/null` to hide a failed redirect | redirects apply left to right, so the shell prints the `>>` error before `2>` takes effect | `{ cmd >>"$f"; } 2>/dev/null` |
 | `exec 9>>"$f" 2>/dev/null` | an `exec` with no command applies its redirects to the whole shell, so the shell discards all later stderr | brace-group it: `{ exec 9>>"$f"; } 2>/dev/null` |
+| `set -C` as the only guard for a new file | noclobber refuses a regular file or a dangling symlink, but opens a FIFO or a device, also through a symlink. So a FIFO at the name can hang the script or take its output | refuse any existing name first: `[[ ! -e $f && ! -L $f ]]`. Keep `set -C` for a regular file made after the check. A FIFO made after the check still opens. If that matters, write inside a new `mktemp -d` folder, which denies access to other unprivileged users (`review-snapshot`) |
+| `mktemp -d` on macOS, with or without `-t prefix` | it ignores `TMPDIR` and writes under `/var/folders/...` (probe on macOS 27.2.1). GNU `mktemp -d` with no template honours `TMPDIR` | put the folder in the template: `mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX"` |
+| `sha256sum -c` as the only hash check | macOS `sha256sum -c` exits 0 on a line it cannot parse, so a malformed or empty hash passes (probe on macOS 27.2.1, 2026-12-07) | check the format first: `[[ $sha =~ ^[0-9a-f]{64}$ ]]`, then `sha256sum -c` |
+| `n=$(wc -l <file)` compared as a string | macOS `wc -l` pads the number with spaces (`      3`), so `[[ $n == 3 ]]` is false | compare as a number: `[[ $n -eq 3 ]]`. `grep -c .` and `awk 'END{print NR}'` count other things (non-empty lines; a last line with no newline) |
+| a comment that starts `# shellcheck …` | shellcheck reads any comment that starts with the word `shellcheck` as a directive, and a prose comment there fails with a parse error | start the comment with another word: `# The shellcheck release …` |
 | `cmd \| head -N` under `set -o pipefail` | head exits early → SIGPIPE upstream → pipe exits non-zero → `set -e` kills script silently or captures empty `$()` | Use `awk 'NR<=N'` (reads all, prints first N — no SIGPIPE). Incident: `reference-bashtool-quirks.md` §4. |
 
 If you sweep a repo for every reference to a string, read reference-tools.md § "Anti-pattern: rg misses tracked files in ignored dirs".
@@ -91,6 +98,8 @@ If you write a script, read reference-bashtool-quirks.md § "What each section h
 | `B="kustomize build"; $B` → "command not found: kustomize build" | §5 zsh no word-split unquoted `$var` → array or `${=B}` |
 | `git commit` Bash call blocked on a newline / `cd`-then-commit two-liner | §6 `git-commit-style.sh` blocks newline → one physical line, `git -C` |
 | `rg: command not found` inside a `bash x.sh` script (yet `rg` works in direct Bash-tool calls) | §7 `rg` is a shell function → use `grep`/`grep -E` in scripts |
+| `echo ${PIPESTATUS[0]}` prints an empty value in a Bash-tool call | §8 the tool's shell is zsh → `${pipestatus[1]}` |
+| a test that sends SIGINT to its own process group interrupts the Bash-tool call | §9 start the target as its own group leader (`spawn(..., { detached: true })`), wait for its ready line, then signal that group |
 
 ## Loops / parallel
 

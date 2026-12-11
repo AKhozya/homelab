@@ -56,7 +56,10 @@ The script reads the roles from replication state, so either pod can be the prim
 
 With `--apply` it makes a read-only primary writable, and restarts an IO thread that is OFF. Before each change it reads both pods again and decides from that read.
 
-If an orchestrator takeover, such as `db-primary-pin`, could run, do not run `--apply`: a takeover can change the roles after the last re-read and before the change.
+If the MySQL roles could change, do not run `--apply`. A role change after the final read can make the script act on stale roles. Role changes can come from:
+- `db-switchover.sh mysql-move` on the CP (the command `db-primary-pin` prints)
+- a node-maintenance reboot run (`/etc/node-maintenance/bin/maintenance-state.sh` prints `busy`)
+- an orchestrator failover
 
 If any of these holds before the first change, the script changes nothing and exits 10:
 - both pods replicate, or neither does
@@ -166,7 +169,7 @@ kubectl get secret -n databases couchdb-couchdb -o jsonpath='{.data.adminPasswor
 
 ## See also
 
-- `/db-primary-pin` — switchover DB primary to a specific node (CNPG / Percona / Redis).
+- `/db-primary-pin` — switchover DB primary to a specific node (CNPG / Percona). For Redis it only reports placement. If the requested node runs the MySQL replica, it prints the CP command `sudo /etc/node-maintenance/bin/db-switchover.sh mysql-move <node of the primary>`, which the operator runs.
 - `/cnpg-full-roll` — fully roll CNPG instances when a spec change isn't auto-rolled (e.g. priorityClassName on v1.29.x).
 - `~/.agents/skills/_shared/audit-priority-class.sh` — pod priorityClass enumeration + gap finder.
 

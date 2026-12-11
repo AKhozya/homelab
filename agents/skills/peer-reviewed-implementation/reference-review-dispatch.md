@@ -22,11 +22,20 @@ Pass no `--effort`. The wrapper's default is the `effort` that `scripts/reviewer
 | the review file and the rules files it loads at startup | nothing: `--reads file` is the default |
 | other files in the repo, such as a rules file that the project `AGENTS.md` names | `--reads repo --cd <repo dir>` |
 
+**Beyond the review file and its startup rules files, a Codex reviewer reads only the files under `--cd`, and only if you pass `--reads repo`.** If the prompt needs another file, such as the change since the last round or the last verdict, paste its text into the prompt. On 2026-12-06 a round-3 prompt named a delta file under `/private/tmp` while `--cd` was `$HOME`, and Codex could not open it.
+
 `scripts/reviewer-peer review --help` lists every flag.
 
 ## What the exit code means
 
-The exit code reports whether the review produced a valid verdict, never what the verdict says. The round table in `~/.codex/AGENTS.md` (heading "Round table") decides whether the round permits a commit.
+| If | Then |
+| --- | --- |
+| The picker returns `self-review` and you find an error in the family you passed or in PATH | Correct the error and run the picker again. |
+| The picker returns `self-review` with the correct family and PATH | Review the plan or diff yourself at the effort the picker prints. Follow "No peer available" in `~/.codex/AGENTS.md`. If a peer becomes available before implementation starts, send the plan. If a peer becomes available before merge, send the diff. |
+| The user explicitly waives peer review | Review the plan or diff yourself at the effort the picker prints. Apply the round table. |
+| A dispatched reviewer hits a rate limit and returns no verdict | Follow the row for `reviewer-peer review` exit 3 in the next table. |
+
+The next table applies to `reviewer-peer review`, after the picker has selected a peer. The command's exit code tells you whether it obtained a verdict. Use the verdict and the "Round table" in `~/.codex/AGENTS.md` to decide whether to commit.
 
 | Exit | Means | Then |
 | --- | --- | --- |
@@ -83,11 +92,12 @@ The wrapper appends the read contract to your prompt: the commands the reviewer 
    | not yet committed | follow the steps below the table |
    | a plan or a doc | the document, or its diff |
 
-   If you have not committed the change, build the review file in a private index, so the shared index, and anything another session stages in it, stays as it is:
+   If you have not committed the change, build the review file with `review-snapshot`. In the commands below, replace `<rs>` with its full path, `~/.agents/skills/peer-reviewed-implementation/scripts/review-snapshot`, and `<top>` with the top of the work tree (`git rev-parse --show-toplevel`). It works in a private index, so the shared index, and anything another session stages in it, stays as it is. Write each round's files to a scratch folder outside the work tree, and keep them until the review is complete:
 
-   1. Read `git diff HEAD -- <your paths>` and each untracked file in your paths (`git status --short --untracked-files=all -- <your paths>` lists each with `??`). If a command fails, or shows a change that is not yours (a hunk, a mode change, a rename or a binary file), stop and ask.
-   2. Build the file in one shell call: `(export GIT_INDEX_FILE=<scratch dir>/review.index; git read-tree HEAD && git add -- <your paths> && git diff --cached --patch-with-stat -- <your paths> > <review file>)`. The subshell keeps the setting out of your shell and returns the status of the chain. If it exits non-zero, or the repository has no commit yet, stop and ask.
-   3. Read the review file. If it shows a change that is not yours, stop and ask. If one of your changes is missing, add its path to `<your paths>` and restart at step 1. If it shows all your changes and only yours, dispatch it.
+   1. List every change in the work tree: `git -C <top> status --short --untracked-files=all --ignore-submodules=none`. The last flag shows a moved submodule even if `diff.ignoreSubmodules` hides it. Run it from `<top>`, so it prints each path the way the script takes it. Add each path of yours to `<your paths>`, including a file outside the folders you expected, such as a new test. Read `git -C <top> diff --ignore-submodules=none HEAD -- <your paths>` and each untracked file among them (marked `??`). If a command fails, or shows a change in your paths that is not yours (a hunk, a mode change, a rename or a binary file), stop and ask.
+   2. Run `git -C <top> rev-parse 'HEAD^{tree}'` and keep the id it prints as the base. If it fails, for example because the repository has no commit yet, stop and ask.
+   3. Run `<rs> --repo <top> --base <base> --out <scratch>/round-1.patch -- <your paths>`. Give the paths relative to the top of the work tree. The script writes the patch to `round-1.patch` and the base for the next round to `round-1.patch.tree`. If it exits non-zero, stop and ask.
+   4. Read `round-1.patch`. If it shows a change that is not yours, stop and ask. If one of your changes is missing, delete `round-1.patch` and `round-1.patch.tree`, add the path to `<your paths>` and run step 3 again with the same base. If it shows all your changes and only yours, dispatch it.
 
    Keep every review to that one file. Ask the reviewer to name, in its first finding, each part of the file it did not receive.
 
@@ -96,7 +106,39 @@ The wrapper appends the read contract to your prompt: the commands the reviewer 
    | the change is too long to review well in one pass | split it and dispatch each part as its own one-file review |
    | the reviewer reports an incomplete file | dispatch each part it did not receive as its own review. If it cannot name every missing part, split the whole file and review each part |
    | a review has several parts | collect every part's verdict, then apply the round table once, to the combined findings |
-2. **Inline the verified facts** in the prompt, such as gate results and probe outcomes, so the reviewer re-derives nothing. Say which gates already passed.
+2. **Report what each check showed.** In the prompt, mark the observed result as verified. Name the check, what it exercised and any relevant case it did not cover. For example, a passing test with two sequential retries leaves concurrent retries unverified. Present your interpretation as a claim the peer can challenge.
+   If you submit a batch or PR for code review, give your shipping judgment, the checks that support it and any remaining uncertainty ("Code review" in `~/.codex/AGENTS.md`).
 3. **If the review covers a plan or a change of meaning**, inline the list of readers from the plan's change-of-meaning section. The reviewer sees only the file you give it, unless you pass `--reads repo`.
-4. **Inline the writing lens** from `~/.codex/AGENTS.md` (heading "Writing lens for reviews") and ask the reviewer to flag each violation as a finding. Do not ask for a per-sentence word cap: the sentence-length rule in `~/.codex/AGENTS.md` forbids one.
-5. **Scope each re-review** to the change since the last round. Include each open finding with its disposition and the current text of the lines it cites.
+4. **Include the writing and severity guidance** under "Writing lens for reviews" in `~/.codex/AGENTS.md`. Ask the reviewer to apply that guidance. `scripts/review-appendix` prints it and the tag table of step 6. If `scripts/review-appendix` succeeds, append its output to the prompt: `scripts/review-appendix >appendix.md && cat my-prompt.md appendix.md >prompt.md`. If it exits 2, read the error it prints. It names the rules file it could not read, or the block it could not find. Do not ask for a per-sentence word cap: the sentence-length rule in `~/.codex/AGENTS.md` forbids one.
+5. **Scope each re-review** to the change since the last round. Include each open INTRODUCED finding with its disposition and the current text of the lines it cites.
+
+   If you have not committed the change, build each later round's file the same way, with a new name for each round:
+
+   1. List every change in the work tree: `git -C <top> status --short --untracked-files=all --ignore-submodules=none`. A fix can add a file outside `<your paths>`, such as a new test. Add each new path of yours to `<your paths>`.
+   2. Run `<rs> --repo <top> --base <base> --out <scratch>/round-<n>.patch -- <your paths>`. The base is the id in the `.tree` file of the last round that received a verdict.
+   3. Read `round-<n>.patch`. If it shows a change that is not yours, stop and ask. If it misses one of your changes and you have not dispatched it, delete `round-<n>.patch` and `round-<n>.patch.tree`, add the path and run step 2 again. Never delete or overwrite a file you dispatched.
+   4. If HEAD moved after round 1, for example because you merged `origin/main`, a listed folder can also show the files that the new commits changed. To keep them out, list files rather than folders.
+
+   | If `<rs>` exits | Then |
+   | --- | --- |
+   | 0 | dispatch `round-<n>.patch`. If the dispatch returns no verdict, send the same file again |
+   | 3 | nothing changed in the listed paths since the base, and the script wrote no file. If you dispute a finding, send the dispute with the last patch that received a verdict |
+   | 2 | the script wrote no file. If the message says a path "did not match any files" and an earlier round you dispatched showed that path's deletion, drop the path from the list and run step 2 again. If no path is left, follow the row for 3. Otherwise stop and ask |
+
+   If a dispute depends on a caller or configuration outside the diff, choose the read mode for the next required review:
+
+   | If | Then |
+   | --- | --- |
+   | The checkout matches the patch, contains the disputed caller or configuration, and step 7 permits repository reads | Use repository-read mode under "The command". If the patch is uncommitted, verify the relevant files against that round's `.tree` before dispatch. |
+   | The checkout lacks the evidence, you cannot verify the match, or step 7 limits access | Use file mode. Supply verified, redacted excerpts or name the missing evidence. |
+
+   To compare one regular file's bytes, set `review_tree` to the tree ID from the round's `.tree` file, `review_path` to the repository-relative path and `review_copy` to a fresh temporary file outside the checkout. From the checkout root, run `git cat-file blob "$review_tree:$review_path" > "$review_copy" && cmp "$review_copy" "./$review_path"`. If either command fails, use the second row.
+
+   If file type or executable mode matters, compare the tree entry from `git --literal-pathspecs ls-tree "$review_tree" -- "$review_path"` with the checkout permissions from `ls -ld "./$review_path"`. For a regular file, Git records the owner's execute bit. If the type or that bit differs, or you cannot verify it, use the second row.
+
+   In your report to the user for this round, state what the reads settled or what remains unverified.
+
+   If you need a clarification, quote the finding and reuse the review file from the round that last assessed it. Ask only what the peer meant. Include that round's verdict line. The wrapper requires a verdict line at the start of the reply, so the peer can repeat it above the explanation. Reusing the file preserves the most recent assessed patch's `.tree` as the base for the next re-review. Count the reply under "Round table" in `~/.codex/AGENTS.md`.
+
+6. **Ask the reviewer to tag each finding INTRODUCED or PRE-EXISTING**, with the tag table from `~/.codex/AGENTS.md` (heading "Round table"). If the review file does not hold the plan's scope section, the user's requirement or the code before the change, inline the relevant text, so the reviewer can tell whether the system before the change has the same exposure.
+7. **Check what the peer will receive** before every dispatch. For either peer family, read the final prompt and review file, including deleted lines and pasted test output. Omit unrelated chat history. Redact credentials, secrets and unnecessary personal identifiers from the copies you send. In the prompt, tell the peer which evidence you redacted without revealing the value. If the change is uncommitted, retain the original patch and its `.tree` file locally for the next round. If repository reads would expose material beyond what the user's request or the applicable standing permissions authorize, use file mode with the relevant redacted excerpts. See "Standing permissions" in `~/.codex/AGENTS.md`.

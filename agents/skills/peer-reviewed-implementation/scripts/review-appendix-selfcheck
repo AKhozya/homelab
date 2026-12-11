@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Checks review-appendix against the live rules file and against broken copies of it.
+# Exit 0 every case passes; 1 a case failed; 2 the setup failed.
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+tool=$here/review-appendix
+live=$HOME/.codex/AGENTS.md
+work=$(mktemp -d "${TMPDIR:-/tmp}/review-appendix.XXXXXX") || exit 2
+trap 'rm -rf "$work"' EXIT
+failed=0
+ok() { printf 'ok   %s\n' "$1"; }
+bad() {
+  printf 'FAIL %s\n' "$1"
+  failed=1
+}
+# An empty fixture can pass a refusal case for the wrong reason. An unchanged one means the edit did not take effect.
+fixture() { # <name> <sed or awk program...>
+  local name=$1
+  shift
+  "$@" "$live" >"$work/$name" || exit 2
+  local rc=0
+  cmp -s "$live" "$work/$name" || rc=$?
+  # cmp exits 1 only if the files differ; 0 is an unchanged fixture and 2 a failed read.
+  if [[ ! -s $work/$name || $rc != 1 ]]; then
+    echo "setup: fixture $name is empty, unchanged or unreadable (cmp $rc)" >&2
+    exit 2
+  fi
+}
+expect_refusal() { # <label> <file>
+  local out rc
+  out=$("$tool" "$2" 2>/dev/null)
+  rc=$?
+  if [[ $rc == 2 && -z $out ]]; then ok "$1"; else bad "$1 (rc=$rc)"; fi
+}
+
+if ! out=$("$tool"); then
+  bad "live rules file (the tool failed)"
+  exit 1
+fi
+if grep -qx 'Flag each violation of these writing rules as a finding:' <<<"$out" &&
+  grep -q '^| If the finding | Tag |$' <<<"$out" &&
+  [[ $(grep -c '| INTRODUCED' <<<"$out") -ge 2 ]] &&
+  ! grep -q '^```' <<<"$out"; then
+  ok "live rules file"
+else bad "live rules file"; fi
+if ! grep -q 'per-sentence word cap' <<<"$out"; then ok "lens stops at its closing fence"; else bad "lens stops at its closing fence"; fi
+if ! grep -q 'If the PRE-EXISTING finding is' <<<"$out"; then ok "tag table stops at its last row"; else bad "tag table stops at its last row"; fi
+
+fixture no-lens.md sed 's/^### Writing lens for reviews$/### Lens/'
+expect_refusal "lens heading renamed" "$work/no-lens.md"
+fixture no-tags.md sed 's/^\*\*Ask the reviewer to tag each finding/**Tag each finding/'
+expect_refusal "tag anchor renamed" "$work/no-tags.md"
+expect_refusal "missing file" "$work/absent.md"
+
+# The lens loses its closing fence: the second ``` line after the lens heading.
+fixture open-lens.md awk '/^### Writing lens for reviews$/ { s = 1 } s && /^```/ && ++n == 2 { next } { print }'
+expect_refusal "lens without a closing fence" "$work/open-lens.md"
+# The same, with a ```bash block before the next heading: its opening fence must not close the lens.
+# shellcheck disable=SC2016 # the backticks are fence text for awk, not a command substitution
+fixture open-lens-bash.md awk '/^### Writing lens for reviews$/ { s = 1 } s && /^```/ && ++n == 2 { print "```bash"; print "echo later"; print "```"; next } { print }'
+expect_refusal "a later fenced block does not close the lens" "$work/open-lens-bash.md"
+
+# The tag table goes, the routing table after it stays.
+fixture no-tag-table.md awk '/^\*\*Ask the reviewer to tag each finding/ { s = 1; print; next } s == 1 && /^\|/ { next } s == 1 && /^[^|[:space:]]/ { s = 2 } { print }'
+expect_refusal "tag table removed, routing table kept" "$work/no-tag-table.md"
+
+# A lens line that starts with "#" is part of the block, not a heading, even if it repeats the anchor.
+fixture hash-in-lens.md awk '{ print } /^### Writing lens for reviews$/ { s = 1 } s && /^```text$/ { print "### Writing lens for reviews"; s = 0 }'
+if out=$("$tool" "$work/hash-in-lens.md") && grep -qx '### Writing lens for reviews' <<<"$out" &&
+  grep -q 'A condition starts with' <<<"$out"; then
+  ok "a lens line that starts with #"
+else bad "a lens line that starts with #"; fi
+
+# Only a blank line separates the tag table from the routing table: the output still stops at the first.
+fixture adjacent-tables.md awk '/^Verify each tag as you verify the finding/ { next } { print }'
+if out=$("$tool" "$work/adjacent-tables.md") && ! grep -q 'If the PRE-EXISTING finding is' <<<"$out"; then
+  ok "a blank line ends the tag table"
+else bad "a blank line ends the tag table"; fi
+
+exit "$failed"
