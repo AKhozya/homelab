@@ -86,7 +86,7 @@ The first plan is done when:
 | Secrets (SOPS) | `EXECUTOR_ENCRYPTION_KEY` (64 hex), `BETTER_AUTH_SECRET` (≥32 chars). Both in SOPS so a lost volume does not also lose the keys |
 | Other env | `BETTER_AUTH_URL=https://executor.h0melab.work`, `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
 | Owner guard | an init container runs the image's `/bin/sh` and stops the pod unless `/app/data/.owner-set` exists or the Deployment sets `ALLOW_NO_OWNER=true`. The owner writes `.owner-set` with `kubectl exec` after setup (section 2). A file the owner writes, not a database file, because a database exists from first start, before anyone owns it |
-| Owner readiness | a sidecar from a small pinned image with `wget`. Its readiness probe reads `http://127.0.0.1:4400/api/auth/self-host/config` and passes only on `"setup":false`. A pod without an owner is never Ready, so the Service has no endpoint for Traefik, Uptime Kuma or the VPC Service. This checks the database itself, so it also covers a database lost while `.owner-set` stays |
+| Owner readiness | a sidecar from a small pinned image with `wget`. Its readiness probe reads `http://127.0.0.1:4400/api/auth/self-host/config` and passes only on `"setup":false`. A pod whose database still needs initial setup is never Ready, so the Service has no endpoint for Traefik, Uptime Kuma or the VPC Service. This reads the database itself, so it also covers a database lost while `.owner-set` stays. It does not prove the owner can sign in: owner sign-in is the ownership check, and if the owner cannot sign in, the recovery is a rebuild (section 7) |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
 | Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
@@ -110,18 +110,25 @@ before it.
 | 4 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 5 | resource governance entry for `executor` | none |
 
-Owner setup, in step 2:
+Owner setup, in step 2. The pod is Running but not Ready until setup is done, because
+the readiness sidecar waits for an owner. So do not wait for Ready or for the rollout to
+finish. If setup takes longer, `DeploymentReplicasMismatch` fires after 10 minutes and
+`PodRunningNotReady` after 15; both are expected here.
 
-1. Run `kubectl port-forward` to the pod. Port-forward does not pass NetworkPolicy.
+1. When the Executor container is running, run `kubectl port-forward` to the pod.
+   Port-forward does not pass NetworkPolicy.
 2. Complete setup on `http://localhost:4400`, in a browser or with `curl`.
 3. Sign in with `curl` through the port-forward, with the header
    `Origin: https://executor.h0melab.work`, and check that it returns a session.
 4. Check that `/api/auth/self-host/config` returns `"setup": false` (evidence row 27).
 5. Write `/app/data/.owner-set` with `kubectl exec`.
 
-If someone else claimed the instance first, merge a PR that sets `replicas: 0`, wait until
-the pod is gone, delete the PVC's data, and merge a PR that sets `replicas: 1`. Then
-repeat the owner setup.
+If someone else claimed the instance first:
+
+1. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
+2. Delete the PVC's data.
+3. Merge a PR that sets `replicas: 1`.
+4. Repeat the owner setup.
 
 `BETTER_AUTH_URL` is the https origin from step 2 on. In spike 2, setup from
 `http://localhost:4400` returned 200 and its session could list the organization. A later
@@ -166,7 +173,7 @@ Traffic through a VPC Service does not pass Cloudflare Access. The spike reached
 | Item | Decision |
 | --- | --- |
 | VPC Service | One, `executor`, created by the owner with `wrangler vpc service create` (it is not in Git). `apps/executor/README.md` records its ID, tunnel, host and port, and the exact command |
-| Drift check | The monthly review reads the service with `wrangler vpc service get` and compares tunnel, host and port with the README. A difference fails the check |
+| Drift check | The monthly review reads the service with `wrangler vpc service get` and compares tunnel, host and port with the README, and confirms that the account has no VPC Network on this tunnel. A difference fails the check |
 | What a binding can reach | The VPC Service fixes its destination; a Worker bound to it reaches that host and port only. A VPC Network binding reaches everything cloudflared can reach |
 | Percy's deploy token | Connectivity Directory Bind, not Admin. Which services and networks Bind lets that token attach to is unverified (row 18); Percy's rollout must confirm it can attach only the `executor` service |
 
@@ -240,15 +247,18 @@ Rebuild:
    live `executor` NetworkPolicy has no ingress rule.
 2. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
 3. Make sure the PVC is empty: a new PVC, or the old data deleted.
-4. Merge a PR that sets `ALLOW_NO_OWNER=true` and `replicas: 1`. Wait for the pod.
+4. Merge a PR that sets `ALLOW_NO_OWNER=true` and `replicas: 1`. Wait until the Executor
+   container is running; the pod stays not Ready until setup.
 5. Do the owner setup of section 2, including `.owner-set`.
-6. Merge a PR that sets `ALLOW_NO_OWNER=false`. Wait until a new pod is Ready.
+6. Merge a PR that sets `ALLOW_NO_OWNER=false`. Wait until a new pod is Ready and the
+   `executor` Service's EndpointSlice lists it as ready.
 7. Merge a PR that restores the ingress rules. Wait for LAN sign-in.
 8. In the dashboard, deploy the apps from Git, enter the upstream keys, and recreate the
    groups, audiences and bot accounts as the README lists them.
-9. Sign in as each bot account and recreate its connection with the README's ID, tool
-   mode, tool list and approval mode. The connection URL `/mcp?connection=<id>` comes
-   from the ID, which the creator chooses (spike 2), so Percy's Worker keeps its URL.
+9. Sign in as each account the README lists, the owner included, and recreate its
+   connections with the README's ID, tool mode, tool list and approval mode. The
+   account chooses the connection ID, which sets its URL `/mcp?connection=<id>` (row
+   28), so the `mac` clients and Percy's Worker keep their URLs.
 10. Sign each client in again. Percy needs a new device sign-in (section 6). Check one
     call through each connection.
 
@@ -262,14 +272,19 @@ Upgrade, with the only copy of the volume:
 2. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
 3. On the node that holds the PVC, find its directory with the lookup in STEP 2 of the
    PVC restore in `docs/disaster-recovery/README.md`. Copy that directory.
-4. Merge the upgrade PR with `replicas: 1`. Through a port-forward, sign in as the owner
-   and make one tool call.
-5. If that fails, roll back: merge a PR that sets `replicas: 0`, wait until the pod is
-   gone, set the new directory aside, put the copy back, and merge a PR that pins the
-   old image with `replicas: 1`.
-6. Merge a PR that restores the ingress rules.
+4. Merge the upgrade PR with `replicas: 1`. Wait until the new pod is Ready and the
+   Service's EndpointSlice lists it as ready.
+5. Through a port-forward, call a read-only tool with a personal access token made for
+   this check. A token issues no OAuth grant, so no client's grant changes. Delete the
+   token after the check; the copy holds no trace of it.
+6. If step 4 or 5 fails, roll back:
+   1. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
+   2. On the node, set the new directory aside and put the copy back.
+   3. Merge a PR that pins the old image with `replicas: 1`. Wait until the pod is Ready
+      and the EndpointSlice lists it as ready.
+7. Merge a PR that restores the ingress rules.
 
-Once step 6 has merged, clients can change the authorization state, so the copy no
+Once step 7 has merged, clients can change the authorization state, so the copy no
 longer matches it. A rollback after that is a rebuild.
 
 Rebuild drill: in the first plan, and then with each quarterly DR drill, rebuild an
@@ -327,8 +342,8 @@ connection. Docs and source were read at upstream commit
 | 24 | The guard: an init container with the beta.84 image's `/bin/sh` can test for `/app/data/.owner-set` under the pod's security settings | 🟡 | spike 2 ran `/bin/sh -c` in the beta.84 image and wrote a file in `/app/data`. Not run as a Kubernetes init container |
 | 25 | Claude Code and Codex show the approval link for an `always()` tool and finish or fail the call after the owner's answer | ⚠️ | not run; row 22 used a script as the client |
 | 26 | An app's audience is a closed list | ✅ | spike 2: shared with `bots` only, the app's access record showed `canUse: false` for the owner; the owner's token call to `tools.shared.read` and an owner OAuth grant's call to `tools.shared.asks` each returned `UnknownTool`. After the owner's group joined the audience, the same grant's search listed the app's tools |
-| 27 | `/api/auth/self-host/config` returns `"setup":false` once an owner exists, and `"setup":true` on an empty or ownerless database, so the readiness sidecar can use it | 🟡 | source at HEAD: `setup` is true only while there is no user and no organization. Not called on beta.84 |
-| 28 | A connection's ID, and so its URL, is chosen by the account that creates it | ✅ | spike 2 created connection `ro` with `id: "ro"`; its grant's resource was `/mcp?connection=ro` |
+| 27 | `/api/auth/self-host/config` returns `"setup":true` until initial setup has created a user or an organization, and `"setup":false` after it, so the readiness sidecar can use it. It does not show that the owner can sign in | 🟡 | source at HEAD: `setup` is true only while there is no user and no organization. Not called on beta.84 |
+| 28 | The account that creates a connection chooses its ID, which sets its URL | ✅ | spike 2 created connection `ro` with `id: "ro"`; its grant's resource was `/mcp?connection=ro` |
 
 **Validate before build** (every item below ✅):
 
@@ -363,7 +378,7 @@ connection. Docs and source were read at upstream commit
 | --- | --- |
 | Uptime Kuma HTTP monitor on `/health` (alerts via VMAlert) | Executor down or not ready |
 | Percy's `invalid_grant` alert | Percy's grant revoked, expired or lost in a rebuild |
-| Monthly review VPC Service comparison (section 4) | VPC Service deleted, or its tunnel, host or port changed |
+| Monthly review VPC Service comparison (section 4) | VPC Service deleted, or its tunnel, host or port changed; a VPC Network on this tunnel |
 | Rebuild drill (first plan, then quarterly) | a rebuild that the README, Git and 1Password cannot complete |
 | Owner guard and owner readiness | Executor without an owner behind an ingress route, which would let anyone who reaches it claim it |
 
@@ -373,7 +388,8 @@ Not covered:
 - a caller in the `traefik`, `cloudflare-tunnel` or `uptime-kuma` namespace that dials
   the pod's IP directly, while the pod runs without an owner (database lost, `.owner-set`
   kept). Readiness guards only the Service. None of those components dials pod IPs
-  today; a VPC Network binding could, and none exists (section 4).
+  today. A VPC Network binding could; the monthly VPC check (section 4) confirms that the
+  account has none.
 
 ## Left to the builder
 
