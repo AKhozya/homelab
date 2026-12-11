@@ -86,6 +86,7 @@ The first plan is done when:
 | Secrets (SOPS) | `EXECUTOR_ENCRYPTION_KEY` (64 hex), `BETTER_AUTH_SECRET` (≥32 chars). Both in SOPS so a lost volume does not also lose the keys |
 | Other env | `BETTER_AUTH_URL=https://executor.h0melab.work`, `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
 | Owner guard | an init container runs the image's `/bin/sh` and stops the pod unless `/app/data/.owner-set` exists or the Deployment sets `ALLOW_NO_OWNER=true`. The owner writes `.owner-set` with `kubectl exec` after setup (section 2). A file the owner writes, not a database file, because a database exists from first start, before anyone owns it |
+| Owner readiness | a sidecar from a small pinned image with `wget`. Its readiness probe reads `http://127.0.0.1:4400/api/auth/self-host/config` and passes only on `"setup":false`. A pod without an owner is never Ready, so the Service has no endpoint for Traefik, Uptime Kuma or the VPC Service. This checks the database itself, so it also covers a database lost while `.owner-set` stays |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
 | Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
@@ -93,8 +94,10 @@ The first plan is done when:
 ### 2. Rollout order (author's call)
 
 If setup is incomplete, whoever reaches Executor first can become its owner, and
-Executor has no setup token. So every step below keeps one rule: **Executor never runs
-with an ingress rule in place while it has no owner.** Kyverno also denies a workload in
+Executor has no setup token. So every step below keeps one rule: **no route through an
+ingress rule reaches Executor while it has no owner.** Two layers hold it (section 1): the
+owner guard keeps the pod from starting without `.owner-set`, and the owner readiness
+sidecar keeps an ownerless pod out of the Service. Kyverno also denies a workload in
 a namespace whose NetworkPolicy does not exist yet, and Flux dry-runs a whole revision
 before it applies any object. So each step merges only after Flux has applied the step
 before it.
@@ -103,7 +106,7 @@ before it.
 | --- | --- | --- |
 | 1 | namespace, ServiceAccount, NetworkPolicy with egress rules and **no ingress rule** | Flux `apps` Ready on this revision |
 | 2 | Secret, PVC, Deployment with `ALLOW_NO_OWNER=true`, Service | the owner-setup steps below are done |
-| 3 | `ALLOW_NO_OWNER=false` | a new pod started after this revision and is Ready, so the guard found `.owner-set` |
+| 3 | `ALLOW_NO_OWNER=false` | a new pod started after this revision and is Ready, so the guard found `.owner-set` and the sidecar saw an owner |
 | 4 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
 | 5 | resource governance entry for `executor` | none |
 
@@ -116,7 +119,9 @@ Owner setup, in step 2:
 4. Check that `/api/auth/self-host/config` returns `"setup": false` (evidence row 27).
 5. Write `/app/data/.owner-set` with `kubectl exec`.
 
-If someone else claimed the instance first, delete the PVC's data and repeat step 2.
+If someone else claimed the instance first, merge a PR that sets `replicas: 0`, wait until
+the pod is gone, delete the PVC's data, and merge a PR that sets `replicas: 1`. Then
+repeat the owner setup.
 
 `BETTER_AUTH_URL` is the https origin from step 2 on. In spike 2, setup from
 `http://localhost:4400` returned 200 and its session could list the organization. A later
@@ -126,8 +131,9 @@ sign-in sent to `localhost:4400` with the https origin header returned 200 (evid
 
 After step 4, Git holds open ingress rules and `ALLOW_NO_OWNER=false`. If the volume ever
 lacks `.owner-set` (a cluster rebuilt from `main`, a lost PVC), the guard keeps the pod
-from starting, so nobody can claim it, and the Uptime Kuma monitor alerts. Recovery is
-the rebuild in section 7.
+from starting. If the database is lost but `.owner-set` stays, the pod starts but never
+becomes Ready. Either way nobody can claim it through a route, and the Uptime Kuma
+monitor alerts. Recovery is the rebuild in section 7.
 
 ### 3. Network paths
 
@@ -144,7 +150,7 @@ Every connection needs an egress rule on the caller and an ingress rule on Execu
 
 | Policy | Rule |
 | --- | --- |
-| `executor` ingress | from `traefik`, `cloudflare-tunnel` and `uptime-kuma` namespaces, TCP 4400 (step 3) |
+| `executor` ingress | from `traefik`, `cloudflare-tunnel` and `uptime-kuma` namespaces, TCP 4400 (step 4) |
 | `executor` egress | DNS via the shared component; TCP 443 to `0.0.0.0/0` except RFC 1918 (npm registry for app installs, upstream MCP servers, Executor catalog) |
 | `traefik` egress (`infrastructure/controllers/traefik/networkpolicy.yaml`) | add `executor` namespace, TCP 4400 |
 | `uptime-kuma` egress | add TCP 4400 to the app-probe rule |
@@ -221,8 +227,8 @@ rebuild needs lives outside the volume:
 | Data | Kept in |
 | --- | --- |
 | app sources (for example the Exa wrapper) | Git, `apps/executor/executor-apps/` |
-| connections with their tool lists and approval modes, app audiences, groups and their members, bot accounts | `apps/executor/README.md` |
-| upstream keys, the owner's password | 1Password |
+| connections with their IDs, owning account, tool mode, tool lists and approval modes; app audiences; groups and their members; bot accounts | `apps/executor/README.md` |
+| upstream keys; the passwords of the owner and of each bot account | 1Password |
 | `EXECUTOR_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET` | SOPS |
 
 What a rebuild loses: every client grant (each client signs in again) and each upstream
@@ -232,27 +238,39 @@ Rebuild:
 
 1. Merge a PR that removes Executor's ingress rules. Wait until Flux applied it and the
    live `executor` NetworkPolicy has no ingress rule.
-2. Make sure the PVC is empty: a new PVC, or the old data deleted.
-3. Merge a PR that sets `ALLOW_NO_OWNER=true`. Wait for the pod.
-4. Do the owner setup of section 2, including `.owner-set`.
-5. Merge a PR that sets `ALLOW_NO_OWNER=false`. Wait until a new pod is Ready.
-6. Merge a PR that restores the ingress rules. Wait for LAN sign-in.
-7. In the dashboard, deploy the apps from Git, enter the upstream keys, and recreate the
-   groups, audiences, bot accounts and connections as the README lists them.
-8. Sign each client in again. Percy needs a new device sign-in (section 6).
+2. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
+3. Make sure the PVC is empty: a new PVC, or the old data deleted.
+4. Merge a PR that sets `ALLOW_NO_OWNER=true` and `replicas: 1`. Wait for the pod.
+5. Do the owner setup of section 2, including `.owner-set`.
+6. Merge a PR that sets `ALLOW_NO_OWNER=false`. Wait until a new pod is Ready.
+7. Merge a PR that restores the ingress rules. Wait for LAN sign-in.
+8. In the dashboard, deploy the apps from Git, enter the upstream keys, and recreate the
+   groups, audiences and bot accounts as the README lists them.
+9. Sign in as each bot account and recreate its connection with the README's ID, tool
+   mode, tool list and approval mode. The connection URL `/mcp?connection=<id>` comes
+   from the ID, which the creator chooses (spike 2), so Percy's Worker keeps its URL.
+10. Sign each client in again. Percy needs a new device sign-in (section 6). Check one
+    call through each connection.
 
 On a cluster rebuilt from `main`, the pod does not start (section 2), so start at step 1.
 
-Upgrade copy, the only copy of the volume:
+Upgrade, with the only copy of the volume:
 
-1. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
-2. On the node that holds the PVC, copy its directory, found as STEP 2 of the PVC
-   restore in `docs/disaster-recovery/README.md` finds it.
-3. Merge the upgrade PR with `replicas: 1`.
+1. Merge a PR that removes Executor's ingress rules. Wait until the live NetworkPolicy
+   has no ingress rule. From here on no client can sign in, refresh or be revoked, so
+   the copy stays current.
+2. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
+3. On the node that holds the PVC, find its directory with the lookup in STEP 2 of the
+   PVC restore in `docs/disaster-recovery/README.md`. Copy that directory.
+4. Merge the upgrade PR with `replicas: 1`. Through a port-forward, sign in as the owner
+   and make one tool call.
+5. If that fails, roll back: merge a PR that sets `replicas: 0`, wait until the pod is
+   gone, set the new directory aside, put the copy back, and merge a PR that pins the
+   old image with `replicas: 1`.
+6. Merge a PR that restores the ingress rules.
 
-If the upgrade fails and no setting changed since the copy, roll back with the pod at 0
-replicas: set the new directory aside, put the copy back, and pin the old image in the
-same PR that restores `replicas: 1`. If a setting changed since the copy, rebuild instead.
+Once step 6 has merged, clients can change the authorization state, so the copy no
+longer matches it. A rollback after that is a rebuild.
 
 Rebuild drill: in the first plan, and then with each quarterly DR drill, rebuild an
 isolated instance from Git, the README and 1Password. Check one allowed call and one
@@ -309,7 +327,8 @@ connection. Docs and source were read at upstream commit
 | 24 | The guard: an init container with the beta.84 image's `/bin/sh` can test for `/app/data/.owner-set` under the pod's security settings | 🟡 | spike 2 ran `/bin/sh -c` in the beta.84 image and wrote a file in `/app/data`. Not run as a Kubernetes init container |
 | 25 | Claude Code and Codex show the approval link for an `always()` tool and finish or fail the call after the owner's answer | ⚠️ | not run; row 22 used a script as the client |
 | 26 | An app's audience is a closed list | ✅ | spike 2: shared with `bots` only, the app's access record showed `canUse: false` for the owner; the owner's token call to `tools.shared.read` and an owner OAuth grant's call to `tools.shared.asks` each returned `UnknownTool`. After the owner's group joined the audience, the same grant's search listed the app's tools |
-| 27 | `/api/auth/self-host/config` returns `"setup": false` once an owner exists | 🟡 | source at HEAD: `setup` is true only while there is no user and no organization. Not called on beta.84 |
+| 27 | `/api/auth/self-host/config` returns `"setup":false` once an owner exists, and `"setup":true` on an empty or ownerless database, so the readiness sidecar can use it | 🟡 | source at HEAD: `setup` is true only while there is no user and no organization. Not called on beta.84 |
+| 28 | A connection's ID, and so its URL, is chosen by the account that creates it | ✅ | spike 2 created connection `ro` with `id: "ro"`; its grant's resource was `/mcp?connection=ro` |
 
 **Validate before build** (every item below ✅):
 
@@ -346,13 +365,15 @@ connection. Docs and source were read at upstream commit
 | Percy's `invalid_grant` alert | Percy's grant revoked, expired or lost in a rebuild |
 | Monthly review VPC Service comparison (section 4) | VPC Service deleted, or its tunnel, host or port changed |
 | Rebuild drill (first plan, then quarterly) | a rebuild that the README, Git and 1Password cannot complete |
-| Owner guard | Executor starting without an owner while ingress rules exist, which would let anyone who reaches it claim it |
+| Owner guard and owner readiness | Executor without an owner behind an ingress route, which would let anyone who reaches it claim it |
 
 Not covered:
 
 - a broken upstream MCP server behind Executor. Executor reports that per call;
-- a database lost while `.owner-set` stays. The guard trusts the file, so Executor could
-  start without an owner. Step 2 of the rebuild empties the whole volume for this reason.
+- a caller in the `traefik`, `cloudflare-tunnel` or `uptime-kuma` namespace that dials
+  the pod's IP directly, while the pod runs without an owner (database lost, `.owner-set`
+  kept). Readiness guards only the Service. None of those components dials pod IPs
+  today; a VPC Network binding could, and none exists (section 4).
 
 ## Left to the builder
 
