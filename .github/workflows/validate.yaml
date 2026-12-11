@@ -114,6 +114,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The db_switchover step below compares HEAD with HEAD^1.
+          fetch-depth: 2
       - name: Offline tests for the node-maintenance scripts
         # The whole-script harness (node-maintenance/lib/tests/heal-harness) needs a privileged
         # local container and several minutes, so it runs on the workstation, not here.
@@ -125,6 +128,17 @@ jobs:
           bash node-maintenance/ansible/roles/nas_watch/tests/test-probe.sh
           bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh
           bash node-maintenance/ansible/tests/test-get-url-retry.sh
+      - name: db_switchover tests, if their files changed
+        # They take minutes, over this workflow's budget (operator decision 2026-12-01). If git cannot
+        # compare the commits, it exits non-zero and the tests run.
+        timeout-minutes: 20
+        run: |
+          role=node-maintenance/ansible/roles/db_switchover
+          if git diff --quiet HEAD^1 HEAD -- "$role" .github/workflows/validate.yaml; then
+            echo "skipped: no change to $role or validate.yaml"
+            exit 0
+          fi
+          KUBECONFIG=/nonexistent bash "$role/tests/run-parallel.sh" -j "$(nproc)"
       - name: Offline tests for the Cloudflare route sync
         run: python3 -m unittest discover -s infrastructure/configs/cloudflare/route-sync/tests -v
 

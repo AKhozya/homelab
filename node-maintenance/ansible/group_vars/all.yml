@@ -128,6 +128,8 @@ pacman_packages_base:
   - nvme-cli
   - openssh
   - pacman-contrib
+  # db-switchover.sh and maintenance-state.sh call perl; without this line it is only git's dependency.
+  - perl
   - reflector
   - rkhunter
   - rsync

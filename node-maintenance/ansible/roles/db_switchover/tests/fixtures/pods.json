@@ -1,0 +1,1479 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "metadata": {},
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "cnpg-operator-cloudnative-pg-6cc96fcc9d-2wtxq",
+        "namespace": "databases",
+        "uid": "c8893bfd-3c11-472f-aa92-dae529ab5d56",
+        "labels": {
+          "app.kubernetes.io/instance": "cnpg-operator",
+          "app.kubernetes.io/name": "cloudnative-pg",
+          "pod-template-hash": "6cc96fcc9d"
+        },
+        "creationTimestamp": "2026-11-29T13:31:50Z"
+      },
+      "spec": {
+        "nodeName": "gmk-k3s-control-plane"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.0.71",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "manager",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:31:52Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "cnpg-operator-cloudnative-pg-6cc96fcc9d-zq9tg",
+        "namespace": "databases",
+        "uid": "c635e736-a08c-4872-a2ae-a37baad81c91",
+        "labels": {
+          "app.kubernetes.io/instance": "cnpg-operator",
+          "app.kubernetes.io/name": "cloudnative-pg",
+          "pod-template-hash": "6cc96fcc9d"
+        },
+        "creationTimestamp": "2026-11-29T13:38:14Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.193",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "manager",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:38:14Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "couchdb-couchdb-0",
+        "namespace": "databases",
+        "uid": "fd931315-d016-4437-82ec-e3fa645add9e",
+        "labels": {
+          "app": "couchdb",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "couchdb-couchdb-64fc9d58f7",
+          "release": "couchdb",
+          "statefulset.kubernetes.io/pod-name": "couchdb-couchdb-0"
+        },
+        "creationTimestamp": "2026-11-29T13:38:14Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.96",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "couchdb",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:42Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "couchdb-couchdb-1",
+        "namespace": "databases",
+        "uid": "c3de4e67-6429-4346-bf2e-4574895101b7",
+        "labels": {
+          "app": "couchdb",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "couchdb-couchdb-64fc9d58f7",
+          "release": "couchdb",
+          "statefulset.kubernetes.io/pod-name": "couchdb-couchdb-1"
+        },
+        "creationTimestamp": "2026-11-29T13:31:41Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.170",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "couchdb",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:51Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-haproxy-0",
+        "namespace": "databases",
+        "uid": "4862b755-0a2f-4438-a0cc-d6f1adabf763",
+        "labels": {
+          "app.kubernetes.io/component": "proxy",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "haproxy",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "main-mysql-haproxy-6f99bcb4f7",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-haproxy-0"
+        },
+        "creationTimestamp": "2026-11-29T13:38:14Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.107",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "haproxy",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T14:10:32Z"
+              }
+            }
+          },
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T14:11:51Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-haproxy-1",
+        "namespace": "databases",
+        "uid": "77c4b33b-9f2e-452d-81fc-6e1e3270a278",
+        "labels": {
+          "app.kubernetes.io/component": "proxy",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "haproxy",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "main-mysql-haproxy-6f99bcb4f7",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-haproxy-1"
+        },
+        "creationTimestamp": "2026-11-29T13:31:41Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.183",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "haproxy",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T14:08:32Z"
+              }
+            }
+          },
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T14:08:33Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-mysql-0",
+        "namespace": "databases",
+        "uid": "71465405-66be-4a48-9e68-910211e96cf4",
+        "labels": {
+          "app.kubernetes.io/component": "database",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "mysql",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "main-mysql-mysql-6765bbf798",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-mysql-0"
+        },
+        "creationTimestamp": "2026-11-29T13:38:24Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.103",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "mysql",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:43Z"
+              }
+            }
+          },
+          {
+            "name": "pt-heartbeat",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:43Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-mysql-1",
+        "namespace": "databases",
+        "uid": "b71ed770-e8b2-4918-9338-f8c218870ade",
+        "labels": {
+          "app.kubernetes.io/component": "database",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "mysql",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "main-mysql-mysql-6765bbf798",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-mysql-1"
+        },
+        "creationTimestamp": "2026-11-29T13:31:44Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.172",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "mysql",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:51Z"
+              }
+            }
+          },
+          {
+            "name": "pt-heartbeat",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:52Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-orc-0",
+        "namespace": "databases",
+        "uid": "81a7c7d5-7f31-4655-9793-9e62c7f8c835",
+        "labels": {
+          "app.kubernetes.io/component": "orchestrator",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "orchestrator",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "main-mysql-orc-65dc585cc6",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-orc-0"
+        },
+        "creationTimestamp": "2026-11-29T15:17:02Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.134",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T15:17:04Z"
+              }
+            }
+          },
+          {
+            "name": "orchestrator",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T15:17:04Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-orc-1",
+        "namespace": "databases",
+        "uid": "641bc0b3-31c7-4982-864e-729a6db8d2a0",
+        "labels": {
+          "app.kubernetes.io/component": "orchestrator",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "orchestrator",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "main-mysql-orc-65dc585cc6",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-orc-1"
+        },
+        "creationTimestamp": "2026-11-29T15:16:13Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.218",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T15:16:17Z"
+              }
+            }
+          },
+          {
+            "name": "orchestrator",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T15:16:17Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-orc-2",
+        "namespace": "databases",
+        "uid": "68cff148-35f7-4cbb-8749-2e907d88ce47",
+        "labels": {
+          "app.kubernetes.io/component": "orchestrator",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "orchestrator",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "2",
+          "controller-revision-hash": "main-mysql-orc-65dc585cc6",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-orc-2"
+        },
+        "creationTimestamp": "2026-11-29T15:17:51Z"
+      },
+      "spec": {
+        "nodeName": "gmk-k3s-control-plane"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.0.82",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T15:17:55Z"
+              }
+            }
+          },
+          {
+            "name": "orchestrator",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T15:17:55Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-postgres-11",
+        "namespace": "databases",
+        "uid": "47af148a-55af-4d69-a453-fc1e394fa1c8",
+        "labels": {
+          "app.kubernetes.io/component": "database",
+          "app.kubernetes.io/instance": "main-postgres",
+          "app.kubernetes.io/managed-by": "cloudnative-pg",
+          "app.kubernetes.io/name": "postgresql",
+          "app.kubernetes.io/version": "18",
+          "cnpg.io/cluster": "main-postgres",
+          "cnpg.io/instanceName": "main-postgres-11",
+          "cnpg.io/instanceRole": "primary",
+          "cnpg.io/podRole": "instance",
+          "release": "kube-prometheus-stack",
+          "role": "primary"
+        },
+        "creationTimestamp": "2026-11-29T13:38:16Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.101",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "postgres",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:42Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-postgres-12",
+        "namespace": "databases",
+        "uid": "342e4575-ce66-458e-ba81-9a8debab433c",
+        "labels": {
+          "app.kubernetes.io/component": "database",
+          "app.kubernetes.io/instance": "main-postgres",
+          "app.kubernetes.io/managed-by": "cloudnative-pg",
+          "app.kubernetes.io/name": "postgresql",
+          "app.kubernetes.io/version": "18",
+          "cnpg.io/cluster": "main-postgres",
+          "cnpg.io/instanceName": "main-postgres-12",
+          "cnpg.io/instanceRole": "replica",
+          "cnpg.io/podRole": "instance",
+          "release": "kube-prometheus-stack",
+          "role": "replica"
+        },
+        "creationTimestamp": "2026-11-29T13:31:42Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.173",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "postgres",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T16:29:24Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-postgres-rw-pooler-574bc4594b-nqdgm",
+        "namespace": "databases",
+        "uid": "ce1c6b0e-6d9d-4f92-898f-0b2044725979",
+        "labels": {
+          "app": "pgbouncer",
+          "app.kubernetes.io/component": "pooler",
+          "app.kubernetes.io/instance": "main-postgres",
+          "app.kubernetes.io/managed-by": "cloudnative-pg",
+          "app.kubernetes.io/name": "postgresql",
+          "cluster": "main-postgres",
+          "cnpg.io/cluster": "main-postgres",
+          "cnpg.io/podRole": "pooler",
+          "cnpg.io/poolerName": "main-postgres-rw-pooler",
+          "pod-template-hash": "574bc4594b"
+        },
+        "creationTimestamp": "2026-11-29T13:38:15Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.106",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "pgbouncer",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:42Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-postgres-rw-pooler-574bc4594b-t4sbz",
+        "namespace": "databases",
+        "uid": "4588b8dc-d27b-4c5b-a6a9-97ee04864f18",
+        "labels": {
+          "app": "pgbouncer",
+          "app.kubernetes.io/component": "pooler",
+          "app.kubernetes.io/instance": "main-postgres",
+          "app.kubernetes.io/managed-by": "cloudnative-pg",
+          "app.kubernetes.io/name": "postgresql",
+          "cluster": "main-postgres",
+          "cnpg.io/cluster": "main-postgres",
+          "cnpg.io/podRole": "pooler",
+          "cnpg.io/poolerName": "main-postgres-rw-pooler",
+          "pod-template-hash": "574bc4594b"
+        },
+        "creationTimestamp": "2026-11-29T13:31:51Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.167",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "pgbouncer",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:51Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "mysql-exporter-6fb4656c5c-jzcgl",
+        "namespace": "databases",
+        "uid": "fd6253a6-3657-48e4-bce1-0403acd31fb8",
+        "labels": {
+          "app": "mysql-exporter",
+          "pod-template-hash": "6fb4656c5c"
+        },
+        "creationTimestamp": "2026-11-29T13:38:23Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.205",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "exporter",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:38:24Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "mysql-replica-exporter-685f8fcd87-vkjmw",
+        "namespace": "databases",
+        "uid": "e6973a62-375d-4653-b113-4a819a790ae8",
+        "labels": {
+          "app": "mysql-replica-exporter",
+          "pod-template-hash": "685f8fcd87"
+        },
+        "creationTimestamp": "2026-11-29T13:38:24Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.206",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "exporter",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:38:24Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-operator-84d6d6f95c-nbhpd",
+        "namespace": "databases",
+        "uid": "8a147d8b-8ba1-4c72-b9a2-f66ad40ad9be",
+        "labels": {
+          "app.kubernetes.io/name": "redis-operator",
+          "name": "redis-operator",
+          "pod-template-hash": "84d6d6f95c"
+        },
+        "creationTimestamp": "2026-11-29T13:38:15Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.196",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "redis-operator",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:38:16Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-replication-0",
+        "namespace": "databases",
+        "uid": "e056510e-6200-4a38-a4d4-e8b6c8627624",
+        "labels": {
+          "app": "redis-replication",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "redis-replication-5db9ccf87d",
+          "kustomize.toolkit.fluxcd.io/name": "infrastructure-configs",
+          "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
+          "redis-role": "slave",
+          "redis_setup_type": "replication",
+          "role": "replication",
+          "statefulset.kubernetes.io/pod-name": "redis-replication-0"
+        },
+        "creationTimestamp": "2026-11-29T13:38:14Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.91",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "redis-exporter",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:41Z"
+              }
+            }
+          },
+          {
+            "name": "redis-replication",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:41Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-replication-1",
+        "namespace": "databases",
+        "uid": "5060196e-fbfb-4963-84e3-efb1b26eb7eb",
+        "labels": {
+          "app": "redis-replication",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "redis-replication-5db9ccf87d",
+          "kustomize.toolkit.fluxcd.io/name": "infrastructure-configs",
+          "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
+          "redis-role": "master",
+          "redis_setup_type": "replication",
+          "role": "replication",
+          "statefulset.kubernetes.io/pod-name": "redis-replication-1"
+        },
+        "creationTimestamp": "2026-11-29T13:31:41Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.171",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "redis-exporter",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:51Z"
+              }
+            }
+          },
+          {
+            "name": "redis-replication",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:51Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-sentinel-sentinel-0",
+        "namespace": "databases",
+        "uid": "8c6c9983-d8c6-471e-924d-1fb348dc37b5",
+        "labels": {
+          "app": "redis-sentinel-sentinel",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "redis-sentinel-sentinel-555d4db6f8",
+          "kustomize.toolkit.fluxcd.io/name": "infrastructure-configs",
+          "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
+          "redis_setup_type": "sentinel",
+          "role": "sentinel",
+          "statefulset.kubernetes.io/pod-name": "redis-sentinel-sentinel-0"
+        },
+        "creationTimestamp": "2026-11-29T13:24:57Z"
+      },
+      "spec": {
+        "nodeName": "gmk-k3s-control-plane"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.0.66",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "redis-sentinel-sentinel",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:26:05Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-sentinel-sentinel-1",
+        "namespace": "databases",
+        "uid": "dcc2f3b1-94dc-471d-81b8-0c70e7bb2620",
+        "labels": {
+          "app": "redis-sentinel-sentinel",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "redis-sentinel-sentinel-555d4db6f8",
+          "kustomize.toolkit.fluxcd.io/name": "infrastructure-configs",
+          "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
+          "redis_setup_type": "sentinel",
+          "role": "sentinel",
+          "statefulset.kubernetes.io/pod-name": "redis-sentinel-sentinel-1"
+        },
+        "creationTimestamp": "2026-11-29T13:31:51Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.165",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "redis-sentinel-sentinel",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:50Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-sentinel-sentinel-2",
+        "namespace": "databases",
+        "uid": "a07a7cc3-c787-45c6-95b8-c3dffd1d55a6",
+        "labels": {
+          "app": "redis-sentinel-sentinel",
+          "apps.kubernetes.io/pod-index": "2",
+          "controller-revision-hash": "redis-sentinel-sentinel-555d4db6f8",
+          "kustomize.toolkit.fluxcd.io/name": "infrastructure-configs",
+          "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
+          "redis_setup_type": "sentinel",
+          "role": "sentinel",
+          "statefulset.kubernetes.io/pod-name": "redis-sentinel-sentinel-2"
+        },
+        "creationTimestamp": "2026-11-29T13:38:14Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.88",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "redis-sentinel-sentinel",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:40:41Z"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

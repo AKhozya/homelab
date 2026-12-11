@@ -63,4 +63,4 @@ mysql-exporter is `homelab-standard` — not data plane, preempts safely.
 - CouchDB / Redis CRs: operator rolling-update on apply
 - Pooler: `deploymentStrategy: RollingUpdate` auto-handles
 
-**DB primary node-pinning** (best-effort, manual): target = W1 (more performant); use [`db-primary-pin`](../../agents/skills/db-primary-pin/SKILL.md) (`kubectl cnpg promote` / orchestrator graceful takeover). Redis master is NOT pinnable — operator repairs topology itself.
+**DB primary node-pinning** (best-effort, manual): target = W1 (more performant); use [`db-primary-pin`](../../agents/skills/db-primary-pin/SKILL.md) (`kubectl cnpg promote` / orchestrator graceful takeover). A MySQL takeover can also come from `db-switchover.sh mysql-move` on the CP ([node-maintenance README](../../node-maintenance/README.md#database-switchover-db-switchoversh)), run by hand. Redis master is NOT pinnable — operator repairs topology itself.

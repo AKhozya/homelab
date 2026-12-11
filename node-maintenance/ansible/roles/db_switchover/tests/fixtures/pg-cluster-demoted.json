@@ -1,0 +1,42 @@
+{
+  "apiVersion": "postgresql.cnpg.io/v1",
+  "kind": "Cluster",
+  "metadata": {
+    "name": "main-postgres",
+    "namespace": "databases"
+  },
+  "status": {
+    "phase": "Switchover in progress",
+    "currentPrimary": "main-postgres-12",
+    "targetPrimary": "main-postgres-11",
+    "readyInstances": 1,
+    "instances": 2,
+    "instanceNames": [
+      "main-postgres-11",
+      "main-postgres-12"
+    ],
+    "instancesStatus": {
+      "healthy": [
+        "main-postgres-11"
+      ],
+      "replicating": [
+        "main-postgres-12"
+      ]
+    },
+    "instancesReportedState": {
+      "main-postgres-11": {
+        "ip": "10.42.2.35",
+        "isPrimary": false,
+        "timeLineID": 232
+      },
+      "main-postgres-12": {
+        "ip": "10.42.1.183",
+        "isPrimary": true,
+        "timeLineID": 232
+      }
+    },
+    "timelineID": 232,
+    "currentPrimaryTimestamp": "2026-12-05T04:46:12.182432Z",
+    "targetPrimaryTimestamp": "2026-12-07T15:12:20.590594Z"
+  }
+}

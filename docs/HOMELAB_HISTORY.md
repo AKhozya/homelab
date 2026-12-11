@@ -18,6 +18,10 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-11 — `db_switchover` role added
+
+The role installs [`db-switchover.sh`](../node-maintenance/README.md#database-switchover-db-switchoversh) on the CP. The script can move the MySQL primary off a worker before a reboot and check that Postgres is ready. Nothing calls `mysql-move` automatically yet. The script needs `perl`, so `pacman_packages_base` now lists it.
+
 ### 2026-12-11 — no NIC link drops for nine days after a cable change
 
 The likely cause of the drops since 28 November is one Ethernet cable. The test does not rule out a loose plug, because a cable change also reseats both ends.
