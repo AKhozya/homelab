@@ -20,47 +20,51 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | Goal | One Executor instance in the cluster holds the shared MCP servers and their keys |
 | Goal | Claude Code and Codex on the Mac use it over the LAN |
 | Goal | Percy uses it from Cloudflare without a public Executor hostname |
-| Goal | Each bot sees only the tools chosen for it, and the bot never holds an upstream key |
+| Goal | Each agent sees only the tools chosen for it, per MCP server, and no agent holds an upstream key |
 | Non-goal | Moving servers that must run on the Mac (mirroir, the Codex `node_repl`) |
 | Non-goal | Moving the claude.ai connectors (Slack, Gmail, Drive, Calendar, Docs); claude.ai manages them |
 | Non-goal | High availability. One replica; PGlite allows no more |
 | Anti-goal | A public Executor hostname, even behind Cloudflare Access |
-| Anti-goal | Any bot or sandbox that holds a long-lived Executor token or an upstream API key |
+| Anti-goal | A sandbox that holds anything but a per-turn credential. Only Percy's Worker, a trusted service, keeps an Executor token |
 
 ## Constraints
 
 | Constraint | Source |
 | --- | --- |
-| GitOps only; image pinned; NetworkPolicy for every ingress; Kyverno resource limits; `readOnlyRootFilesystem` | `AGENTS.md` hard invariants |
-| The homelab repo is public. Keep Percy internals at interface level here | `gh repo view`; owner chose this repo, 2026-12-11 |
+| GitOps only; image pinned; NetworkPolicy for every ingress; Kyverno policies (resource limits, seccomp, no privilege escalation, non-root); `readOnlyRootFilesystem` | `AGENTS.md` hard invariants |
+| The homelab repo is public. This doc names Percy's interface only; Percy's file paths, storage and scheduling go in Percy's plan | `gh repo view`; owner chose this repo, 2026-12-11 |
 | The Mac stays on the home network, so LAN-only access is enough for it | owner, 2026-12-11 |
 | Stay on Executor v2 beta, not 1.6.x | owner, 2026-12-11 |
-| Percy's code lives in its own repo, which another session owns. This doc gives the interface; Percy's plan is written there | owner's repo rules |
-| Executor stores everything in PGlite under `/app/data`; no external Postgres option | Executor self-host docs |
+| Percy's code lives in its own repo, which another session owns | owner's repo rules |
+| Executor stores everything in PGlite under `/app/data`; no external Postgres option. Its docs say to back up `/app/data` with the container stopped or from an atomic snapshot | Executor self-host docs |
 
 ## Approaches
 
 | Approach | How Percy reaches Executor | Trade-off |
 | --- | --- | --- |
 | A. Public hostname behind Cloudflare Access (service token) | sandbox → `executor.<domain>` → tunnel | Simple. But Executor's login, OAuth and MCP endpoints face the internet, guarded only by Access; a leaked service token plus an Executor token opens it |
-| **B. Private: Workers VPC (picked)** | sandbox → Percy Worker `/sandbox/mcp/<turn>` → VPC Service binding → homelab tunnel → Executor Service | No public hostname. The Worker holds the Executor tokens; the sandbox holds only a per-turn key. Depends on Workers VPC, in open beta since 2025-11-05 |
+| **B. Private: Workers VPC (picked)** | sandbox → Percy Worker MCP route → VPC Service binding → homelab tunnel → Executor Service | No public hostname. The Worker holds the Executor tokens; the sandbox holds only a per-turn credential. Depends on Workers VPC, in open beta since 2025-11-05 |
 | C. Run Executor in Cloudflare (Executor Cloud) | direct | Not self-hosted; the owner asked for the homelab |
 
-The owner picked B on 2026-12-11, with A as the fallback if Workers VPC breaks. The
+The owner picked B on 2026-12-11. If Workers VPC stops working, Percy runs without
+Executor tools (section 5); moving to A would need a new decision by the owner. The
 comparison page is <https://claude.ai/artifact/5LiGVAH8pgUDQUnYw8quQN>.
 
 ## Scope of the first plan (author's call)
 
 | In the first plan (homelab repo) | Later, each with its own plan |
 | --- | --- |
-| Executor deployed, backed up, monitored | Percy's code change (Percy's repo) |
+| Executor deployed, backed up, monitored | Percy's code change, Percy's production grant, and the Bind-permission check (Percy's repo) |
 | The owner account; the Exa app from Git | Phase 2 server moves |
-| Claude Code and Codex on the Mac **added** to Executor, beside their current servers | Removing any local server from the Mac, with the dotfiles edits it needs (`CLAUDE.md`, `tools.md`, `settings.json`) |
-| Executor side for Percy: `percy` account, `bots` group, scoped connection, Exa shared to the group, first device sign-in, VPC Service | Otto |
+| Claude Code and Codex on the Mac added to Executor, beside their current servers | Removing any local server from the Mac, with the edits it needs (section 7) |
+| Executor side for Percy: `percy` account, `bots` group, scoped connection, Exa shared to the group, VPC Service; a check with a disposable bot grant, revoked afterwards | Otto |
 
-Done for the first plan: Executor runs, survives a restore drill, and both Mac clients
-call an Exa tool through it. Validation items 13 and 18 move to Percy's plan, because
-they need Percy's deploy token.
+The first plan is done when:
+
+- Executor runs, and a restore drill into an isolated instance passes (section 6);
+- Claude Code and Codex both call an Exa tool through the `mac` connection;
+- a disposable grant on the `percy` connection can call the allowed tools and is refused
+  the others.
 
 ## Design
 
@@ -70,111 +74,138 @@ they need Percy's deploy token.
 | --- | --- |
 | Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84` |
 | Why beta.84 | Latest is beta.87. Upstream issue #2666 (per-app tools fail in Claude Code) is open on .87. beta.84 has no per-app tool mode, so the bug cannot occur; .85–.87 notes list only small fixes |
-| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; back up `/app/data` first |
-| Namespace | `executor`, files in `apps/executor/` per `app-scaffold`. New namespace: two-commit bootstrap (app first, resource governance second) |
+| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod backup first (section 6) |
+| Namespace | `executor`, files in `apps/executor/` per `app-scaffold` |
 | Replicas | 1, strategy `Recreate` (PGlite holds a file lock) |
-| Pod security | `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`, `runAsNonRoot`, drop all capabilities, `readOnlyRootFilesystem: true` |
+| Pod security | pod: `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`, `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault`. Container: `allowPrivilegeEscalation: false`, drop all capabilities, `readOnlyRootFilesystem: true` |
 | Writable paths | PVC at `/app/data`; emptyDir at `/app/motel-data` and `/tmp` |
-| Storage | `local-path` PVC, `prune: disabled` annotation, pod pinned to `worker-node` so the nightly PVC backup finds it |
+| Storage | `local-path` PVC `executor-data`, `prune: disabled` annotation, pod pinned to `worker-node` so the nightly PVC backup finds it |
 | Secrets (SOPS) | `EXECUTOR_ENCRYPTION_KEY` (64 hex), `BETTER_AUTH_SECRET` (≥32 chars). Both in SOPS so a lost volume does not also lose the keys |
 | Other env | `BETTER_AUTH_URL=https://executor.h0melab.work`, `EXECUTOR_NO_UPDATE_CHECK=1`, `DO_NOT_TRACK=1`. `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH` stays `false` (default) |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
 | Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
-| First-run setup | Until setup, whoever opens the URL first becomes owner. So the first commit ships no Ingress; the owner runs `kubectl port-forward` to the Service, sets up the owner account at `http://localhost:4400` with `BETTER_AUTH_URL` still the final https origin, and a second commit adds the Ingress (author's call) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
 
-### 2. Network paths
+### 2. Rollout order (author's call)
+
+Until first-run setup, whoever reaches Executor first becomes its owner. Kyverno also
+denies a workload in a namespace whose NetworkPolicy does not exist yet, and Flux
+dry-runs a whole revision before it applies any object. So each step below merges only
+after Flux has applied the step before it:
+
+| Step | Ships | Gate before the next step |
+| --- | --- | --- |
+| 1 | namespace, ServiceAccount, NetworkPolicy with egress rules and **no ingress rule** | Flux `apps` Ready on this revision |
+| 2 | Secret, PVC, Deployment, Service | pod Ready. The owner runs `kubectl port-forward` to the pod; port-forward does not pass NetworkPolicy. The owner completes setup and signs in a second time |
+| 3 | ingress rules (Traefik, Uptime Kuma, cloudflared), Ingress, Certificate, the Traefik, Uptime Kuma and cloudflared egress rules | LAN sign-in works for both Mac clients |
+| 4 | resource governance entry for `executor` | none |
+
+Step 2 runs setup at `http://localhost:4400` while `BETTER_AUTH_URL` names the final https
+origin. If that origin pair fails (evidence row 23), set `BETTER_AUTH_URL` to
+`http://localhost:4400` for step 2 only and change it back in step 3. If someone else
+claimed the instance first, delete the PVC's data and repeat step 2.
+
+A rebuild or a restore follows the same order: no ingress rule until the owner has
+signed in and checked the instance (section 6).
+
+### 3. Network paths
 
 | Path | Route | Auth |
 | --- | --- | --- |
 | Mac (Claude Code, Codex) | `executor.h0melab.work` → Blocky → Traefik Ingress → Service `executor:4400` | MCP OAuth (dynamic client registration + PKCE), signed in once per client |
 | Owner's browser (dashboard, provider OAuth callbacks) | same Ingress | Executor session |
 | Percy | Worker → VPC Service → homelab tunnel → `executor.executor.svc.cluster.local:4400` (http) | bearer access token held by the Worker |
+| Uptime Kuma | Service `executor:4400/health` | none |
 
-There is no tunnel hostname row for Executor in `cloudflared-config-secret.yaml`. A VPC
-Service needs none.
+A VPC Service needs no tunnel hostname, so `cloudflared-config-secret.yaml` gets no row.
 
-NetworkPolicy changes:
+Every connection needs an egress rule on the caller and an ingress rule on Executor:
 
 | Policy | Rule |
 | --- | --- |
-| `executor` ingress | from `traefik`, `cloudflare-tunnel` and `uptime-kuma` namespaces, TCP 4400 |
+| `executor` ingress | from `traefik`, `cloudflare-tunnel` and `uptime-kuma` namespaces, TCP 4400 (step 3) |
 | `executor` egress | DNS via the shared component; TCP 443 to `0.0.0.0/0` except RFC 1918 (npm registry for app installs, upstream MCP servers, Executor catalog) |
+| `traefik` egress (`infrastructure/controllers/traefik/networkpolicy.yaml`) | add `executor` namespace, TCP 4400 |
+| `uptime-kuma` egress | add TCP 4400 to the app-probe rule |
 | `cloudflare-tunnel` egress | add `executor` namespace, TCP 4400 |
 
-**The cloudflared egress policy decides what a VPC Service can reach.** A VPC Service
-or a VPC Network binding can reach any address cloudflared can reach, and that traffic
-does not pass Cloudflare Access. The spike reached n8n's `/healthz` this way. This
-exposure exists today for every origin in that policy (PRE-EXISTING); this design adds
-one more origin and does not widen it further.
+**The cloudflared egress policy limits what any VPC Service on this tunnel can reach.**
+Traffic through a VPC Service does not pass Cloudflare Access. The spike reached n8n's
+`/healthz` this way. This exposure exists today for every origin in that policy
+(PRE-EXISTING); this design adds one more origin.
 
-### 3. Who can create and bind the VPC Service
+### 4. VPC Service ownership
 
 | Item | Decision |
 | --- | --- |
-| VPC Service | One, `executor`, created by the owner with `wrangler vpc service create` (it is not in Git). The plan records its ID and the exact command in `apps/executor/README.md` |
-| Drift check | The plan adds a read-only check (`wrangler vpc service list`) to the monthly review |
-| Percy's deploy token | Needs the Connectivity Directory **Bind** permission, not Admin. Admin could create a VPC Network binding to the whole tunnel |
+| VPC Service | One, `executor`, created by the owner with `wrangler vpc service create` (it is not in Git). `apps/executor/README.md` records its ID, tunnel, host and port, and the exact command |
+| Drift check | The monthly review reads the service with `wrangler vpc service get` and compares tunnel, host and port with the README. A difference fails the check |
+| What a binding can reach | The VPC Service fixes its destination; a Worker bound to it reaches that host and port only. A VPC Network binding reaches everything cloudflared can reach |
+| Percy's deploy token | Connectivity Directory Bind, not Admin. Which services and networks Bind lets that token attach to is unverified (row 18); Percy's rollout must confirm it can attach only the `executor` service |
 
-### 4. Identities and scopes in Executor
+### 5. Identities and scopes in Executor
 
-| Principal | Account | Connection | Tools |
+| Principal | Account | Connection | Approval mode |
 | --- | --- | --- | --- |
-| Owner on the Mac | owner | scoped connection `mac` (owner's choice, 2026-12-11), approval mode `browser` | per app, as below |
-| Percy | member account `percy` (bot) in group `bots` | scoped connection `percy`, tool mode `optimized` | only the tools picked for Percy |
-| Otto (later) | its own member account | its own connection | its own list |
+| Owner on the Mac (Claude Code and Codex, both as the owner) | owner | scoped connection `mac` (owner's choice, 2026-12-11) | `browser` |
+| Percy | member account `percy` (bot) in group `bots` | scoped connection `percy`, tool mode `optimized` | `automatic` |
+| Otto (later) | its own member account | its own connection | `automatic` |
 
-Access is set per agent and per MCP server: each agent has its own connection, and the
-connection limits each app (one wrapped MCP server) in one of three ways: all tools, only tools marked
-read-only, or a named list. A wrapped MCP server marks its own tools read-only
-(`readOnlyHint`), so for a server you do not control, use a named list or override the
-marks with `mcpRouter`'s `kinds` map. A tool that must ask first, or must never run, is
-set in the app's code with `withApprovals` (`always()` or `"denied"`); the spike proved
-both. App code applies to every caller, so a per-agent difference comes only from the
-connection's tool list. The `mac` connection's approval mode `browser` lets Executor ask
-the owner in the browser.
+Each agent's connection limits each app (one wrapped MCP server) in one of three ways:
 
-Rules:
+| Limit | Use it when |
+| --- | --- |
+| all tools | the agent may use everything the server offers |
+| only tools marked read-only | the server's own `readOnlyHint` marks are trusted, or the app overrides them with `mcpRouter`'s `kinds` map |
+| a named list | the server is not yours, or the agent needs a few tools only |
 
-- Each bot gets its own account and its own connection. A new grant for the same user,
-  URL and client revokes an older grant unused in the last hour, so bots must not share.
-- Approval prompts do not work for bots: an approval needs the bot's browser session.
-  A bot's connection lists only tools that need no approval and leaves out destructive
-  ones.
-- Upstream keys are app-level accounts in Executor. Every caller of the app uses the key;
-  no caller can read it.
+The app's code sets which tools ask first (`withApprovals` with `always()`) or never run
+(`"denied"`). The spike ran both. App code applies to every caller, so a difference
+between agents comes only from the connection's tool list. The owner records the
+intended tool list of each connection in `apps/executor/README.md`.
 
-### 5. Percy's interface
+| Rule | Reason |
+| --- | --- |
+| Each bot gets its own account and connection | a new grant for the same user, URL and client revokes an older grant unused in the last hour |
+| A bot's connection lists only tools that need no approval, and no destructive tool | an approval needs the bot's browser session |
+| Upstream keys are app-level accounts | every caller of the app uses the key through Executor. No app is shared with `bots` until evidence row 14 passes |
 
-Detail belongs in Percy's own repo. The interface:
+### 6. Percy's interface
 
 | Part | Decision |
 | --- | --- |
-| Sandbox → Worker | `POST /sandbox/mcp/<turnId>`, outside Cloudflare Access like the other `/sandbox/*` doors |
-| Sandbox credential | a per-turn signed token with a new purpose `mcp`, in a header. It expires with the turn (45 min limit). The turn ID is in the path because MCP bodies carry no turn ID |
-| Claude in the sandbox | `--mcp-config` with one server `executor` pointing at that URL and header. Exa's `EXA_API_KEY` leaves the sandbox once Exa moves |
-| Worker → Executor | strip `host`, `origin`, `cookie`, `authorization` and forwarding headers; set `Authorization: Bearer <access token>`; stream the body back |
-| Token store | Executor refresh and access tokens in Percy's storage, encrypted with a Worker secret |
-| Refresh | when the access token has less than 10 minutes left; and a daily cron refresh so an idle Percy never passes the 30-day refresh window |
+| Sandbox → Worker | a Worker route for MCP that carries the turn ID in its path, outside Cloudflare Access like Percy's other sandbox routes |
+| Sandbox credential | a per-turn signed credential with its own purpose (`mcp`). The Worker forwards a request only if the credential is valid, its turn matches the path's turn, and that turn is still running |
+| Worker → Executor | the Worker drops the sandbox credential and the `host`, `origin`, `cookie`, `authorization` and forwarding headers. It sends the request to the fixed `percy` connection URL with `Authorization: Bearer <access token>` and streams the reply back |
+| Token custody | only the Worker keeps the Executor refresh and access tokens, encrypted at rest |
+| Refresh | if the access token has less than 10 minutes left; and at least once a day, so an idle Percy never passes the 30-day refresh window |
 | Concurrent refresh | safe: replaying the old refresh token within one hour returns the same new tokens |
-| On `invalid_grant` | do not retry. Alert the owner in Slack, run the turn without Executor tools, and wait for a new device sign-in |
-| First grant | the owner runs a one-off device sign-in as the `percy` account and stores the result through an admin path the Percy plan defines |
+| Executor unreachable or slow | the Worker gives up after a bounded time, keeps the grant, and the turn continues without Executor tools |
+| `invalid_grant` | the Worker does not retry, alerts the owner in Slack, and the turn continues without Executor tools until a new device sign-in |
+| Production grant | issued by a device sign-in as `percy` once the Worker can receive and store it (Percy's plan) |
 
-### 6. Backup and restore
+### 7. Backup and restore (author's call)
+
+Executor's docs ask for a backup taken while Executor is stopped, or from an atomic
+snapshot. `local-path` has no snapshots, and the shared nightly job copies files while
+pods run. So the nightly archive is a convenience copy only. The recovery guarantee is
+the rebuild path.
 
 | Item | Decision |
 | --- | --- |
-| Nightly | add `executor/executor-data` to `CRITICAL_PVCS` in `pvc-backup-cronjob.yaml`; raise `PVC_EXPECTED` in `backup-replication/cronjob.yaml` from 14 to 15 |
-| Consistency | the job takes a hot `tar` while Executor runs. One spike sample restored cleanly; it is not proof |
-| App sources | the source of every custom Executor app (for example the Exa wrapper) lives in Git under `apps/executor/executor-apps/`, so the instance can be rebuilt without a backup |
-| Restore effect | refresh tokens rotate. A restored database does not know the refresh token Percy holds, so Percy gets `invalid_grant` and alerts. The DR runbook adds: redo Percy's device sign-in. Mac clients sign in again through `/mcp` or `codex mcp login` |
-| Rebuild without a backup | deploy, set up the owner, redeploy apps from Git, re-enter upstream keys, recreate bot accounts and connections, re-grant |
+| Nightly | add `executor/executor-data/*executor-data*` to `CRITICAL_PVCS` in `pvc-backup-cronjob.yaml` (three fields: namespace, PVC, source pattern) and raise `PVC_EXPECTED` in `backup-replication/cronjob.yaml` from 14 to 15 in the same commit. Merge it after the PVC exists, and between the 03:30 UTC replication run and the next 03:10 UTC backup run |
+| Consistency | a hot `tar` of PGlite files may not restore. One spike sample did; that is not proof |
+| Before upgrades | scale the Deployment to 0 through Git, copy `/app/data`, scale back. This is the only consistent copy |
+| App sources | the source of every custom Executor app (for example the Exa wrapper) lives in Git under `apps/executor/executor-apps/` |
+| Rebuild (the guarantee) | follow section 2 on an empty PVC; redeploy apps from Git; re-enter upstream keys from 1Password; recreate bot accounts and connections from the README; re-grant every client |
+| Restore from an archive | follow section 2: no ingress rule until checked. Compare accounts, connections and tool lists with the README. Revoke every grant, then re-grant each client. A restored database can hold grants or wider tool lists that were revoked after the backup, so no old grant survives a restore |
+| Drill | monthly, restore the latest archive into an isolated instance and check one account, one scoped connection and one Exa call. If it fails, record it and rely on the rebuild path |
 
-### 7. Which servers move
+### 8. Which servers move
 
 | Server today | Where | Moves? | How |
 | --- | --- | --- | --- |
-| Exa (`exa-key`, Percy's `EXA_API_KEY`) | Mac stdio, Percy | **phase 1** | Executor app: `mcpRouter` on `https://mcp.exa.ai/mcp`, provider with `secrets` + `header("x-api-key")`, app-level account |
+| Exa (`exa-key`, Percy's `EXA_API_KEY`) | Mac stdio, Percy | phase 1 | Executor app: `mcpRouter` on `https://mcp.exa.ai/mcp`, provider with `secrets` + `header("x-api-key")`, app-level account |
 | Voiceflow | Mac HTTP + OAuth | phase 2 | app with `oauth2({ discover })`, as Executor's Axiom example |
 | agentic-coding-school, superlogical | Mac + Codex, HTTP | phase 2 | `mcpRouter`; auth to check per server |
 | docfork | Mac stdio (`npx`) | phase 2 if a hosted endpoint exists | Executor cannot run stdio servers (upstream #2605 open) |
@@ -183,7 +214,6 @@ Detail belongs in Percy's own repo. The interface:
 | claude.ai connectors | claude.ai | no | managed by claude.ai |
 
 Phase 1 adds Executor beside the Mac's existing servers and removes nothing from the Mac.
-Removing a local server is a separate step per server (see "Changes of meaning").
 
 ## Evidence: assumptions and spike results
 
@@ -200,36 +230,45 @@ Service and Worker, all deleted afterwards. Docs and source were read at upstrea
 | 5 | A 150 s tool call survives the path | ✅ | 200 after 150.3 s |
 | 6 | Refresh through the Worker works; old refresh token replays within 1 h | ✅ | 200, rotated token; replay returned the same tokens; garbage token → 400 `invalid_grant` |
 | 7 | The homelab tunnel (cloudflared 2026.12.0, QUIC) serves a VPC Service to a cluster DNS name | ✅ | `n8n.n8n.svc.cluster.local:5678/healthz` 200 three times; service deleted after |
-| 8 | Token validity ignores the request Host | ✅ | spike via `localhost` and a spoofed host |
+| 8 | Bearer token validity ignores the request Host | ✅ | spike via `localhost` and a spoofed host |
 | 9 | Codex 0.177.1 signs in with `codex mcp login` | ✅ | "Successfully logged in"; isolated `CODEX_HOME` |
 | 10 | Codex calls tools after that sign-in | ⚠️ | not run |
 | 11 | Claude Code's interactive `/mcp` OAuth sign-in against Executor | ⚠️ | not run; needs the owner at a terminal |
 | 12 | Exa wrapper app with an app-level key works | ✅ | deployed on beta.84; `web_search_exa` returned results (owner token) |
 | 13 | Exa wrapper works through a bot's scoped connection | ⚠️ | not run: the app was never shared to the bot group |
-| 14 | The Exa key never appears in tool results | ⚠️ | the spike's check could not fail; untested. Docs say the fetch proxy masks placed secrets in responses up to 1 MiB |
+| 14 | No upstream key reaches a caller, including in error, streamed and over-1 MiB replies | ⚠️ | the spike's check could not fail. Docs say the fetch proxy masks placed secrets in replies up to 1 MiB only |
 | 15 | Hot `tar` of `/app/data` restores cleanly | 🟡 | one sample under 40 concurrent calls |
 | 16 | beta.84 runs as uid 1000, read-only root, no capabilities | 🟡 | spike in Docker; the image's root-owned `/app/data` needed a manual chown there. Kubernetes `fsGroup` should replace that, not yet run |
-| 17 | Workers VPC stays available and its API stays compatible | 🟡 | open beta since 2025-11-05; binding API unchanged since launch |
-| 18 | Percy's deploy token can bind a VPC Service with Bind only | ⚠️ | not run; error 10196 is the expected failure |
+| 17 | Workers VPC stays available and its API stays compatible | 🟡 | open beta since 2025-11-05; binding API unchanged since launch. An ongoing dependency, not a one-off check |
+| 18 | Bind lets Percy's deploy token attach the `executor` service and nothing wider | ⚠️ | not run; error 10196 is the expected failure if Bind is missing |
 | 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ⚠️ | spikes used `http://localhost` |
 | 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
 | 21 | A connection can limit an app to read-only tools | 🟡 | `ToolScope` in source has `all`, `readOnly`, `selected`; only `selected` was run |
-| 22 | Approval mode `browser` asks the owner in the browser when Claude Code or Codex calls a tool marked `always()` | ⚠️ | not run |
+| 22 | Approval mode `browser` asks the owner when Claude Code or Codex calls a tool marked `always()` | ⚠️ | not run |
+| 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ⚠️ | not run |
 
-**Validate before build** (every item below ✅): 10, 11, 14, 16, 19, 21 and 22 in the
-first plan task, against the real deployment where possible; 13 and 18 in Percy's plan; 15 by a restore drill after
-the first nightly backup; 17 and 20 by reading the beta's release notes at each upgrade.
+**Validate before build** (every item below ✅):
+
+| When | Items |
+| --- | --- |
+| first plan task, on a disposable instance | 16 (in Kubernetes), 20 (read the docs at the beta.84 release commit), 23 |
+| first plan, against the real deployment | 10, 11, 13 (disposable bot grant), 19, 21, 22 |
+| first plan, before Exa is shared to `bots` | 14, with a sentinel key and an upstream that echoes it back, so a leak would show |
+| first plan, done condition | 15, by the first restore drill |
+| Percy's plan | 18 |
+| every upgrade and monthly review | 17 |
 
 ## Changes of meaning
 
 | What changes | Readers | Effect |
 | --- | --- | --- |
 | `cloudflare-tunnel` egress gains `executor:4400` | cloudflared; any Worker in the account with a VPC binding to this tunnel | such a Worker can reach Executor's port. It still needs an Executor token |
-| `CRITICAL_PVCS` gains an entry; `PVC_EXPECTED` 14 → 15 | `pvc-backup-cronjob`, `backup-replication`, `backup-nightly-verify` skill, `docs/subsystems/backup-restore.md` | both numbers move in one commit, or replication fails the count check |
-| Percy's Exa moves from a sandbox key to Executor | Percy `box/run-turn.mjs`, `src/turn.ts`, `src/env.ts`, its tests and setup docs | Percy's Exa depends on the homelab; if the homelab is down, Percy runs without Exa |
-| Mac Exa moves to Executor (after phase 1) | `~/.claude/CLAUDE.md` "Web search and tools" table names `mcp__exa-key__web_search_exa`; `~/.claude/reference/tools.md` Exa section | tool names change to `mcp__executor__call`; both files must change in the same step |
+| `traefik` and `uptime-kuma` egress gain TCP 4400 | Traefik, Uptime Kuma | Traefik can reach Executor; Uptime Kuma's 4400 rule applies to any namespace, as its other probe ports do |
+| `CRITICAL_PVCS` gains an entry; `PVC_EXPECTED` 14 → 15 | `pvc-backup-cronjob`, `backup-replication`, `backup-nightly-verify` skill, `docs/subsystems/backup-restore.md`, `docs/BACKUP_STRATEGY.md`, `docs/disaster-recovery/README.md`, the artifact count in `docs/HOMELAB_ANALYSIS.md` | both numbers move in one commit, timed as in section 7 |
+| Percy's Exa moves from a sandbox key to Executor | Percy's turn runner, its environment and tests (Percy's plan lists them) | Percy's Exa depends on the homelab; if the homelab is down, Percy runs without Exa |
+| Mac Exa moves to Executor (after phase 1) | `~/.claude/CLAUDE.md` and its repo copy `agents/rules/CLAUDE.global.md` name `mcp__exa-key__web_search_exa` and `web_fetch_exa`; `~/.claude/reference/tools.md` Exa section; Claude Code's MCP registration in `~/.claude.json`; Codex's `[mcp_servers]` in `~/.codex/config.toml` and its sign-in | tool names change to `mcp__executor__call` for search and fetch; all of these change in the same step |
 | A server's tools move behind `mcp__executor__*` | `~/.claude/settings.json` allow list (`mcp__homeassistant__*`, `mcp__docfork__*`) | Claude Code allows `mcp__executor__*`; the `mac` connection and the apps' approval rules become the gate for every tool behind Executor (owner's choice, 2026-12-11) |
-| App count 17 → 18 | `docs/HOMELAB_ANALYSIS.md`, `docs/subsystems/apps.md`, `networking.md` | update after merge |
+| App count 17 → 18 | `AGENTS.md`, `docs/HOMELAB_ANALYSIS.md`, `docs/subsystems/apps.md`, `networking.md` | update after merge |
 | New secrets | `docs/SECRETS_ROTATION.md` | add the encryption key, the auth secret, and Percy's grant (re-grant on rotation) |
 
 ## Check scope
@@ -238,12 +277,15 @@ the first nightly backup; 17 and 20 by reading the beta's release notes at each 
 | --- | --- |
 | Uptime Kuma HTTP monitor on `/health` (alerts via VMAlert) | Executor down or not ready |
 | Percy's `invalid_grant` alert | Percy's grant revoked, expired or lost after a restore |
-| Monthly review `wrangler vpc service list` | VPC Service deleted or pointed elsewhere |
-| Nightly backup count | `executor-data` missing from the nightly archive |
+| Monthly review VPC Service comparison (section 4) | VPC Service deleted, or its tunnel, host or port changed |
+| Nightly PVC backup job | `executor-data` not found: the job fails that PVC by name. The replication count only checks the total |
+| Monthly restore drill | an archive that does not restore |
 
 Not covered: a broken upstream MCP server behind Executor. Executor reports that per call.
 
 ## Left to the builder
 
-Resource numbers; the Renovate rule's exact form; file layout inside `apps/executor/`;
-the Uptime Kuma monitor details; Percy's storage choice for tokens (in Percy's plan).
+- resource numbers;
+- the Renovate rule's exact form;
+- file layout inside `apps/executor/`;
+- the Uptime Kuma monitor details.
