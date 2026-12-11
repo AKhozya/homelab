@@ -1,0 +1,17 @@
+# local-path reclaimPolicy is Delete, so a Flux prune of this PVC destroys the data
+# with it. prune: disabled makes Flux leave it behind instead.
+# No nightly backup: if the volume disappears, the owner rebuilds Executor from Git and
+# 1Password (design section 7).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  name: executor-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: local-path
