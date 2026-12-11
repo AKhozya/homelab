@@ -271,6 +271,7 @@ check "lock left by a dead process: exit 3, lock kept, cleanup named, change mer
 setup teardown
 run wt-a --teardown
 check "teardown: exit 0, worktree and branch gone" eval 'test "$RC" = 0 && test ! -d "$C/wt-a" && ! git -C "$C/primary" show-ref -q --verify refs/heads/wt-a'
+check "M10 teardown run from the removed worktree: no shell error about the missing folder" eval '! grep -q "getcwd: cannot access parent directories" <<<"$OUT"'
 
 setup teardownmoved
 printf '%s' "$C/wt-a" >"$C/ghs/advance_branch"
