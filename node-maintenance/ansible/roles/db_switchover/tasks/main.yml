@@ -1,0 +1,43 @@
+---
+- name: Install db-switchover.sh and maintenance-state.sh
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/node-maintenance/bin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - db-switchover.sh
+    - maintenance-state.sh
+  tags: [db-switchover]
+
+# setgid: the script creates files with umask 027, and they inherit group adm, so the operator
+# (group adm) can read them without sudo. /var/log/node-maintenance itself comes from the
+# config unit's ExecStartPre, which runs before this playbook.
+- name: Create the log directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: adm
+    mode: "2750"
+  loop:
+    - /var/log/node-maintenance/db-switchover
+    - /var/log/node-maintenance/db-switchover/runs
+    - /var/log/node-maintenance/db-switchover/results
+  tags: [db-switchover]
+
+# /var/lib/node-maintenance is 0751, so group adm here is enough for the operator to list the markers.
+- name: Create the stop-marker directory
+  ansible.builtin.file:
+    path: /var/lib/node-maintenance/db-switchover-stop
+    state: directory
+    owner: root
+    group: adm
+    mode: "2750"
+  tags: [db-switchover]
+
+- name: Publish the stop metric
+  ansible.builtin.command: /etc/node-maintenance/bin/db-switchover.sh publish-metric
+  changed_when: false
+  tags: [db-switchover]

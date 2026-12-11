@@ -25,7 +25,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 |---|---|---|
 | `yamllint` | YAML syntax and style | `yamllint .` |
 | `shellcheck` (shown as "shell lint") | shellcheck `-S warning`, actionlint and the ast-grep rules in `scripts/ci/ast-grep/`, on the shell sources in the table below | inline; `scripts/ci/check-embedded-shell.sh`, after its offline tests in `scripts/ci/tests/` |
-| `node-script-tests` | offline tests for the node-maintenance scripts and the Cloudflare route sync | the `test-*.sh` scripts under `node-maintenance/**/tests/`; `python3 -m unittest` in `infrastructure/configs/cloudflare/route-sync/tests/` |
+| `node-script-tests` | offline tests for the node-maintenance scripts and the Cloudflare route sync | the `test-*.sh` scripts under `node-maintenance/**/tests/` (the `db_switchover` tests run if that role or `validate.yaml` changes, or if Git cannot compare the commits); `python3 -m unittest` in `infrastructure/configs/cloudflare/route-sync/tests/` |
 | `alert-rule-tests` | The `vmsingle`, `vmalert` and `vmagent` image tags match `VMUTILS_VERSION`. The vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against every VMRule group in git | `scripts/ci/vm-version-check.sh`, `scripts/ci/vmalert-rule-tests.sh` |
 | `sops-check` | every Secret manifest is SOPS-encrypted | `scripts/ci/check-sops-encrypted.sh` |
 | `init-resources` | every init container sets resource limits | `scripts/ci/check-init-resources.sh` |

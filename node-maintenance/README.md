@@ -16,13 +16,13 @@ Telegram messages reuse the `backup-replication/backup-telegram` bot.
 ## Drift-heal (Ansible)
 
 `ansible/node-config.yml` declares each node's configuration. It runs from the CP against all four
-nodes and applies these 15 roles in order:
+nodes and applies these roles in order:
 
 | Role | Nodes | What it manages |
 |---|---|---|
 | `packages` | all | pacman base packages, per-host CPU microcode, per-host GPU stack |
 | `base_config` | all | logrotate, journald limits, sudoers, the `node-maintenance` user, fstrim and paccache timers, the reflector mirrorlist config and its weekly timer, and the shared shell library (below) |
-| `k3s_config` | all | writes `/etc/rancher/k3s/config.yaml`, templated per group and host, and the K3s drop-in `20-iptables-mode.conf` (`IPTABLES_MODE=nft`). If the K3s unit reports `NeedDaemonReload=yes`, the role runs `systemctl daemon-reload`. At the next K3s start, systemd passes `IPTABLES_MODE=nft` to K3s. K3s reads `config.yaml` when it starts. The role never restarts K3s. |
+| `k3s_config` | all | writes `/etc/rancher/k3s/config.yaml`, templated per group and host, and the K3s drop-in `20-iptables-mode.conf` (`IPTABLES_MODE=nft`). The role runs `systemctl daemon-reload` on every run. At the next K3s start, systemd passes `IPTABLES_MODE=nft` to K3s. K3s reads `config.yaml` when it starts. The role never restarts K3s. |
 | `k3s_image_gc` | all | a weekly `crictl rmi --prune` |
 | `firewall_preflight` | all | settles the packet filter and runs sanity checks before any firewall change; it runs again before the workers-only roles |
 | `firewall` | all | UFW policies, base, group and host rules, and route rules. It only adds rules and never resets; see [SECURITY.md](../docs/SECURITY.md#node-firewall) |
@@ -34,6 +34,8 @@ nodes and applies these 15 roles in order:
 | `clusterip_heal` | workers | a watchdog: if a probe through a ClusterIP fails (a stuck DNAT rule after a reboot), it restarts `k3s-agent`. Journal tag `clusterip-heal`. |
 | `node_isolation_heal` | the two physical workers | if a worker loses the CP, it first restarts `k3s-agent`, then reboots itself on a staggered timer. Active since 2026-07-23. |
 | `clusterip_heal_cp` | CP | a watchdog that probes CoreDNS from inside a pod's network namespace and restarts K3s with `timeout 120` if the probe confirms a wedge (rc 1). The conditions before a restart (two route checks, the resync wait, the second probe, the count save and the evidence) are in the [networking condition table](../docs/subsystems/networking.md#ufw-firewall-post-reboot-drift-gotcha). The role writes `LAN_IFACE` to `/etc/default/clusterip-heal-cp`. Journal tag `clusterip-heal-cp`. |
+| `nas_watch` | CP | watches the NAS's SSH and firewall hardening |
+| `db_switchover` | CP | installs `db-switchover.sh` (see [below](#database-switchover-db-switchoversh)) |
 | `blocky_fallback` | CP | runs a second Blocky DNS server under systemd on 192.168.1.127:53, outside Kubernetes, for the eero's secondary DNS. Its config comes from `apps/blocky/config.yml`; `blocky validate` gates each change. |
 
 | Setting | Value |
@@ -175,6 +177,23 @@ sudo ansible-playbook -t firmware -e ad_hoc_firmware_apply=true \
 | `sudo pacman -S --needed fwupd && sudo fwupdmgr refresh --force && sudo fwupdmgr update` | the interactive fallback for the `firmware` tag above, if no Mac is available |
 
 ---
+
+## Database switchover (`db-switchover.sh`)
+
+The `db_switchover` role installs `/etc/node-maintenance/bin/db-switchover.sh` on the CP. Before a worker reboot, the script can move the MySQL primary off that worker and check that Postgres is ready. Nothing calls `mysql-move` automatically yet. Run every command with `sudo`.
+
+| Command | What it does |
+|---|---|
+| `report` | shows the state of both databases and any stop marker |
+| `mysql-check <worker>` | exits 0 if its checks pass and the MySQL primary is off `<worker>` |
+| `mysql-move <worker>` | if the MySQL primary is on `<worker>` and the safety checks pass, moves it to the other pod. It refuses during a maintenance run |
+| `pg-ready <worker>` | waits until the Postgres pair is healthy |
+| `pg-check <worker>`, `pg-wait <worker>` | check once, or wait, until the Postgres pair is healthy and its primary is off `<worker>` |
+| `clear-stop <run-id>` | removes a stop marker |
+
+The script's header lists the exit codes. If a command exits 2, stderr holds the reason.
+
+If a command exits 20 or 21, a person must look. The reason is on stderr, and usually in `/var/log/node-maintenance/db-switchover/runs/<run-id>.log`. Use `report` to list stop markers. Fix the cause, then run `clear-stop <run-id>`. A later `mysql-move` that completes a takeover also removes old markers.
 
 ## Monthly security scan
 

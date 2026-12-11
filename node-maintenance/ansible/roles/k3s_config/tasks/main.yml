@@ -49,18 +49,10 @@
   tags: [k3s-config]
 
 # Not a handler: this play has no force_handlers, so a later failed role would drop it, and the next
-# run would see an unchanged file. NeedDaemonReload stays `yes` until a reload, so any run catches up.
-- name: Read whether systemd must reload the K3s unit
-  ansible.builtin.command: systemctl show -p NeedDaemonReload --value {{ k3s_service }}
-  register: _k3s_need_reload
-  changed_when: false
-  check_mode: false
-  tags: [k3s-config]
-
+# run would see an unchanged file and not notify it.
 - name: Reload systemd for the K3s drop-ins
   ansible.builtin.systemd_service:
     daemon_reload: true
-  when: _k3s_need_reload.stdout | trim == 'yes'
   tags: [k3s-config]
 
 # ──────────────────────────────────────────────────────────────

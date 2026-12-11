@@ -18,6 +18,10 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-11 — `db_switchover` role added
+
+The role installs [`db-switchover.sh`](../node-maintenance/README.md#database-switchover-db-switchoversh) on the CP. The script can move the MySQL primary off a worker before a reboot and check that Postgres is ready. Nothing calls `mysql-move` automatically yet. The script needs `perl`, so `pacman_packages_base` now lists it.
+
 ### 2026-12-07 — Kubelet liveness checks now use n8n database readiness
 
 A planned CNPG switchover of `main-postgres` at 15:12–15:13 UTC left n8n 3.4.5 Running but not Ready for 4 h. A manual `kubectl delete pod` fixed it.
