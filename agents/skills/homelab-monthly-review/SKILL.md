@@ -48,6 +48,34 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
    - **Mechanical**: `bash ~/.agents/skills/kb-hygiene/scripts/lint-skill-scripts.sh` (shellcheck + shfmt + rg-as-command) + `bash ~/.agents/skills/kb-hygiene/scripts/skill-sizes.sh` (FAT >1000w → relocate situational detail to `reference-*.md`, keep routing pointer in SKILL.md).
    - **Test suites**: run every skill test and require each to pass:
      `for t in $(find ~/.agents/skills -path '*/tests/test-*.sh' -not -path '*/node_modules/*'); do bash "$t" >/dev/null 2>&1 </dev/null && echo "PASS $t" || echo "FAIL $t"; done`
+   - **Skill leftovers on the pod**: run `~/.agents/skills/chezmoi-sync/scripts/pod-skill-leftovers.sh --wait` from the Mac (it needs `kubectl`). It reports skill paths that the pod holds but dotfiles does not manage, and audits the Linux block of `.chezmoiremove`. With `--wait`, it polls the pod's checkout about once a minute and runs the audit once the checkout reaches `origin/master`. It starts no poll after 40 minutes, and then runs the audit anyway.
+
+     | Step | What you do |
+     | --- | --- |
+     | when to start | after the last dotfiles push of item 1. Each push moves `origin`, and the wait's deadline does not move, so a push during the wait can end it with exit 2 |
+     | how to start or rerun | with `--wait`, in the background, because the wait can last more than 40 minutes and a foreground tool call ends after 10 minutes |
+     | during the wait | push nothing to dotfiles |
+     | when it ends | wait for the run to finish before you close item 1. Then take the first row of the Exit table that fits its exit status and output |
+     | if it still runs after 45 minutes | stop it, and record a failed check: the check did not finish within 45 minutes |
+
+     | Exit | What you do |
+     | --- | --- |
+     | if a rerun exits 0 or 1 | follow the row "if it exits 0 or 1" with the rerun's output |
+     | if a rerun exits 2 | its lists stay diagnostic too |
+     | if it exits 0 or 1 | if it exits 0, record a clean check. Present each list the check prints to the operator. Act on every row whose condition holds, not only the first. For example, a report with a conflict and an unmanaged folder needs both actions: present the conflict, and look for the dotfiles commit that deleted the unmanaged path |
+     | if it exits 2 and stderr holds `the pod's source is at <X>, not at <Y>` | record a failed check. Its lists stay diagnostic: make no edit from them. The pod's commit differed from the commit the Mac fetched. For example, the wait ended with the pod still behind, or the pod's sync sidecar pulled after the wait found a match. Run `kubectl logs -n claude-telegram -l app=claude-telegram -c sync --timestamps --since=35m --tail=-1`, and find the last `--- Sync <time> ---` line. If the next sync has finished, rerun |
+     | if it exits 2 otherwise | record a failed check. Its lists stay diagnostic: make no edit from them. Fix the cause and rerun |
+
+     | Result in a run that exits 0 or 1 | What you do |
+     | --- | --- |
+     | a conflict | present the line, the tracked target and what the home holds there. `.chezmoiignore` can keep the tracked target off a machine |
+     | an obstructed line | present the line, the tracked file and the home entry. If the home holds that file, the line does nothing; the operator decides whether to drop it |
+     | an unmanaged path | look for the dotfiles commit that deleted it, and present the path with that commit as history, or with no history. The present copy's origin stays unverified: a pod session can have installed it after the deletion. The operator decides: add a block line, declare it in `.chezmoiignore`, keep it, or remove it by hand |
+     | the ignored list | check that each entry is a current install that `.chezmoiignore` declares |
+     | the drop list | present each line. If the operator drops a line, that line no longer deletes its path. Another line, a global one included, can still delete it. A pattern, a link or `.chezmoiignore` can still stop chezmoi from restoring the path. After the next apply, check the path on the pod |
+     | the inspect list | check each line by hand |
+
+     The operator decides each block edit; `chezmoi-sync` makes it.
    - **Descriptions**: frontmatter `description:` loads into EVERY session's system prompt — trim body-detail/history narration, but preserve ALL trigger phrases, "NOT for → sibling-skill" routing, and NEVER/ONLY safety rules. Touch only the description value, never other frontmatter keys (`metadata.triggers`, `user-invocable`).
    - **Retirement propagation**: for anything retired/replaced since last review, `grep -ril "<name>" ~/.agents/skills` — the dominant skill-rot class (2026-07-16 run: trivy-operator ghosts in 3 skills, 3-node fleet claims in 4 skills after immich-vm joined).
    - If you edit a skill body, read reference-skill-review.md § Changelog narration and codification.

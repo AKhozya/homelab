@@ -71,4 +71,4 @@ Bonus finding class: the same fact pinned in index + topic file + repo with 3 DI
 - Dual peer-review: the CHANGES (losslessness) AND the PLAN; fold both.
 - Lossless gate after any relocate / shrink-to-pointer / leaning edit: `scripts/lossless-verify.sh OLD NEW...` — extracts SHAs/commands/ports/flags/filenames from OLD, confirms each survives in NEW, and sweeps NEW for tag-leaks. Don't trust an agent's self-check (this session theirs missed `</content>` leaks; the script caught them).
 - Peer static pre-commit review on the diff, then VERIFY its findings (run 1 the reviewer produced 2 false CRITICALs via the chezmoi-diff and ls traps above).
-- chezmoi: memory dir is tracked; `re-add` explicit files only, confirm source `git status` is only your files, `forget --force` deleted ones. Route through `/chezmoi-sync`.
+- chezmoi: memory dir is tracked; `re-add` explicit files only, commit them with `chezmoi-sync/scripts/commit-push.sh`, `forget --force` deleted ones. Route through `/chezmoi-sync`.

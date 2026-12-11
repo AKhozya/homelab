@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Build one review round's patch: the change in the listed paths from a base tree
+# to the working tree.
+#
+# Usage
+#   review-snapshot --repo <dir> --base <tree-ish> --out <file> -- <paths...>
+#
+# The script writes the patch, with a stat, to <file> and the new tree id to
+# <file>.tree. Give that id as --base in the next round.
+# Round 1's base is the tree of HEAD (git rev-parse 'HEAD^{tree}'). Untracked
+# files count; ignored files inside a listed folder do not.
+#
+# Exit 0 both files written
+#      2 usage error, no tree named by --base, a refused path or --out, or a git
+#        command failed; the script leaves neither file
+#      3 no change since the base; the script leaves neither file
+#
+# <file> must lie outside the work tree, and neither <file> nor <file>.tree may
+# exist as a file of any kind. If two runs name the same <file>, one writes both
+# files and the other exits 2. If a FIFO appears after the existence check, the
+# script can open it. Paths are relative to the top of the work tree and
+# literal: pathspec magic such as ":(exclude)" does not apply. If an earlier
+# round already showed a path's deletion, git add refuses the path; drop it from
+# the list. If the change reaches a path outside the list, for example a file
+# that a listed folder replaced, the script exits 2. A submodule shows as its
+# commit only. Hooks and textconv drivers do not run; the script replaces any
+# GIT_CONFIG_COUNT the caller set. The patch ignores every attribute from
+# .gitattributes and core.attributesFile, so git judges a file binary by its
+# content. Attributes in .git/info/attributes or in git's system gitattributes
+# file still apply. The script needs git 2.41 or later, for --attr-source.
+
+set -euo pipefail
+# A caller's repository variables would override --repo and the private index.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+# Git refuses literal pathspecs combined with any of these.
+unset GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+export GIT_LITERAL_PATHSPECS=1
+# A hook such as post-index-change could stage files or edit the work tree.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
+
+die() {
+  printf 'review-snapshot: %s\n' "$*" >&2
+  exit 2
+}
+
+repo="" base="" out=""
+paths=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  --repo | --base | --out)
+    [[ $# -ge 2 && -n $2 ]] || die "$1 needs a value"
+    case "$1" in
+    --repo) repo=$2 ;;
+    --base) base=$2 ;;
+    *) out=$2 ;;
+    esac
+    shift 2
+    ;;
+  --)
+    shift
+    paths=("$@")
+    break
+    ;;
+  -h | --help)
+    awk 'NR == 1 { next } /^#/ { print; next } { exit }' "$0" >&2
+    exit 2
+    ;;
+  *) die "unknown argument: $1" ;;
+  esac
+done
+[[ -n $repo && -n $base && -n $out ]] || die "--repo, --base and --out are required"
+[[ ${#paths[@]} -gt 0 ]] || die "give the paths after --"
+
+top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || die "not a git work tree: $repo"
+gitdir=$(git -C "$top" rev-parse --absolute-git-dir) || die "cannot find the git directory of $top"
+old=$(git -C "$top" rev-parse -q --verify "$base^{tree}") || die "no tree named $base"
+# git prints the top resolved, so resolve --out too: /var and /private/var must
+# compare equal. The slash keeps a sibling folder such as repo-wt from matching.
+outdir=$(CDPATH='' cd -P -- "$(dirname -- "$out")" 2>/dev/null && pwd -P) || die "no folder for --out: $out"
+out=$outdir/$(basename -- "$out")
+[[ $outdir/ != "$top"/* ]] || die "--out must lie outside the work tree: $out"
+# set -C lets a FIFO or a device through, so refuse every existing name first.
+for f in "$out.tree" "$out"; do
+  [[ ! -e $f && ! -L $f ]] || die "$f exists; choose a new name"
+done
+for p in "${paths[@]}"; do
+  [[ $p != /* ]] || die "give paths relative to the top of the work tree: $p"
+done
+
+# The index lives in the git directory, so a TMPDIR under a listed folder cannot
+# put it into the review. The trap removes only the files this run created.
+tmp=""
+created=()
+trap 'rm -rf -- ${tmp:+"$tmp"} ${created[@]+"${created[@]}"}' EXIT
+tmp=$(mktemp -d "$gitdir/review-snapshot.XXXXXX") || die "mktemp failed"
+patch=$tmp/patch
+export GIT_INDEX_FILE="$tmp/index"
+
+git -C "$top" read-tree "$old" || die "read-tree failed"
+git -C "$top" add -A -- "${paths[@]}" || die "could not record the paths"
+now=$(git -C "$top" write-tree) || die "write-tree failed"
+inside=$(git -C "$top" diff --name-only --no-renames "$old" "$now" -- "${paths[@]}") || die "git diff failed"
+all=$(git -C "$top" diff --name-only --no-renames "$old" "$now") || die "git diff failed"
+if [[ $inside != "$all" ]]; then
+  die "the change reaches paths outside the list: $(comm -13 <(sort <<<"$inside") <(sort <<<"$all") | tr '\n' ' ')"
+fi
+# If git reads a -diff rule, it prints a binary summary in place of the edit.
+# The overrides apply to the diff only: git add above still applies eol rules.
+notree=$(git -C "$top" hash-object -t tree /dev/null) || die "git hash-object failed"
+git -C "$top" -c core.attributesFile=/dev/null --attr-source="$notree" \
+  diff --no-ext-diff --no-color --no-textconv --ignore-submodules=none --submodule=short \
+  --src-prefix=a/ --dst-prefix=b/ --patch-with-stat "$old" "$now" >"$patch" || die "git diff failed"
+if [[ ! -s $patch ]]; then
+  printf 'review-snapshot: no change since %s\n' "$base" >&2
+  exit 3
+fi
+
+# If another run creates either file after the existence check, set -C makes
+# this open fail. So only the run that creates <out>.tree goes on to <out>, and a
+# run that loses leaves the other run's files alone.
+set -C
+{ exec 3>"$out.tree"; } 2>/dev/null || die "$out.tree exists or cannot be created; choose a new name"
+created+=("$out.tree")
+{ exec 4>"$out"; } 2>/dev/null || die "$out exists or cannot be created; choose a new name"
+created+=("$out")
+{ printf '%s\n' "$now" >&3 && cat -- "$patch" >&4; } || die "could not write $out"
+exec 3>&- 4>&-
+created=()

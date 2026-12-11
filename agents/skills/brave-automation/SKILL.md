@@ -1,6 +1,6 @@
 ---
 name: brave-automation
-description: Use when browser automation is needed (claude-in-chrome / mcp__claude-in-chrome__* tools, driving a web UI, authed admin pages) or when the extension reports "Browser extension is not connected" — this machine's automation browser is Brave, not Chrome.
+description: Use for GitHub PR attachments, or when browser automation is needed (claude-in-chrome / mcp__claude-in-chrome__* tools, driving a web UI, authed admin pages) or when the extension reports "Browser extension is not connected" — this machine's automation browser is Brave, not Chrome.
 ---
 
 # Brave Browser Automation
@@ -35,8 +35,23 @@ open -a "Brave Browser" && sleep 5
 
 Retry `tabs_context_mcp` once. Still dead → stop and report (extension genuinely broken); no restart loop.
 
+## Attach a file to a GitHub PR
+
+If the user asks for an attachment, check the destination repository and its audience. Inspect the selected file for credentials or personal data outside the request. If the file contains raw logs, scan them. If the audience or contents fall outside the request, ask the user before uploading. Open the requested PR in Brave and attach the file in the comment composer. If the extension cannot operate the file chooser or is unavailable, use the native Mac file picker through Computer Use if that tool is available and permitted for the task. Leave the attached file out of Git.
+
+Wait until the composer shows the uploaded link before submitting. Reopen the posted comment, download its attachment and compare its SHA-256 with the local file. Use the posted comment's permalink in requested docs and related issues. If download or readback fails, report which check remains open.
+
 ## Common mistakes
 
 - Retrying against a closed browser, then asking the user to open "Chrome" (live failure 2026-07-23 — three dead calls + a needless user round-trip).
 - Treating pgrep-matches as "browser healthy": a brew-upgraded-underneath instance runs and matches pgrep but the extension is dead — that's rung 2, not an error report.
 - `open -a` while Brave already runs → extra window and focus steal.
+
+## Pages that hold secrets
+
+| Trap | What to do |
+| --- | --- |
+| A masked secret field (`••••`, "Click to reveal") shows the value in plain text when clicked, and the next screenshot or zoom captures it. Seen on a hosted service's Secrets page, 2026-12-04 | never click the masked cell. Check state with `javascript_tool` returning only derived facts (masked yes/no, length, the row's "Updated" text). If a value got revealed, reload the page to mask it again and tell the user |
+| `javascript_tool` returns `[BLOCKED: Base64 encoded data]` or `[BLOCKED: Cookie/query string data]` instead of the result. The extension withholds output that looks like a token, base64 or a URL with a query string | return derived values instead: lengths, booleans, `location.pathname` split into parts, ids cut from the text. Do not retry the same expression |
+| Typing goes to whichever field has focus, which may not be the one you clicked. On 2026-12-04 text typed for a key name landed in the Expires box and set it to "Never" | after typing into a form, read every field back (screenshot or `javascript_tool`) before you hand off or submit |
+| The user pastes a key into a page you opened | stop taking screenshots of that tab until the user says the dialog is closed |

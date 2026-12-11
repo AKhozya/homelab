@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Print the fixed part of a review prompt: the INTRODUCED/PRE-EXISTING tag table
+# and the writing lens, both read from the rules file at run time, so a prompt
+# never carries a stale copy.
+#
+# Usage
+#   review-appendix [rules-file]      default: ~/.codex/AGENTS.md
+#   review-appendix >appendix.md && cat my-prompt.md appendix.md >prompt.md
+#
+# Exit 0 both blocks printed
+#      2 the rules file is unreadable, or a block is missing, empty or not
+#        closed; the script prints nothing on stdout
+#
+# If the rules file renames "### Writing lens for reviews" or the bold "**Ask
+# the reviewer to tag each finding" line, the script exits 2 instead of printing
+# an empty section.
+set -euo pipefail
+
+rules=${1:-$HOME/.codex/AGENTS.md}
+die() {
+  printf 'review-appendix: %s\n' "$1" >&2
+  exit 2
+}
+[[ -r $rules ]] || die "cannot read $rules"
+
+# A heading line ends the search only outside the fence: a lens line may start with "#".
+# If the closing fence is missing, awk exits 3 at the next fence line that has a
+# language name, or at the end of the file. A later block that opens with a bare
+# fence looks like the close, and awk includes the prose before it in the lens.
+lens=$(awk '
+  !inside && /^### Writing lens for reviews$/ { inside = 1; next }
+  !inside { next }
+  !fence && /^#/ { exit 3 }
+  !fence && /^```/ { fence = 1; next }
+  fence && /^```[[:space:]]*$/ { closed = 1; exit }
+  fence && /^```/ { exit 3 }
+  fence { print }
+  END { if (!closed) exit 3 }
+' "$rules") || die "no closed writing-lens block under '### Writing lens for reviews' in $rules"
+[[ -n $lens ]] || die "the writing-lens block in $rules is empty"
+
+# The table must start at the first non-blank line after the anchor. A second
+# table (the PRE-EXISTING routing table) follows a paragraph later; if the tag
+# table went missing, a looser search would print that one instead.
+tags=$(awk '
+  /^\*\*Ask the reviewer to tag each finding/ { found = 1; next }
+  !found { next }
+  !table && /^[[:space:]]*$/ { next }
+  /^\|/ { print; table = 1; next }
+  { exit }
+' "$rules") || die "cannot parse $rules"
+[[ $(grep -c '^|' <<<"$tags") -ge 3 ]] || die "no tag table directly after the '**Ask the reviewer to tag each finding' line in $rules"
+
+cat <<EOF
+## Tagging
+
+Tag each finding INTRODUCED or PRE-EXISTING, by the first row that fits. In this table, "the reviewer" means you:
+
+$tags
+
+Give each finding a severity (CRITICAL, HIGH, MEDIUM, LOW or NIT), its file:line, what fails, and the scenario.
+
+## Writing lens
+
+$lens
+EOF

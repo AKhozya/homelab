@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+set -uo pipefail
+exec </dev/null
+
+here="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+rs="$here/review-snapshot"
+if [[ ! -x "$rs" ]]; then
+  echo "no executable review-snapshot next to this script" >&2
+  exit 2
+fi
+base=${TMPDIR:-/tmp}
+[[ $base == /* ]] || base="./$base"
+tmp=$(mktemp -d "$base/review-snapshot-selfcheck.XXXXXX") || exit 2
+tmp=$(CDPATH='' cd -- "$tmp" && pwd -P) || exit 2
+export TMPDIR="$tmp"
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+# The user's global config must not decide the result.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+# A caller's repository variables would send the fixture commands elsewhere.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+# Some cases match Git's English messages.
+export LC_ALL=C
+pass=0 fail=0
+o="$tmp/rounds"
+mkdir "$o"
+pf=/dev/null
+
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+bad() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n' "$1"
+  sed 's/^/     patch: /' "$pf" 2>/dev/null | awk 'NR<=12'
+  sed 's/^/     err: /' "$tmp/err" | awk 'NR<=6'
+}
+run() {
+  rc=0
+  "$rs" "$@" >"$tmp/out" 2>"$tmp/err" || rc=$?
+}
+round() {
+  pf="$o/$1.patch"
+  local repo=$2 b=$3
+  shift 3
+  run --repo "$repo" --base "$b" --out "$pf" -- "$@"
+}
+has() { grep -qF -- "$1" "$pf"; }
+err_has() { grep -qF -- "$1" "$tmp/err"; }
+neither() { [[ ! -e $pf && ! -L $pf && ! -e $pf.tree && ! -L $pf.tree && ! -s "$tmp/out" ]]; }
+# The script prints nothing on stdout; <out>.tree names a tree in the repo.
+tree_of() { # <repo>
+  local id
+  [[ ! -s "$tmp/out" ]] && id=$(cat "$pf.tree") &&
+    [[ $(git -C "$1" cat-file -t "$id") == tree ]] && printf '%s' "$id"
+}
+
+r="$tmp/repo"
+git init -q "$r"
+printf 'one\n' >"$r/a.txt"
+printf 'keep\n' >"$r/gone.txt"
+printf 'other\n' >"$r/other.txt"
+printf '*.log\n' >"$r/.gitignore"
+git -C "$r" add -A && git -C "$r" commit -qm init
+head_tree=$(git -C "$r" rev-parse 'HEAD^{tree}')
+# If the script does not ask for a/ and b/, diff.noprefix drops them.
+git -C "$r" config diff.noprefix true
+# Another session's staged change: it must stay staged and stay out of every diff.
+printf 'staged by someone else\n' >>"$r/other.txt"
+if ! git -C "$r" add other.txt || ! staged_before=$(git -C "$r" diff --cached) ||
+  [[ $staged_before != *'+staged by someone else'* ]]; then
+  echo "could not stage the other session's change" >&2
+  exit 2
+fi
+
+round r0 "$r" "$head_tree" a.txt gone.txt
+if [[ $rc -eq 3 ]] && neither; then
+  ok "no change since the base: exit 3, neither file"
+else
+  bad "no change: rc=$rc"
+fi
+
+printf 'two\n' >>"$r/a.txt"
+rm "$r/gone.txt"
+mkdir "$r/d"
+printf 'brand new\n' >"$r/d/new.txt"
+printf 'noise\n' >"$r/d/debug.log"
+printf 'not mine\n' >>"$r/other.txt"
+sums_before=$(cd "$r" && cksum a.txt other.txt d/new.txt d/debug.log) || bad "could not checksum the files"
+round r1 "$r" "$head_tree" a.txt gone.txt d
+if [[ $rc -eq 0 ]] && [[ -z $(find "$r/.git" -maxdepth 1 -name 'review-snapshot.*') ]] &&
+  t1=$(tree_of "$r") && has '+two' && has 'deleted file mode' &&
+  has '+brand new' && ! has 'noise' && ! has 'other.txt' &&
+  has 'diff --git a/a.txt b/a.txt' && has '3 files changed'; then
+  ok "round 1: an edit, a deletion and an untracked file; not ignored or other paths"
+else
+  bad "round 1: rc=$rc"
+fi
+if staged_after=$(git -C "$r" diff --cached) && [[ $staged_after == "$staged_before" ]] &&
+  sums_after=$(cd "$r" && cksum a.txt other.txt d/new.txt d/debug.log) &&
+  [[ $sums_after == "$sums_before" ]]; then
+  ok "the shared index and the working tree stay as they are"
+else
+  bad "the shared index or the working tree changed"
+fi
+
+printf 'three\n' >>"$r/a.txt"
+rm "$r/d/new.txt"
+printf 'added\n' >"$r/n.txt"
+round r2 "$r" "$t1" a.txt d
+if [[ $rc -eq 0 ]] && has '+three' && ! has '+two' && has 'deleted file mode' &&
+  has 'd/new.txt' && ! has 'n.txt' && ! has 'gone.txt'; then
+  ok "round 2: only the change since round 1's tree"
+else
+  bad "round 2: rc=$rc"
+fi
+# Before dispatch, add a missed path by rebuilding from the same base.
+rm "$o/r2.patch" "$o/r2.patch.tree"
+round r2 "$r" "$t1" a.txt d n.txt
+if [[ $rc -eq 0 ]] && t2=$(tree_of "$r") && has '+three' && has '+added'; then
+  ok "a rebuild from the same base adds the missed path"
+else
+  bad "rebuild: rc=$rc"
+fi
+
+round r3 "$r" "$t2" a.txt d n.txt
+if [[ $rc -eq 3 ]] && neither; then
+  ok "round 3 with nothing new: exit 3"
+else
+  bad "round 3: rc=$rc"
+fi
+round r3 "$r" "$t2" a.txt gone.txt
+if [[ $rc -eq 2 ]] && neither && err_has "'gone.txt' did not match"; then
+  ok "a path whose deletion an earlier round showed: exit 2"
+else
+  bad "deleted path listed again: rc=$rc"
+fi
+
+printf 'four\n' >>"$r/a.txt"
+printf 'unrelated\n' >"$r/later.txt"
+if ! { git -C "$r" add later.txt && git -C "$r" commit -qm later -- later.txt; }; then
+  bad "could not commit later.txt"
+fi
+round r4 "$r" "$t2" a.txt
+if [[ $rc -eq 0 ]] && has '+four' && ! has 'later.txt'; then
+  ok "a commit between rounds adds nothing outside the list"
+else
+  bad "after an unrelated commit: rc=$rc"
+fi
+
+printf 'kept\n' >"$o/taken.patch"
+pf="$o/taken.patch"
+run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+if [[ $rc -eq 2 && ! -e $pf.tree && ! -s "$tmp/out" ]] && [[ $(cat "$pf") == kept ]]; then
+  ok "an existing --out keeps its contents; no tree id"
+else
+  bad "existing --out: rc=$rc"
+fi
+printf 'kept\n' >"$o/half.patch.tree"
+round half "$r" "$t2" a.txt
+if [[ $rc -eq 2 && ! -e $pf && $(cat "$pf.tree") == kept ]]; then
+  ok "an existing <out>.tree alone also stops the run"
+else
+  bad "existing .tree: rc=$rc"
+fi
+
+mkdir "$o/dir.patch"
+pf="$o/dir.patch"
+run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+if [[ $rc -eq 2 && ! -e $pf.tree ]] && left=$(ls -A "$pf") && [[ -z $left ]]; then
+  ok "an --out that names a folder: exit 2, the folder stays empty"
+else
+  bad "--out is a folder: rc=$rc"
+fi
+
+ln -s "$r" "$tmp/link"
+pf="$tmp/link/d/in.patch"
+run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+if [[ $rc -eq 2 && ! -e $pf ]] && err_has "outside the work tree"; then
+  ok "--out inside the work tree, named through a symlink: exit 2"
+else
+  bad "--out inside: rc=$rc"
+fi
+mkdir "$r-wt"
+pf="$r-wt/sib.patch"
+run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+if [[ $rc -eq 0 && -s $pf ]]; then
+  ok "--out in a sibling folder whose name starts with the repo's"
+else
+  bad "sibling folder: rc=$rc"
+fi
+# Under set -C alone, a FIFO at --out takes the patch. The reader stops a script
+# without the existence check from hanging.
+# The parent holds a read-write end (fd 5) so no open blocks, and the reader gets
+# only the read end. Closing fd 5 after the run then always ends the reader.
+mkfifo "$o/fifo.patch" || exit 2
+# shellcheck disable=SC2094
+exec 5<>"$o/fifo.patch" 6<"$o/fifo.patch"
+cat <&6 >"$tmp/fifo.read" 5>&- 6<&- &
+reader=$!
+exec 6<&-
+pf="$o/fifo.patch"
+run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+exec 5>&-
+reader_rc=0
+wait "$reader" || reader_rc=$?
+fifo_ok=0
+[[ $rc -eq 2 && $reader_rc -eq 0 && ! -e $pf.tree && ! -s "$tmp/fifo.read" ]] && err_has "exists" && fifo_ok=1
+# bad() prints the start of $pf, and reading a FIFO with no writer blocks.
+pf=/dev/null
+if [[ $fifo_ok -eq 1 ]]; then
+  ok "a FIFO at --out: exit 2, nothing sent to it"
+else
+  bad "FIFO at --out: rc=$rc"
+fi
+
+# A relative --out with CDPATH set: cd must not pick the decoy folder.
+mkdir -p "$tmp/decoy/rel" "$tmp/rel"
+rc=0
+(cd "$tmp" && CDPATH="$tmp/decoy" "$rs" --repo "$r" --base "$t2" --out rel/c.patch -- a.txt) >"$tmp/out" 2>"$tmp/err" || rc=$?
+if [[ $rc -eq 0 && -s "$tmp/rel/c.patch" && ! -e "$tmp/decoy/rel/c.patch" ]]; then
+  ok "a relative --out ignores CDPATH"
+else
+  bad "CDPATH: rc=$rc"
+fi
+mkdir "$tmp/ro" && chmod 555 "$tmp/ro"
+pf="$tmp/ro/x.patch"
+run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+if [[ -w "$tmp/ro" ]]; then
+  ok "skipped: this user can write in a mode 555 folder"
+elif [[ $rc -eq 2 ]] && neither && left=$(ls -A "$tmp/ro") && [[ -z $left ]]; then
+  ok "a folder the script cannot write in: exit 2, nothing left"
+else
+  bad "read-only folder: rc=$rc"
+fi
+
+# A stand-in git creates the files during the patch diff, as a second run would.
+real_git=$(command -v git)
+mkdir "$tmp/racebin"
+cat >"$tmp/racebin/git" <<'EOF' && chmod +x "$tmp/racebin/git" || exit 2
+#!/usr/bin/env bash
+for a; do
+  if [[ $a == --patch-with-stat ]]; then
+    printf 'winner\n' >"$RACE_OUT"
+    [[ -z $RACE_TREE ]] || printf 'winner\n' >"$RACE_OUT.tree"
+  fi
+done
+exec "$REAL_GIT" "$@"
+EOF
+for both in 1 ""; do
+  pf="$o/race$both.patch"
+  RACE_OUT=$pf RACE_TREE=$both REAL_GIT=$real_git PATH="$tmp/racebin:$PATH" \
+    run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+  if [[ -n $both ]]; then
+    [[ $(cat "$pf.tree") == winner ]] && tree_ok=1 || tree_ok=0
+  else
+    [[ ! -e $pf.tree ]] && tree_ok=1 || tree_ok=0
+  fi
+  if [[ $rc -eq 2 && $(cat "$pf") == winner && $tree_ok -eq 1 ]]; then
+    ok "a second run that wins the name keeps its files (tree file too: ${both:-no})"
+  else
+    bad "race (tree file too: ${both:-no}): rc=$rc"
+  fi
+done
+
+# A stand-in cat writes part of the patch and fails, as a full disk would.
+mkdir "$tmp/failbin"
+printf '#!/bin/sh\nprintf partial\nexit 1\n' >"$tmp/failbin/cat" && chmod +x "$tmp/failbin/cat" || exit 2
+pf="$o/full.patch"
+PATH="$tmp/failbin:$PATH" run --repo "$r" --base "$t2" --out "$pf" -- a.txt
+if [[ $rc -eq 2 ]] && neither && err_has "could not write"; then
+  ok "if writing the patch fails, the script removes both files"
+else
+  bad "failed write: rc=$rc"
+fi
+
+mkdir "$r/d/tmpdir"
+printf 'five\n' >"$r/d/five.txt"
+TMPDIR="$r/d/tmpdir" round r5 "$r" "$t2" d
+if [[ $rc -eq 0 ]] && has '+five' && ! has 'tmpdir' && left=$(ls -A "$r/d/tmpdir") && [[ -z $left ]]; then
+  ok "a TMPDIR inside a listed folder stays out of the review"
+else
+  bad "TMPDIR inside the review: rc=$rc"
+fi
+rmdir "$r/d/tmpdir"
+
+GIT_DIR="$tmp/nowhere" GIT_WORK_TREE="$tmp/nowhere" GIT_ICASE_PATHSPECS=1 round r6 "$r" "$t2" a.txt
+if [[ $rc -eq 0 ]] && has '+four'; then
+  ok "a caller's GIT_DIR, GIT_WORK_TREE and GIT_ICASE_PATHSPECS do not change the run"
+else
+  bad "inherited git variables: rc=$rc"
+fi
+round r7 "$r/d" "$t2" a.txt
+if [[ $rc -eq 0 ]] && has 'b/a.txt'; then
+  ok "--repo in a subfolder: paths stay relative to the top of the work tree"
+else
+  bad "--repo in a subfolder: rc=$rc"
+fi
+round r8 "$r" "$t2" ':(exclude)nothing'
+if [[ $rc -eq 2 ]] && neither && err_has "did not match"; then
+  ok "the script reads pathspec magic as a literal name"
+else
+  bad "pathspec magic: rc=$rc"
+fi
+round r9 "$r" "$t2" "$r/a.txt"
+if [[ $rc -eq 2 ]] && neither && err_has "relative to the top"; then
+  ok "an absolute path: exit 2"
+else
+  bad "absolute path: rc=$rc"
+fi
+round r10 "$r" 0123456789abcdef0123456789abcdef01234567 a.txt
+if [[ $rc -eq 2 ]] && neither && err_has "no tree named"; then
+  ok "a base that names no tree: exit 2"
+else
+  bad "unknown base: rc=$rc"
+fi
+
+# A file in the base that a listed folder replaces is outside the list.
+printf 'file\n' >"$r/fd"
+round r11 "$r" "$t2" fd
+t11=$(tree_of "$r") || bad "could not record fd"
+rm "$r/fd" && mkdir "$r/fd" && printf 'inner\n' >"$r/fd/new"
+round r12 "$r" "$t11" fd/new
+if [[ $rc -eq 2 ]] && neither && err_has "outside the list: fd"; then
+  ok "a change outside the list: exit 2, neither file"
+else
+  bad "file replaced by a folder: rc=$rc"
+fi
+
+# A textconv driver that hides every line would hide the edit from the reviewer.
+# The rule sits in info/attributes, because the patch ignores .gitattributes.
+if ! { mkdir -p "$r/.git/info" && printf '*.conv diff=hide\n' >"$r/.git/info/attributes"; }; then
+  bad "textconv: could not write info/attributes"
+fi
+printf 'secret one\n' >"$r/x.conv"
+git -C "$r" config diff.hide.textconv "sh -c 'echo hidden'"
+round r13 "$r" "$t2" x.conv
+if [[ $rc -eq 0 ]] && has '+secret one' && ! has 'hidden'; then
+  ok "textconv does not run: the patch shows the file's own lines"
+else
+  bad "textconv: rc=$rc"
+fi
+: >"$r/.git/info/attributes"
+
+# If git reads a -diff rule from .gitattributes or core.attributesFile, it prints
+# a binary summary in place of the edit. A file with a NUL byte must stay binary.
+if ! { printf 'x.hid -diff\n' >"$r/.gitattributes" &&
+  printf '*.gl -diff\n' >"$tmp/global-attributes" &&
+  git -C "$r" config core.attributesFile "$tmp/global-attributes"; }; then
+  bad "-diff attribute: could not write the rules"
+fi
+printf 'hidden edit\n' >"$r/x.hid"
+printf 'global edit\n' >"$r/x.gl"
+printf 'a\0b\n' >"$r/x.bin"
+round r13b "$r" "$t2" .gitattributes x.hid x.gl x.bin
+if [[ $rc -eq 0 ]] && has '+hidden edit' && has '+global edit' && has 'Binary files /dev/null and b/x.bin differ'; then
+  ok "a -diff attribute does not hide an edit; a NUL file stays binary"
+else
+  bad "-diff attribute: rc=$rc"
+fi
+git -C "$r" config --unset core.attributesFile
+
+# If the hook cannot create its marker under plain git, its absence under the
+# script proves nothing.
+h="$tmp/hookrepo"
+if ! { mkdir -p "$tmp/hooks" && git init -q "$h" && printf 'h\n' >"$h/h.txt" &&
+  git -C "$h" commit -q --allow-empty -m h &&
+  printf '#!/bin/sh\ntouch "%s/hook.ran"\n' "$tmp" >"$tmp/hooks/post-index-change" &&
+  chmod +x "$tmp/hooks/post-index-change" && git -C "$h" config core.hooksPath "$tmp/hooks" &&
+  git -C "$h" add h.txt && git -C "$h" reset -q && [[ -e "$tmp/hook.ran" ]] && rm "$tmp/hook.ran"; }; then
+  bad "the hook does not run under plain git"
+fi
+round hook "$h" 'HEAD^{tree}' h.txt
+if [[ $rc -eq 0 && ! -e "$tmp/hook.ran" ]]; then
+  ok "a post-index-change hook does not run"
+else
+  bad "hook: rc=$rc"
+fi
+
+m="$tmp/super"
+one="" two=""
+if ! { git init -q "$m" && git init -q "$m/sub" && git -C "$m/sub" commit -q --allow-empty -m one &&
+  one=$(git -C "$m/sub" rev-parse HEAD) && git -C "$m" add sub 2>/dev/null &&
+  git -C "$m" commit -qm super && git -C "$m" config diff.ignoreSubmodules all &&
+  git -C "$m" config diff.submodule diff && git -C "$m/sub" commit -q --allow-empty -m two &&
+  two=$(git -C "$m/sub" rev-parse HEAD); }; then
+  bad "could not set up the submodule"
+fi
+round sub "$m" 'HEAD^{tree}' sub
+if [[ $rc -eq 0 && -n $two ]] && has "-Subproject commit $one" && has "+Subproject commit $two"; then
+  ok "a submodule shows as its old and new commit, whatever diff.ignoreSubmodules and diff.submodule say"
+else
+  bad "submodule: rc=$rc"
+fi
+
+e="$tmp/empty"
+git init -q "$e" && printf 'first\n' >"$e/f.txt"
+round e "$e" HEAD f.txt
+if [[ $rc -eq 2 ]] && neither && err_has "no tree named HEAD"; then
+  ok "a repository with no commit: exit 2"
+else
+  bad "no-commit repository: rc=$rc"
+fi
+
+# If TMPDIR lies inside a real checkout, the ceiling stops Git at $tmp.
+mkdir "$tmp/plain"
+GIT_CEILING_DIRECTORIES="$tmp" round plain "$tmp/plain" HEAD a.txt
+if [[ $rc -eq 2 ]] && err_has "not a git work tree"; then
+  ok "not a repository: exit 2"
+else
+  bad "not a repository: rc=$rc"
+fi
+pf=/dev/null
+for args in "" "--repo $r --base HEAD -- a.txt" "--repo $r --base HEAD --out $o/u.patch" "--bogus" "--out"; do
+  # shellcheck disable=SC2086 # Each string is one argument list.
+  run $args
+  if [[ $rc -eq 2 && ! -s "$tmp/out" && ! -e $o/u.patch ]]; then
+    ok "usage error: exit 2 ($args)"
+  else
+    bad "usage ($args): rc=$rc"
+  fi
+done
+run --help
+if [[ $rc -eq 2 ]] && err_has '#      3 no change since the base'; then
+  ok "--help prints the whole header, exit codes included"
+else
+  bad "--help: rc=$rc"
+fi
+
+printf '%d passed, %d failed\n' "$pass" "$fail"
+[[ $fail -eq 0 ]]
