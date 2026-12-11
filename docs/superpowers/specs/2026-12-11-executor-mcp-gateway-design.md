@@ -130,16 +130,17 @@ read-only, or a named list. A wrapped MCP server marks its own tools read-only
 (`readOnlyHint`), so for a server you do not control, use a named list or override the
 marks with `mcpRouter`'s `kinds` map. A tool that must ask first, or must never run, is
 set in the app's code with `withApprovals` (`always()` or `"denied"`); the spike proved
-both. The `mac` connection gets the same treatment as the bots, except that its approval
-mode `browser` lets Executor ask the owner in the browser.
+both. App code applies to every caller, so a per-agent difference comes only from the
+connection's tool list. The `mac` connection's approval mode `browser` lets Executor ask
+the owner in the browser.
 
 Rules:
 
 - Each bot gets its own account and its own connection. A new grant for the same user,
   URL and client revokes an older grant unused in the last hour, so bots must not share.
 - Approval prompts do not work for bots: an approval needs the bot's browser session.
-  Bots get no tool whose policy is `always()` approval. Destructive tools get a `"denied"`
-  rule in the bot's connection.
+  A bot's connection lists only tools that need no approval and leaves out destructive
+  ones.
 - Upstream keys are app-level accounts in Executor. Every caller of the app uses the key;
   no caller can read it.
 
