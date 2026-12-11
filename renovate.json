@@ -95,6 +95,14 @@
       "matchStrings": ["\\n      - run: pip install yamllint==(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"],
       "datasourceTemplate": "pypi",
       "depNameTemplate": "yamllint"
+    },
+    {
+      "customType": "regex",
+      "description": "Renovate updates the Gitleaks version and archive digest in gitleaks.yaml. The pre-commit hook uses Gitleaks from PATH.",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/gitleaks\\.yaml$/"],
+      "matchStrings": ["\\n  GITLEAKS_VERSION: \"(?<currentValue>v\\d+\\.\\d+\\.\\d+)\"\\n  GITLEAKS_SHA256: \"(?<currentDigest>[a-f0-9]{64})\"\\n"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "gitleaks/gitleaks"
     }
   ],
   "commitMessagePrefix": "chore(deps): ",
