@@ -4,6 +4,8 @@
 # shell as the login user, which is a way around the pod's own egress NetworkPolicy: curl from a
 # node reaches the internet the pod is not allowed to reach.
 #
+# docs/AGENT_DIAG.md describes these allowlists for the bot. Update it in the same change.
+#
 # Two allowlists, no denylists anywhere:
 #   1. a character set the whole command must fit inside, so no shell ever parses it;
 #   2. per-verb: every token starting with `-` must match an entry exactly.
