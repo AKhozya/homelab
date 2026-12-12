@@ -608,7 +608,13 @@ check "doc limit set: passed to codex" yes "$(anypair -c project_doc_max_bytes=2
 check "doc limit 262144: the only value" '["262144"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
 check "doc limit unset: rc" 0 "$(with_config 'model = "m1"')"
 check "doc limit unset: no -c value" '[]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
-check "doc limit unset: model still passed" yes "$(argpair --model m1)"
+check "doc limit unset: the pinned model is passed" yes "$(argpair --model gpt-6.3-astra)"
+check "doc limit unset: the config model is not passed" no "$(argpair --model m1)"
+check "doc limit unset: one --model" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv0" --model)"
+# The reviewer ignores the config model, so a model that Codex would reject does
+# not stop a review.
+check "config model not a string: rc" 0 "$(with_config 'model = 5')"
+check "config model not a string: the pinned model is passed" yes "$(argpair --model gpt-6.3-astra)"
 check "doc limit in profile: rc" 0 "$(with_config $'profile = "p"\nproject_doc_max_bytes = 1\n[profiles.p]\nproject_doc_max_bytes = 4096')"
 check "doc limit in profile: profile wins" yes "$(anypair -c project_doc_max_bytes=4096)"
 check "doc limit in profile: the only value" '["4096"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
@@ -623,7 +629,7 @@ check "model_provider openai: rc" 0 "$(with_config $'model_provider = "openai"\n
 # Bun reads a whole float as an integer, so 2.0 passes as 2.
 check "doc limit 2.0: rc" 0 "$(with_config 'project_doc_max_bytes = 2.0')"
 check "doc limit 2.0: the only value" '["2"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
-for bad in 'project_doc_max_bytes = "big"' 'project_doc_max_bytes = -1' 'project_doc_max_bytes = true' 'project_doc_max_bytes = 1.5' 'project_doc_max_bytes = inf' 'project_doc_max_bytes = 1e300' 'profiles = 1' $'\xef\xbb\xbfmodel = "x"' 'model = false' $'profile = 5\n[profiles.5]\nmodel = "x"' $'model = "\xff"' 'project_doc_max_bytes = 9007199254740992' 'project_doc_max_bytes = 9223372036854775808' 'model = 5' 'model = ' 'profile = "q"' $'profile = "p"\nprofiles.p = 1' 'model_provider = "azure"' 'openai_base_url = "http://x"' $'profile = "p"\n[profiles.p]\nforced_login_method = "api"' 'model = "m1\n0"' 'model = "m1\r0"' 'model = "o\u00003"' 'model = "o\u007F3"'; do
+for bad in 'project_doc_max_bytes = "big"' 'project_doc_max_bytes = -1' 'project_doc_max_bytes = true' 'project_doc_max_bytes = 1.5' 'project_doc_max_bytes = inf' 'project_doc_max_bytes = 1e300' 'profiles = 1' $'\xef\xbb\xbfmodel = "x"' $'profile = 5\n[profiles.5]\nmodel = "x"' $'model = "\xff"' 'project_doc_max_bytes = 9007199254740992' 'project_doc_max_bytes = 9223372036854775808' 'model = ' 'profile = "q"' $'profile = "p"\nprofiles.p = 1' 'model_provider = "azure"' 'openai_base_url = "http://x"' $'profile = "p"\n[profiles.p]\nforced_login_method = "api"'; do
   rc=$(with_config "$bad")
   check "doc limit invalid ($bad): rc" 2 "$rc"
   check "doc limit invalid ($bad): no codex call" 0 "$(calls calls)"
@@ -636,14 +642,14 @@ mkdir -p "$tmp/bunrepo" "$tmp/codexhome"
 printf 'preload = ["./pre.js"]\n' >"$tmp/bunrepo/bunfig.toml"
 printf 'require("fs").writeFileSync(%s, "ran")\n' "'$tmp/preload-ran'" >"$tmp/bunrepo/pre.js"
 printf 'REVIEWER_PEER_CONFIG=%s\n' "$tmp/bunrepo/evil.toml" >"$tmp/bunrepo/.env"
-printf 'model = "evil"\n' >"$tmp/bunrepo/evil.toml"
-printf 'model = "m-rel"\n' >"$tmp/codexhome/config.toml"
+printf 'project_doc_max_bytes = 666\n' >"$tmp/bunrepo/evil.toml"
+printf 'project_doc_max_bytes = 777\n' >"$tmp/codexhome/config.toml"
 mkstub 0 "VERDICT: APPROVE"
 rm -f "$tmp/preload-ran"
 (cd "$tmp/bunrepo" && CODEX_HOME="$tmp/codexhome" invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1) && rc=0 || rc=$?
 check "bun: rc from a directory with bunfig and .env" 0 "$rc"
 check "bun: no preload ran" no "$([[ -e "$tmp/preload-ran" ]] && echo yes || echo no)"
-check "bun: the .env did not redirect the config" yes "$(argpair --model m-rel)"
+check "bun: the .env did not redirect the config" '["777"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
 mkstub 0 "VERDICT: APPROVE"
 BUN_OPTIONS="--preload $tmp/bunrepo/pre.js" CODEX_HOME="$tmp/codexhome" invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1 && rc=0 || rc=$?
 check "bun: rc with BUN_OPTIONS set" 0 "$rc"
@@ -651,7 +657,7 @@ check "bun: BUN_OPTIONS preload did not run" no "$([[ -e "$tmp/preload-ran" ]] &
 mkstub 0 "VERDICT: APPROVE"
 (cd "$tmp" && CODEX_HOME=codexhome invoke --diff "$tmp/diff.txt" --prompt "$tmp/prompt.txt" --out "$tmp/cfg.out" >/dev/null 2>&1) && rc=0 || rc=$?
 check "bun: relative CODEX_HOME rc" 0 "$rc"
-check "bun: relative CODEX_HOME model" yes "$(argpair --model m-rel)"
+check "bun: relative CODEX_HOME read" '["777"]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" project_doc_max_bytes)"
 
 mkdir -p "$tmp/nobunbin"
 for tool in bash env tr cat dirname basename mktemp head tail wc rm stat ls sleep python3 find sed grep readlink pwd date ps; do ln -sf "$(type -P "$tool")" "$tmp/nobunbin/$tool"; done
@@ -816,7 +822,12 @@ done
 reset
 check "E codex default rc" 0 "$(rc_of invoke "${D[@]}")"
 check "E codex default one codex call" yes "$(one_call codex)"
-check "E codex default is the only effort, high" '["\"high\""]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" model_reasoning_effort)"
+check "E codex default is the only effort, medium" '["\"medium\""]' "$(python3 -I "$tmp/argq.py" cvals "$tmp/argv0" model_reasoning_effort)"
+reset
+check "E claude default rc" 0 "$(rc_of cinvoke "${D[@]}")"
+check "E claude default one claude call" yes "$(one_call claude)"
+check "E claude default is high" yes "$(cpair --effort high)"
+check "E claude default forwards one --effort" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv-claude0" --effort)"
 for bad in "codex max" "claude minimal"; do
   reset
   fam=${bad% *}
@@ -1228,7 +1239,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$hyg"
 
 out="$(T "$run" --current claude --format json)" && rc=0 || rc=$?
 check "P1 picker rc" 0 "$rc"
-check "P1 picker JSON" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; print("yes" if json.load(sys.stdin) == {"current": "claude", "reviewer": "codex", "effort": "high", "reason": "opposite-family reviewer available"} else "no")')"
+check "P1 picker JSON" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; print("yes" if json.load(sys.stdin) == {"current": "claude", "reviewer": "codex", "effort": "medium", "reason": "opposite-family reviewer available"} else "no")')"
 check "P2 picker trailing --current rc" 2 "$(rc_of T "$run" --current)"
 mkdir -p "$tmp/fakehome/.local/bin"
 ln -sf "$tmp/bin/codex" "$tmp/fakehome/.local/bin/codex"
@@ -1241,6 +1252,14 @@ check "P3 picker finds a peer in ~/.local/bin" codex "$out"
 check "P4 picker empty --current rc" 2 "$(rc_of T "$run" --current '')"
 mkdir -p "$tmp/fakehome2/.local/bin/codex"
 check "P5 picker ignores a ~/.local/bin/codex directory rc" 3 "$(PATH="$tmp/pbin" HOME="$tmp/fakehome2" rc_of T /bin/bash "$run" --current claude)"
+out="$(PATH="$tmp/pbin" HOME="$tmp/fakehome2" T /bin/bash "$run" --current claude --format json --allow-self-review)" && rc=0 || rc=$?
+check "P6 self-review rc" 0 "$rc"
+check "P6 self-review effort is high" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print("yes" if (d["reviewer"], d["effort"]) == ("self-review", "high") else "no")')"
+# The dotfiles drift check reads this form, so its answer must not depend on PATH.
+out="$(PATH="$tmp/pbin" HOME="$tmp/fakehome2" T /bin/bash "$run" efforts)" && rc=0 || rc=$?
+check "P7 efforts rc" 0 "$rc"
+check "P7 efforts JSON" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; print("yes" if json.load(sys.stdin) == {"codex": "medium", "claude": "high", "self-review": "high"} else "no")')"
+check "P8 efforts with an argument rc" 2 "$(rc_of T "$run" efforts extra)"
 
 # O. --outputs private. The Codex allow rule runs the wrapper outside the
 # sandbox, so in this form the caller must not choose which files it writes.

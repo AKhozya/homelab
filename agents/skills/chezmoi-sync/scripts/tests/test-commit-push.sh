@@ -441,6 +441,67 @@ case_foreign_below() {
   case $OUT in *"mine [not this run]"*) bad "own commit marked" ;; *) ok ;; esac
 }
 
+case_expect_tip() {
+  setup
+  printf 'a2\n' >"$W/a"
+  local before
+  before=$(tip)
+  run --expect-tip "$before" -m mine -- a
+  eq "$RC" 0 exit
+  eq "$(git -C "$W" rev-parse "$(tip)^")" "$before" parent
+  eq "$(rtip)" "$(tip)" "remote tip"
+}
+
+case_expect_tip_local_moved() {
+  setup
+  local expected
+  expected=$(tip)
+  printf 'b2\n' >"$W/b"
+  git -C "$W" commit -qm foreign -- b
+  local foreign
+  foreign=$(tip)
+  printf 'a2\n' >"$W/a"
+  run --expect-tip "$expected" -m mine -- a
+  eq "$RC" 6 exit
+  has "not at the expected tip"
+  eq "$(tip)" "$foreign" branch
+  eq "$(count "$T/commit-tree.calls")" 0 "commit-tree calls"
+  eq "$(rtip)" "$expected" remote
+}
+
+# If the push omits the lease, it fast-forwards the remote branch and restores the removed
+# commit. If another session fetches after the rewind, the tracking ref moves too, so the lease
+# must name the expected commit to refuse this push.
+case_expect_tip_remote_rewound() {
+  setup
+  printf 'b2\n' >"$W/b"
+  git -C "$W" commit -qm second -- b
+  git -C "$W" push -q origin master 2>/dev/null
+  local second first
+  second=$(tip)
+  first=$(tip "$second^")
+  git -C "$T/remote.git" update-ref refs/heads/master "$first"
+  git -C "$W" update-ref refs/remotes/origin/master "$first"
+  printf 'a2\n' >"$W/a"
+  run --expect-tip "$second" -m mine -- a
+  eq "$RC" 1 exit
+  has "Do not run this script again"
+  eq "$(rtip)" "$first" remote
+}
+
+case_expect_tip_usage() {
+  setup
+  printf 'a2\n' >"$W/a"
+  local before
+  before=$(tip)
+  run --expect-tip nosuchcommit -m m -- a
+  eq "$RC" 2 "exit for an unknown commit"
+  has "names no commit"
+  run --expect-tip
+  eq "$RC" 2 "exit without a value"
+  eq "$(tip)" "$before" branch
+}
+
 case_feature_first_push() {
   setup
   git -C "$W" checkout -q -b feature
@@ -517,7 +578,8 @@ all_cases=(only_named delete_and_add refused_paths file_to_folder no_match nothi
   later_commit_not_pushed pushed_first push_refused foreign_below feature_first_push
   shared_staging_kept index_locked revert_after_first_entry
   hook_missing merge_in_progress op_folders merge_during_signing ref_locked bad_gpgsign
-  two_push_urls push_no_answer)
+  two_push_urls push_no_answer expect_tip expect_tip_local_moved expect_tip_remote_rewound
+  expect_tip_usage)
 if [ $# -gt 0 ]; then
   selected=("$@")
 else

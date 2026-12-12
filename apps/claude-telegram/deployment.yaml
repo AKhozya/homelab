@@ -278,7 +278,8 @@ spec:
               mkdir -p ~/data
 
               # Codex CLI state (~/.codex on PVC). config.toml rewritten every init — drift-heals
-              # model/effort/trust (mirrors mac ~/.codex/config.toml for the review gate).
+              # model/effort/trust (mirrors mac ~/.codex/config.toml) for interactive sessions.
+              # Reviews ignore this file's model and effort: reviewer-peer pins both.
               # Auth = ChatGPT-plan tokens (auth.json copied from mac — the official codex
               # headless path). Seeded ONLY if absent: codex refreshes tokens in place on the
               # PVC; re-seeding the (stale) secret snapshot would clobber live tokens. If pod
