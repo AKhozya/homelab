@@ -52,3 +52,7 @@ target/
 
 # Plans and specs stay local: the repo is public, and plans are internal working notes
 docs/plans/
+
+# Executor drill keys and owner password (apps/executor/drill/README.md)
+apps/executor/drill/drill.env
+apps/executor/drill/owner.pw

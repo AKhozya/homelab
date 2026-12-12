@@ -1,0 +1,44 @@
+# Disposable Executor for drills on Rancher Desktop (README.md here). No Flux root or CI
+# root lists this directory. Build it with --load-restrictor LoadRestrictionsNone: the
+# resources sit one level up, and `resources: [..]` fails as a cycle.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: executor
+resources:
+  - ../namespace.yaml
+  - ../serviceaccount.yaml
+  - ../networkpolicy.yaml
+  - ../storage.yaml
+  - ../service.yaml
+  - ../deployment.yaml
+
+components:
+  - ../../components/allow-dns-egress
+
+secretGenerator:
+  - name: executor-env
+    envs:
+      - drill.env
+
+patches:
+  # An empty PVC has no .owner-set.
+  - target:
+      kind: Deployment
+      name: executor
+    patch: |-
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: owner-guard
+      - op: test
+        path: /spec/template/spec/initContainers/0/env/0/name
+        value: ALLOW_NO_OWNER
+      - op: replace
+        path: /spec/template/spec/initContainers/0/env/0/value
+        value: "true"
+  # With ALLOW_NO_OWNER=true the first caller can claim the instance: no ingress rule.
+  - target:
+      kind: NetworkPolicy
+      name: executor-network-policy
+    patch: |-
+      - op: remove
+        path: /spec/ingress
