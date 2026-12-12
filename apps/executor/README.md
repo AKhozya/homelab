@@ -172,7 +172,44 @@ Check, monthly. A difference fails the check:
 | exactly one service named `executor` | `npx wrangler@4.173.1 vpc service list` |
 | its host and port equal the table above | the same list, or `vpc service get <ID>` |
 | its tunnel equals `CF_TUNNEL_UUID` | `vpc service get <ID>`, compared in the shell with the variable above, never printed |
-| no VPC Network on the homelab tunnel | wrangler 4.173.1 has no command for it (`wrangler vpc --help` lists only `service`). Check in the Cloudflare dashboard; not run yet |
+| every VPC binding in every Worker targets the `executor` VPC Service | the loop below, for every Worker on the dashboard's Workers & Pages page. wrangler 4.173.1 cannot list Workers: no command in its `--help` does |
+
+A VPC Network is a binding in a Worker's configuration, not a resource in the account. A binding to the tunnel ID reaches everything cloudflared can reach. A binding to `cf1:network` reaches the routes in the account's default virtual network, and the tunnel's private route (`192.168.1.129/32`, rustdesk) can be one of them. The dashboard's Workers VPC → Networks tab lists the targets a Worker could bind. It does not show which Workers bind them.
+
+The loop passes if it prints no `FAIL` line and every binding ends in `-> executor`. It reads the service ID into `SID` without printing it:
+
+```sh
+WORKERS="<names>"  # every Worker on the dashboard's Workers & Pages page, space-separated
+SID=$(set -o pipefail; npx wrangler@4.173.1 vpc service list | awk -F'│' '$3 ~ / executor / {gsub(/ /,"",$2); print $2}') &&
+  [ ${#SID} -eq 36 ] || echo "FAIL, executor service ID not read"
+for w in $WORKERS; do
+  vs=$(set -o pipefail; npx wrangler@4.173.1 deployments status --name "$w" --json 2>/dev/null |
+    jq -r '.versions[].version_id') && [ -n "$vs" ] || { echo "$w: FAIL, deployment not read"; continue; }
+  for v in $vs; do
+    out=$(set -o pipefail; npx wrangler@4.173.1 versions view "$v" --name "$w" --json 2>/dev/null |
+      jq -r --arg w "$w" --arg sid "$SID" '[.resources.bindings[] | select(.type | test("vpc"))]
+        | "\($w): \(length) VPC binding(s) \(map(.type + " " + .name + (if (tostring | contains($sid)) then " -> executor" else " -> OTHER" end)))"') &&
+      [ -n "$out" ] && echo "$out" || echo "$w: FAIL, version $v not read"
+  done
+done
+```
+
+| Run | Result |
+| --- | --- |
+| 2026-12-12 | two Workers, Percy's and one unrelated to the homelab; each printed `0 VPC binding(s)`. The dashboard's Bindings pages agreed |
+| a name with no Worker | prints `FAIL, deployment not read` |
+| a version ID that does not exist | prints `FAIL, version <ID> not read` |
+| `vpc service list` exits non-zero, or `SID` is empty | prints `FAIL, executor service ID not read` |
+| the classifier on hand-made bindings: one holding the service ID, one holding another ID | `-> executor`, then `-> OTHER` |
+
+No VPC binding existed on 2026-12-12, so two parts of the loop are untested against real output. Percy's binding to the `executor` VPC Service will be the first. The loop must print `-> executor` for that binding.
+
+| Untested part | What the loop does | How to verify it |
+| --- | --- | --- |
+| the type string of a VPC binding | matches any type that contains `vpc` | read the type that Percy's binding prints |
+| the field that holds the service ID | searches the whole binding, so an ID in an unrelated field also matches | find the field in Percy's binding with `versions view --json` |
+
+If the field is still unknown, treat `-> executor` as provisional and confirm the binding's destination on the Worker's Settings → Bindings page in the dashboard.
 
 The cloudflared egress policy limits what any VPC Service on the tunnel can reach. Traffic through a VPC Service skips Cloudflare Access.
 
