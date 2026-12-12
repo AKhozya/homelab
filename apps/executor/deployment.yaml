@@ -151,8 +151,10 @@ spec:
             requests:
               cpu: 10m
               memory: 16Mi
+            # Allow CPU bursts for the probe: at 50m, CPUThrottlingHigh fired. If the probe times out
+            # once, the Service loses its only ready endpoint.
             limits:
-              cpu: 50m
+              cpu: 500m
               memory: 32Mi
           volumeMounts:
             - name: tmp
