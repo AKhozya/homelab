@@ -18,6 +18,8 @@ gpu_vendor: intel
 # Granted `adm` group membership so interactive reads of
 # /var/log/node-maintenance/ work without sudo.
 admin_user: akhozya
+# Moved from zsh on 2026-12-12 (dotfiles bash migration); rollback: /usr/bin/zsh.
+admin_login_shell: /usr/bin/bash
 
 # ---- NIC tuning (Intel I226-V igc workaround) ----
 # Force 1Gbps + EEE off on enp3s0 to prevent link drops.
