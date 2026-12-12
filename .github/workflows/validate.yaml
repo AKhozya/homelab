@@ -117,6 +117,7 @@ jobs:
         with:
           # The db_switchover step below compares HEAD with HEAD^1.
           fetch-depth: 2
+      - uses: ./.github/actions/install-yq
       - name: Offline tests for the node-maintenance scripts
         # The whole-script harness (node-maintenance/lib/tests/heal-harness) needs a privileged
         # local container and several minutes, so it runs on the workstation, not here.
@@ -128,6 +129,7 @@ jobs:
           bash node-maintenance/ansible/roles/nas_watch/tests/test-probe.sh
           bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh
           bash node-maintenance/ansible/tests/test-get-url-retry.sh
+          bash node-maintenance/ansible/tests/test-phase2-db-order.sh
       - name: db_switchover tests, if their files changed
         # They take minutes, over this workflow's budget (operator decision 2026-12-01). If git cannot
         # compare the commits, it exits non-zero and the tests run.
@@ -140,6 +142,17 @@ jobs:
           fi
           KUBECONFIG=/nonexistent bash "$role/tests/run-parallel.sh" -j "$(nproc)"
           KUBECONFIG=/nonexistent bash "$role/tests/test-db-switchover-phase2.sh"
+      - name: phase2 db-switchover wiring tests, if their files changed
+        # About two minutes on 8 cores, over this workflow's budget: the same rule as the step above.
+        timeout-minutes: 20
+        run: |
+          a=node-maintenance/ansible
+          if git diff --quiet HEAD^1 HEAD -- "$a/phase2.yml" "$a/tasks" "$a/tests" "$a/group_vars" \
+            "$a/roles/db_switchover/files/db-switchover-phase2.sh" .github/workflows/validate.yaml; then
+            echo "skipped: no change to the phase2 wiring or validate.yaml"
+            exit 0
+          fi
+          KUBECONFIG=/nonexistent bash "$a/tests/test-db-switchover-phase2-include.sh" -j "$(nproc)"
       - name: Offline tests for the Cloudflare route sync
         run: python3 -m unittest discover -s infrastructure/configs/cloudflare/route-sync/tests -v
       - name: Offline tests for the Executor scripts

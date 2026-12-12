@@ -13,6 +13,10 @@
   become: false
 
   tasks:
+    # First and whatever the switch: every later play reads nm_run_id.
+    - name: Run ID and run directory for the db-switchover steps
+      ansible.builtin.import_tasks: tasks/db-switchover-phase2-run.yml
+
     - name: CP control-plane gate — verify k3s loopback LB (127.0.0.1:6443) routes to apiserver
       # phase1 just rebooted the CP. After a reboot the k3s client load balancer on 127.0.0.1:6443 can
       # wedge while the apiserver still answers on the node IP. The embedded controller-manager and every
@@ -155,9 +159,21 @@
         - phase2_marks.results[1].stat.exists
         - phase2_marks.results[1].stat.mtime > phase2_marks.results[0].stat.mtime
 
+    - name: Stop guard — skip this worker after a db-switchover stop of this run
+      ansible.builtin.include_tasks: tasks/db-switchover-phase2-guard.yml
+      when: db_switchover_phase2 | bool
+
     - name: Verify SSH reachable before start
       ansible.builtin.wait_for_connection:
         timeout: 120
+
+    # The driver moves the MySQL primary off this worker before the cordon: HAProxy cannot
+    # reschedule its writer onto a cordoned node.
+    - name: Database step pre — check Postgres, move the MySQL primary off this worker
+      ansible.builtin.include_tasks: tasks/db-switchover-phase2.yml
+      vars:
+        dbsw_step: pre
+      when: db_switchover_phase2 | bool
 
     - name: Cordon node
       kubernetes.core.k8s:
@@ -170,6 +186,13 @@
             unschedulable: true
       delegate_to: localhost
       become: false
+
+    # The cordon makes CNPG switch its primary over; this step waits for that.
+    - name: Database step post-cordon — wait for the Postgres switchover
+      ansible.builtin.include_tasks: tasks/db-switchover-phase2.yml
+      vars:
+        dbsw_step: post-cordon
+      when: db_switchover_phase2 | bool
 
     - name: Refresh the mirrorlist
       ansible.builtin.include_tasks: tasks/refresh-mirrorlist.yml
@@ -211,6 +234,13 @@
       changed_when: false
       delegate_to: localhost
       become: false
+
+    # Last check before the reboot: no primary may be on this worker, after the upgrade too.
+    - name: Database step final — no primary on this worker before the reboot
+      ansible.builtin.include_tasks: tasks/db-switchover-phase2.yml
+      vars:
+        dbsw_step: final
+      when: db_switchover_phase2 | bool
 
     - name: Hold node-isolation-heal during the orchestrated reboot (worker-local interlock)
       # The isolation watchdog skips its ladder while this file exists (<1h old) — the
@@ -397,6 +427,11 @@
   become: true
 
   tasks:
+    # First, so a database stop of this run also skips the cold-cycle.
+    - name: Stop guard — skip the VM after a db-switchover stop of this run
+      ansible.builtin.include_tasks: tasks/db-switchover-phase2-guard.yml
+      when: db_switchover_phase2 | bool
+
     # PLAY 1b has one host, so a failed or unreachable VM would end the whole playbook before
     # PLAY 2 clears phase2-pending.
     - name: Verify SSH reachable before start
@@ -840,55 +875,12 @@
           # TYPE node_maintenance_last_run_unixtime gauge
           node_maintenance_last_run_unixtime {{ ansible_facts['date_time'].epoch }}
 
-    # Phase 2 does not run the firewall role. That role's drift-heal sets log_martians back to 1.
-    # So this task reads the values that the reboots left.
-    # The bot reads the report file because its SSH account cannot read /proc/sys or run ip.
+    # Before the report: it copies this run's database lines.
+    - name: Database outcomes, report lines and alert metric
+      ansible.builtin.import_tasks: tasks/db-switchover-phase2-outcomes.yml
+
     - name: Post-reboot node check (log_martians and static default route)
-      ansible.builtin.shell: |
-        set -uo pipefail
-        out=/var/log/node-maintenance/post-reboot-check.txt
-        # If a read fails, the probe exits non-zero, so the report says no-answer and not a wrong value.
-        # A backup static route must not hide a DHCP default, so every default route must be static.
-        # The protocol check needs each multipath route and its nexthop lines on one line, so it uses -o.
-        probe='a=$(cat /proc/sys/net/ipv4/conf/all/log_martians) || exit 1
-        d=$(cat /proc/sys/net/ipv4/conf/default/log_martians) || exit 1
-        routes=$(ip -o -4 route show default) || exit 1
-        t=$(printf "%s\n" "$routes" | grep -c .); n=$(printf "%s\n" "$routes" | grep -E -v "(^| )proto static( |$)" | grep -c .)
-        if [ "$t" -gt 0 ] && [ "$n" -eq 0 ]; then r=static; else r=not-static; fi
-        echo "boot=$(uptime -s | tr " " T) log_martians_all=$a log_martians_default=$d default_route=$r"'
-        report() {
-          case "$2" in
-            *" log_martians_all=1 log_martians_default=1 default_route=static") echo "PASS $1 $2" ;;
-            *) echo "FAIL $1 $2" ;;
-          esac
-        }
-        # The header carries the systemd invocation ID, which the bot prompt in ExecStopPost also carries.
-        # If this task cannot replace the report, the bot finds either no file or a header from another run.
-        rm -f "$out"
-        # ConnectTimeout covers only the connection. timeout also stops a probe that hangs after it.
-        # The directory is root:adm 0750 and new files get group root, so 0644 keeps the file adm-only.
-        # Bash ignores set -e in this if condition. If a write fails, || exit 1 stops the subshell.
-        if (
-          echo "# post-reboot check $(date -u +%FT%TZ) run={{ lookup('env', 'INVOCATION_ID') }}" || exit 1
-          report {{ groups['control_plane'][0] }} "$(timeout -k 5 30 bash -c "$probe" 2>/dev/null || echo no-answer)" || exit 1
-        {% for h in groups['workers'] %}
-          report {{ h }} "$(timeout -k 5 30 ssh -p 65300 -i {{ state_dir }}/.ssh/id_ed25519 \
-            -o UserKnownHostsFile=/etc/node-maintenance/known_hosts -o StrictHostKeyChecking=yes \
-            -o ConnectTimeout=10 -o BatchMode=yes \
-            node-maintenance@{{ hostvars[h].ansible_host }} "$probe" 2>/dev/null || echo no-answer)" || exit 1
-        {% endfor %}
-        ) >"$out.tmp" && chmod 0644 "$out.tmp" && mv -f "$out.tmp" "$out"; then
-          grep -c '^FAIL' "$out" || true
-        else
-          rm -f "$out.tmp"
-          echo unknown
-        fi
-      args:
-        executable: /bin/bash
-      register: post_reboot_check
-      changed_when: false
-      # If this task fails the play, phase2-pending stays set and systemd skips the bot trigger.
-      failed_when: false
+      ansible.builtin.import_tasks: tasks/post-reboot-check.yml
 
     - name: Read updated packages summary
       ansible.builtin.slurp:
@@ -897,14 +889,7 @@
       failed_when: false
 
     - name: Build Telegram summary message
-      ansible.builtin.set_fact:
-        tg_summary: |
-          {{ ('⚠️ Node maintenance INCOMPLETE — skipped: ' ~ (phase2_skipped_hosts | join(', ')))
-             if (phase2_skipped_hosts | default([]) | length > 0) else '✅ Node maintenance complete' }}
-          Nodes: {{ groups['all'] | join(', ') }}
-          Alerts still firing: {{ firing_alerts_count | default(0) }}
-          Post-reboot node checks failed: {{ post_reboot_check.stdout | default('', true) or 'unknown' }}
-          Log: /var/log/node-maintenance/phase2-{{ '%d-%m-%Y' | strftime(ansible_facts['date_time'].epoch | int) }}.log
+      ansible.builtin.import_tasks: tasks/phase2-summary.yml
 
     - name: Telegram — success summary
       ansible.builtin.include_tasks: tasks/telegram.yml

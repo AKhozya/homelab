@@ -1,0 +1,63 @@
+---
+# Phase 2 does not run the firewall role. That role's drift-heal sets log_martians back to 1.
+# So this task reads the values that the reboots left.
+# The bot reads the report file because its SSH account cannot read /proc/sys or run ip.
+# post_reboot_shell_bin and post_reboot_ssh_bin exist for the offline test; production leaves them unset.
+- name: Post-reboot node check (log_martians and static default route)
+  ansible.builtin.shell: |
+    set -uo pipefail
+    out={{ post_reboot_report | quote }}
+    # If a read fails, the probe exits non-zero, so the report says no-answer and not a wrong value.
+    # A backup static route must not hide a DHCP default, so every default route must be static.
+    # The protocol check needs each multipath route and its nexthop lines on one line, so it uses -o.
+    probe='a=$(cat /proc/sys/net/ipv4/conf/all/log_martians) || exit 1
+    d=$(cat /proc/sys/net/ipv4/conf/default/log_martians) || exit 1
+    routes=$(ip -o -4 route show default) || exit 1
+    t=$(printf "%s\n" "$routes" | grep -c .); n=$(printf "%s\n" "$routes" | grep -E -v "(^| )proto static( |$)" | grep -c .)
+    if [ "$t" -gt 0 ] && [ "$n" -eq 0 ]; then r=static; else r=not-static; fi
+    echo "boot=$(uptime -s | tr " " T) log_martians_all=$a log_martians_default=$d default_route=$r"'
+    report() {
+      case "$2" in
+        *" log_martians_all=1 log_martians_default=1 default_route=static") echo "PASS $1 $2" ;;
+        *) echo "FAIL $1 $2" ;;
+      esac
+    }
+    # The header carries the systemd invocation ID, which the bot prompt in ExecStopPost also carries.
+    # If this task cannot replace the report, the bot finds either no file or a header from another run.
+    rm -f "$out"
+    # ConnectTimeout covers only the connection. timeout also stops a probe that hangs after it.
+    # The directory is root:adm 0750 and new files get group root, so 0644 keeps the file adm-only.
+    # Bash ignores set -e in this if condition. If a write fails, || exit 1 stops the subshell.
+    if (
+      echo "# post-reboot check $(date -u +%FT%TZ) run={{ lookup('env', 'INVOCATION_ID') }}" || exit 1
+      report {{ groups['control_plane'][0] }} "$(timeout -k 5 30 {{ post_reboot_shell_bin | default('bash') }} -c "$probe" 2>/dev/null || echo no-answer)" || exit 1
+    {% for h in groups['workers'] %}
+      report {{ h }} "$(timeout -k 5 30 {{ post_reboot_ssh_bin | default('ssh') }} -p 65300 -i {{ state_dir }}/.ssh/id_ed25519 \
+        -o UserKnownHostsFile=/etc/node-maintenance/known_hosts -o StrictHostKeyChecking=yes \
+        -o ConnectTimeout=10 -o BatchMode=yes \
+        node-maintenance@{{ hostvars[h].ansible_host }} "$probe" 2>/dev/null || echo no-answer)" || exit 1
+    {% endfor %}
+    {% if db_switchover_phase2 | bool %}
+      # A header from another invocation means the outcome tasks did not write the lines of this run.
+      # A failed copy publishes no report, so the bot reads that as a missing report.
+      dbl={{ (dbsw_phase2_run_root ~ '/' ~ (nm_run_id | default('')) ~ '/db-lines') | quote }}
+      want={{ ('# db run=' ~ lookup('env', 'INVOCATION_ID')) | quote }}
+      if IFS= read -r hdr 2>/dev/null <"$dbl" && [ "$hdr" = "$want" ]; then
+        tail -n +2 "$dbl" || exit 1
+      else
+        echo "FAIL db - unknown step=- reason=database-outcome-unwritten" || exit 1
+      fi
+    {% endif %}
+    ) >"$out.tmp" && chmod 0644 "$out.tmp" && mv -f "$out.tmp" "$out"; then
+      # FAIL db lines have their own summary lines; this count keeps its meaning: failed node probes.
+      awk '/^FAIL / && !/^FAIL db / { n++ } END { print n + 0 }' "$out"
+    else
+      rm -f "$out.tmp"
+      echo unknown
+    fi
+  args:
+    executable: /bin/bash
+  register: post_reboot_check
+  changed_when: false
+  # If this task fails the play, phase2-pending stays set and systemd skips the bot trigger.
+  failed_when: false
