@@ -6,18 +6,18 @@ A snapshot of what runs in the cluster and how it's postured. For *why* it's bui
 
 ## Platform facts
 
-- **17** applications across **29** namespaces in git (33 live incl. k8s system namespaces)
-- **68** NetworkPolicy resources live (54 raw manifests in git — operator- and component-generated policies make up the delta) — default-deny posture; presence enforced by Kyverno
+- **18** applications across **30** namespaces in git (34 live incl. k8s system namespaces)
+- **71** NetworkPolicy resources live (56 raw manifests in git — operator- and component-generated policies make up the delta) — default-deny posture; presence enforced by Kyverno
 - **13** Kyverno CEL `ValidatingPolicy` resources (policies.kyverno.io/v1) — **all Deny-enforcing**, sole policy engine since 2026-07-12 (kyverno.io/v1 ClusterPolicies deleted after 8-day parity soak; live admission attribution proven per-policy for the 12 cluster-wide ones; `blocky-restricted`'s evidence is the lab and an offline Kyverno CLI run). `require-networkpolicy` matches controllers directly with autogen off (autogen rewrites void top-level-metadata checks)
-- **60** SOPS-encrypted Secrets in git — no plaintext secret in Git
+- **61** SOPS-encrypted Secrets in git — no plaintext secret in Git
 - **12** HelmReleases (live = git) — drift detection enabled, with targeted timeouts; rollback on all but immich, which retries a failed upgrade (RetryOnFailure) because rollback cannot reverse its DB migrations
 - **3** PriorityClasses (critical / standard / batch) — every workload sets one except `rustdesk`, `warp-beacon` and the `intel-gpu-plugin` DaemonSet (live, 2026-09-28)
 - Monthly image-CVE scan: the `trivy-scan` CronJob, on the 1st at 08:00 UTC (replaced the always-on trivy-operator 2026-07-14)
-- **PSS:** 11 namespaces `restricted`, 10 `baseline`, 7 `privileged` (each justified — GPU, hostPath, host-network, Blocky's hostPort 53)
+- **PSS:** 12 namespaces `restricted`, 10 `baseline`, 7 `privileged` (each justified — GPU, hostPath, host-network, Blocky's hostPort 53)
 
 ## Applications
 
-The 17 apps, with namespace, storage, database, SSO and external access, are listed in [subsystems/apps.md](subsystems/apps.md). The claude-telegram bot's RBAC boundary, set 2026-08-06 (`apps/claude-telegram/rbac.yaml`):
+The 18 apps, with namespace, storage, database, SSO and external access, are listed in [subsystems/apps.md](subsystems/apps.md). The claude-telegram bot's RBAC boundary, set 2026-08-06 (`apps/claude-telegram/rbac.yaml`):
 
 | Access | Scope |
 |---|---|
@@ -113,5 +113,6 @@ Worker self-heal watchdogs: `clusterip_heal` (post-reboot kube-proxy DNAT wedge 
 | Next change that restarts MySQL | Remove the three `BOOTSTRAP_*_TIMEOUT` env vars from `infrastructure/configs/databases/mysql/cluster.yaml`. They do nothing from crVersion 1.3.0. The comment there says why. Removing them alone restarts MySQL |
 | Each monthly review until done, and each immich update PR | `IMMICH_HOST: "0.0.0.0"` in `apps/immich/release.yaml` works around [immich-app/immich#33466](https://github.com/immich-app/immich/issues/33466). The fix, [immich-app/immich#33480](https://github.com/immich-app/immich/pull/33480), merged 2026-11-19; v3.4.2, the latest release then, does not include it. A release includes the fix if `gh release view <tag> -R immich-app/immich --json body -q .body \| grep -c pull/33480` prints 1 or more. If the deployed version includes it, remove `IMMICH_HOST` and its comment. After the rollout, check that `up{namespace="immich"}` is 1 for ports 8081 and 8082 |
 | After the first Saturday run with `db_switchover_phase2` on | Read the driver log `/var/log/node-maintenance/db-switchover/phase2/<run id>.log`, the results file `/var/log/node-maintenance/db-switchover/results/<run id>.log`, both metrics (`node_maintenance_db_switchover_unfinished` and `node_maintenance_db_switchover_stop_active`) and the bot's review. `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status` on the CP prints the run's stop, verdicts and metric lines. See [the node-maintenance README](../node-maintenance/README.md#database-steps-in-phase-2-db-switchover-phase2sh) |
+| From 2027-01, each monthly review until done | Bash migration follow-up (dotfiles `docs/2026-12-03-bash-migration-design.md`, rollout step 8). If no node or Mac went back to zsh and no shell regression is open, open a dotfiles PR that removes `dot_zshrc.tmpl` and the zsh plugin entries in the Brewfile. `plugin-update` and its zsh tests stay. The nodes need nothing: the operator removed their zsh packages on 2026-12-12. Expect one `/usr/bin/zsh → /usr/bin/bash` login-shell warning on each of cp, w1 and w2 in the 2027-01-01 security scan (memory `security_scan_gotchas.md`). Delete this row after the dotfiles PR merges |
 | 2027-11-19 | `cloudflare-tunnel-mgmt-token` expires at Cloudflare; rotate before then |
 | 2027-03-31 | 180-day secret rotation — every row in SECRETS_ROTATION.md that shows 2027-03-31 (the 2026-10-02 batch). Follow [SECRETS_ROTATION.md](SECRETS_ROTATION.md). Blocky's PostgreSQL user keeps its own date (2026-12-05) |

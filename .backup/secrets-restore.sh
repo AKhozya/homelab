@@ -289,14 +289,16 @@ echo "   ✅ OIDC integration secrets restored"
 # =============================================================================
 # Namespaces this script restores nothing into — bootstrap prerequisite
 # =============================================================================
-# homepage has no secret to restore, and rustdesk's only secret (beacon-key) is
-# SOPS-encrypted in git, so on a bare cluster neither namespace exists yet.
-# infrastructure-configs still applies objects into both: resource-governance
-# ResourceQuota/LimitRange and claude-telegram RoleBindings. The apps Kustomization
-# owns apps/*/namespace.yaml and declares dependsOn: infrastructure-configs. So
-# infrastructure-configs fails with `namespaces "homepage" not found`, and apps never
-# runs. No retry clears this. Creating both namespaces here, before Flux bootstrap,
-# breaks the cycle.
+# This script restores no Secret into homepage, rustdesk or executor.
+# cert-manager issues TLS Secrets for homepage and executor.
+# rustdesk and executor keep their application Secrets SOPS-encrypted in git.
+# So on a bare cluster these namespaces do not exist yet.
+# infrastructure-configs applies objects into them: resource-governance
+# ResourceQuota/LimitRange, and claude-telegram RoleBindings in homepage and rustdesk.
+# The apps Kustomization owns apps/*/namespace.yaml and depends on
+# infrastructure-configs, so infrastructure-configs fails with
+# `namespaces "homepage" not found` on every retry, and apps never runs. Creating the
+# namespaces here, before Flux bootstrap, breaks the cycle.
 #
 # Unsolved: `require-networkpolicy` is a Deny ValidatingPolicy that counts the
 # NetworkPolicies already live in the target namespace. Flux server-side dry-runs its
@@ -307,7 +309,8 @@ echo "   ✅ OIDC integration secrets restored"
 echo "📦 Pre-creating namespaces with nothing to restore (Flux bootstrap ordering)..."
 kubectl create namespace homepage --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace rustdesk --dry-run=client -o yaml | kubectl apply -f -
-echo "   ✅ homepage, rustdesk"
+kubectl create namespace executor --dry-run=client -o yaml | kubectl apply -f -
+echo "   ✅ homepage, rustdesk, executor"
 
 # =============================================================================
 # Summary

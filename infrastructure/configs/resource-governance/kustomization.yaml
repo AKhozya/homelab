@@ -27,6 +27,7 @@ resources:
   - small-tier/audiobookshelf.yaml
   - small-tier/claude-telegram.yaml
   - small-tier/rustdesk.yaml
+  - small-tier/executor.yaml
 
   # Infrastructure tier
   - small-tier/traefik.yaml

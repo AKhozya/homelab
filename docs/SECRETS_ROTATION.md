@@ -65,8 +65,16 @@ requests return 401 (see the Standard section).
 |-------------|-----|------|--------------|---------------|----------|
 | `authentik` (key `AUTHENTIK_SECRET_KEY`) | Authentik | Django Secret | 2026-10-02 | 2027-03-31 | High |
 | `n8n-env` (key `N8N_ENCRYPTION_KEY`) | N8N | Encryption Key | Never* | N/A | Critical |
+| `executor-env` (key `EXECUTOR_ENCRYPTION_KEY`) | Executor | Encryption Key | 2026-12-12 (created) | only with a rebuild** | High |
+| `executor-env` (key `BETTER_AUTH_SECRET`) | Executor | Auth secret | 2026-12-12 (created) | 2027-03-31 | Medium |
 
 \* **N8N encryption key NEVER rotated** — encrypts all workflow credentials
+
+\** Executor encrypts the upstream API keys it stores with `EXECUTOR_ENCRYPTION_KEY` (design spec, section 7). Change it only together with the rebuild in `apps/executor/README.md`, which enters every upstream key again; today that is the Exa key alone. A change without a rebuild has not been tested.
+
+`BETTER_AUTH_SECRET` is Better Auth's signing secret. What a change does to sessions and OAuth grants has not been tested: plan for the owner and every client to sign in again.
+
+Executor client grants: Percy has no production grant yet (Percy's own plan). To replace a grant, revoke it in the dashboard (Connections → Connected agents → Revoke) and sign the client in again.
 
 Since authentik 2023.6, `AUTHENTIK_SECRET_KEY` signs cookies and no longer feeds user IDs, and the docs say a change invalidates active sessions ([configuration docs](https://docs.goauthentik.io/install-config/configuration/)). So after a rotation each user logs in to Authentik again. The docs say nothing about app sessions or OIDC refresh tokens; on 2026-10-02 no app reported a login problem afterwards.
 

@@ -113,6 +113,8 @@ chmod +x secrets-restore.sh
 # 1. Auto-find latest encrypted backup
 # 2. Prompt for passphrase to decrypt
 # 3. Restore all secrets to respective namespaces
+# 4. Create homepage, rustdesk and executor: infrastructure-configs applies objects
+#    into them, and apps, which owns those namespaces, waits for infrastructure-configs
 #
 # Set GPG_PASSPHRASE env var to skip prompt
 ```
@@ -887,8 +889,9 @@ kubectl get ingress -A
 | How | What |
 |---|---|
 | Flux, after bootstrap | every Kubernetes manifest (Deployments, Services, Ingresses), every Helm release, NetworkPolicies, RBAC, ConfigMaps, alert rules, Grafana dashboards, Loki and Alloy |
-| The secret backup scripts, before Flux | the SOPS age key (without it Flux cannot decrypt anything), every app secret, the OIDC secrets for Authentik sign-in (7 apps and Grafana), database credentials, infrastructure secrets (Cloudflare), monitoring credentials, backup replication credentials |
+| The secret backup scripts, before Flux | the SOPS age key (without it Flux cannot decrypt anything), the app secrets that `.backup/secrets-backup.sh` lists (Secrets it does not list, such as `executor-env`, exist only as SOPS files in Git and come back with Flux), the OIDC secrets for Authentik sign-in (7 apps and Grafana), database credentials, infrastructure secrets (Cloudflare), monitoring credentials, backup replication credentials |
 | The data backups on the NAS, using the procedures above | every PostgreSQL app database; MySQL `homeassistant`, `uptimekuma`, `pricebuddy`; CouchDB `obsidian-personal`; the 14 PVCs; the Immich library |
+| By hand, after Flux | Executor. Its volume has no backup, and on an empty volume the owner guard keeps the pod from starting. Rebuild it with "Rebuild" in `apps/executor/README.md`; every client signs in again |
 | By hand, once | DNS A records for `*.h0melab.work`, only if the node IPs changed. Firewall rules need nothing: the Ansible role applies them in step 1. |
 
 ## Practices
