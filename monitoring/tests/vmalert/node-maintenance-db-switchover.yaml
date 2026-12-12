@@ -1,0 +1,359 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # A script stop marker with no phase2 record, for example after a standalone mysql-move.
+  - name: stop marker alone fires the stop alert after 10m, with the plain report and clear-stop text
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_stop_active{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "db-switchover stop marker on the CP"
+              description: |
+                A db-switchover stop marker exists on the CP, or db-switchover.sh cannot list its marker directory, and no phase2 run reports a stopped worker.
+                A standalone mysql-move can leave such a marker.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                If report prints `markers: cannot-read`, restore root's access to /var/lib/node-maintenance/db-switchover-stop, then run report again.
+                If report prints `markers: none`, it then tries to rewrite the metric.
+                If the rewrite publishes `stop_active 0`, the alert clears after the next scrape.
+                If the alert stays, look for a note="metric publication failed" line in the report output and read /var/lib/node_exporter/textfile/node_maintenance_db_switchover_stop.prom.
+                Repair what stops the metric write, then run report again.
+                If report prints a line `marker run=<run-id>`, repair the cause.
+                If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop <run-id>`, with the run ID from that line.
+        groupname: node-maintenance-alerts
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  # A healthy mysql-move holds its marker only while it runs.
+  - name: a stop marker for 2m stays silent
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_stop_active{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring"}'
+        values: '1x2 0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 15m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  - name: a stopped worker fires the stop alert with its worker and run
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="stopped",run="nm-1"}'
+        values: '1x15'
+      - series: 'node_maintenance_db_switchover_stop_active{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              worker: worker-node
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 db-switchover stopped run nm-1 at worker-node"
+              description: |
+                The phase2 run nm-1 stopped at worker-node.
+                A MySQL move may have started, and no further node was rebooted.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                The verdict line in status says if the driver could not uncordon the worker.
+                `kubectl get node` shows whether the worker is schedulable.
+                Repair the cause.
+                If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                The run's STOP file stays.
+                It blocks only the retries of nm-1.
+        groupname: node-maintenance-alerts
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  - name: a skipped worker fires the unfinished warning after 5m
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="skipped",run="nm-1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              worker: worker-node
+              outcome: skipped
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 left worker-node unfinished: skipped in run nm-1"
+              description: |
+                The phase2 run nm-1 skipped worker-node.
+                Phase 2 did not upgrade or reboot the worker on its last attempt.
+                The line `FAIL db worker-node skipped` in /var/log/node-maintenance/post-reboot-check.txt on the CP gives the reason.
+                The last verdict for worker-node other than blocked in /var/log/node-maintenance/db-switchover/phase2/nm-1.log gives it too.
+                If the report shows database-outcome-unwritten instead, read the driver log.
+                The run may already have moved MySQL off worker-node.
+                The report below shows where each primary is.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                Move the primary off worker-node with the db-primary-pin skill, then reboot worker-node.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                Or wait for next Saturday's run, which tries worker-node again.
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  - name: a worker awaiting reboot fires the unfinished warning after 5m
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="awaiting-reboot",run="nm-1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              worker: worker-node
+              outcome: awaiting-reboot
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 left worker-node unfinished: awaiting-reboot in run nm-1"
+              description: |
+                The phase2 run nm-1 attempted the upgrade of worker-node but did not reboot it: the database check before the reboot did not pass.
+                The worker may hold a database primary.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                Move the primary off worker-node with the db-primary-pin skill, then reboot worker-node.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                Or wait for next Saturday's run, which tries worker-node again.
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  - name: a not-processed worker fires the unfinished warning after 5m
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="not-processed",run="nm-1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              worker: worker-node
+              outcome: not-processed
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 left worker-node unfinished: not-processed in run nm-1"
+              description: |
+                The phase2 run nm-1 stopped, and worker-node has no verdict in that run other than blocked.
+                worker-node may hold a database primary.
+                First repair the stop that NodeMaintenanceDBSwitchoverStopped reports.
+                If that alert names the worker unknown, the stopped worker can be worker-node.
+                In that case, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and read the phase2 journal to find it.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                Move the primary off worker-node with the db-primary-pin skill, then reboot worker-node.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                Or wait for next Saturday's run, which tries worker-node again.
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  - name: a no-outcome worker fires the unfinished warning after 5m
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="no-outcome",run="nm-1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              worker: worker-node
+              outcome: no-outcome
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 left worker-node unfinished: no-outcome in run nm-1"
+              description: |
+                The phase2 run nm-1 recorded no database outcome for worker-node: an attempt was interrupted, or the driver or the phase2 tasks failed without evidence.
+                The worker may be upgraded, and it may hold a database primary.
+                First read the phase2 journal: `sudo journalctl -u node-maintenance-phase2.service --since '9 days ago'`.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` on the CP.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                Move the primary off worker-node with the db-primary-pin skill, then reboot worker-node.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                Or wait for next Saturday's run, which tries worker-node again.
+        groupname: node-maintenance-alerts
+      - eval_time: 6m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+  # Two alert names: the Alertmanager inhibit rule would mute the warning under one shared name.
+  - name: a stopped and a skipped worker fire both alerts
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="stopped",run="nm-1"}'
+        values: '1x15'
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node-2",outcome="skipped",run="nm-1"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              worker: worker-node
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 db-switchover stopped run nm-1 at worker-node"
+              description: |
+                The phase2 run nm-1 stopped at worker-node.
+                A MySQL move may have started, and no further node was rebooted.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                The verdict line in status says if the driver could not uncordon the worker.
+                `kubectl get node` shows whether the worker is schedulable.
+                Repair the cause.
+                If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                The run's STOP file stays.
+                It blocks only the retries of nm-1.
+        groupname: node-maintenance-alerts
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              worker: worker-node-2
+              outcome: skipped
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 left worker-node-2 unfinished: skipped in run nm-1"
+              description: |
+                The phase2 run nm-1 skipped worker-node-2.
+                Phase 2 did not upgrade or reboot the worker on its last attempt.
+                The line `FAIL db worker-node-2 skipped` in /var/log/node-maintenance/post-reboot-check.txt on the CP gives the reason.
+                The last verdict for worker-node-2 other than blocked in /var/log/node-maintenance/db-switchover/phase2/nm-1.log gives it too.
+                If the report shows database-outcome-unwritten instead, read the driver log.
+                The run may already have moved MySQL off worker-node-2.
+                The report below shows where each primary is.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                Move the primary off worker-node-2 with the db-primary-pin skill, then reboot worker-node-2.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node-2 nm-1`.
+                Or wait for next Saturday's run, which tries worker-node-2 again.
+        groupname: node-maintenance-alerts
+  - name: a stop with worker unknown tells the operator to find the worker first
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="unknown",outcome="stopped",run="nm-1"}'
+        values: '1x15'
+      - series: 'node_maintenance_db_switchover_stop_active{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              worker: unknown
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 db-switchover stopped run nm-1 at unknown"
+              description: |
+                The phase2 run nm-1 stopped, and its evidence does not name the worker.
+                A MySQL move may have started, and no further node was rebooted.
+                Find the stopped worker before any repair: run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` on the CP.
+                Read the phase2 journal too: `sudo journalctl -u node-maintenance-phase2.service --since '9 days ago'`.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                Repair the cause.
+                If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished unknown nm-1`.
+                The run's STOP file stays.
+                It blocks only the retries of nm-1.
+        groupname: node-maintenance-alerts
+  # or on() keeps the marker side only if no phase2 record exists.
+  - name: a stopped worker and its stop marker give one stop alert, with worker and run
+    interval: 1m
+    input_series:
+      - series: 'node_maintenance_db_switchover_unfinished{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring",worker="worker-node",outcome="stopped",run="nm-1"}'
+        values: '1x15'
+      - series: 'node_maintenance_db_switchover_stop_active{instance="192.168.1.127:9100",job="kube-prometheus-stack-prometheus-node-exporter",namespace="monitoring"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              worker: worker-node
+              run: nm-1
+            exp_annotations:
+              summary: "phase2 db-switchover stopped run nm-1 at worker-node"
+              description: |
+                The phase2 run nm-1 stopped at worker-node.
+                A MySQL move may have started, and no further node was rebooted.
+                On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                The verdict line in status says if the driver could not uncordon the worker.
+                `kubectl get node` shows whether the worker is schedulable.
+                Repair the cause.
+                If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
+                Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
+                The run's STOP file stays.
+                It blocks only the retries of nm-1.
+        groupname: node-maintenance-alerts
+  - name: no series stays silent
+    interval: 1m
+    input_series:
+      - series: 'up{job="unrelated"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeMaintenanceDBSwitchoverStopped
+        exp_alerts: []
+        groupname: node-maintenance-alerts
+      - eval_time: 30m
+        alertname: NodeMaintenanceDBSwitchoverUnfinished
+        exp_alerts: []
+        groupname: node-maintenance-alerts

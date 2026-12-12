@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Stub kubectl for test-db-switchover-phase2.sh. The state lives in the directory $K:
+#   node_mode     ok (default), fail (the read exits 1) or malformed (unschedulable is a string)
+#   node_unsched  true or false (default): cordon and uncordon change it
+#   cordon_fail   if it exists, cordon and uncordon exit 1 and change nothing
+#   readyz        ok (default) or fail
+# The Node JSON is the worker's item from fixtures/nodes.json, captured from the cluster: a
+# schedulable Node has no spec.unschedulable key at all.
+# Every call appends its argv to $K/kubectl.log; cordon and uncordon also append to $K/cordon.log.
+# A call without --request-timeout=20s logs NO-REQUEST-TIMEOUT and exits 99.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+NODES="$HERE/../../fixtures/nodes.json"
+
+printf '%s\n' "$*" >>"$K/kubectl.log"
+args=()
+rt=0
+for a in "$@"; do
+  if [[ $a == --request-timeout=20s ]]; then rt=1; else args+=("$a"); fi
+done
+if ((! rt)); then
+  echo NO-REQUEST-TIMEOUT >>"$K/kubectl.log"
+  exit 99
+fi
+
+state() { cat "$K/$1" 2>/dev/null || printf '%s' "$2"; }
+
+case "${args[*]}" in
+"get node "*" -o json")
+  w=${args[2]}
+  case $(state node_mode ok) in
+  fail)
+    echo "stub kubectl: the server is unreachable" >&2
+    exit 1
+    ;;
+  malformed)
+    jq -c --arg w "$w" '.items[] | select(.metadata.name == $w) | .spec.unschedulable = "yes"' "$NODES"
+    exit 0
+    ;;
+  esac
+  if [[ $(state node_unsched false) == true ]]; then
+    jq -c --arg w "$w" '.items[] | select(.metadata.name == $w) | .spec.unschedulable = true' "$NODES"
+  else
+    jq -c --arg w "$w" '.items[] | select(.metadata.name == $w)' "$NODES"
+  fi
+  ;;
+"cordon "* | "uncordon "*)
+  printf '%s\n' "${args[*]}" >>"$K/cordon.log"
+  if [[ -e $K/cordon_fail ]]; then
+    echo "stub kubectl: cordon failed" >&2
+    exit 1
+  fi
+  if [[ ${args[0]} == cordon ]]; then echo true >"$K/node_unsched"; else echo false >"$K/node_unsched"; fi
+  echo "node/${args[1]} ${args[0]}ed"
+  ;;
+"get --raw=/readyz")
+  if [[ $(state readyz ok) == ok ]]; then
+    echo ok
+  else
+    echo "stub kubectl: readyz failed" >&2
+    exit 1
+  fi
+  ;;
+*)
+  echo "stub kubectl: unexpected call: $*" >&2
+  exit 98
+  ;;
+esac

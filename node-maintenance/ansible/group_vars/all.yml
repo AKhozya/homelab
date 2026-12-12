@@ -6,6 +6,17 @@ log_dir: /var/log/node-maintenance
 silence_id_file: "{{ state_dir }}/silence-id"
 updated_packages_log: "{{ state_dir }}/updated-packages.log"
 metrics_file: /var/lib/node_exporter/textfile/node_maintenance.prom
+# The unit's success prompt for the bot names this path.
+post_reboot_report: "{{ log_dir }}/post-reboot-check.txt"
+
+# db-switchover in phase2. The attended-run gate: false keeps every driver call out of phase2.
+db_switchover_phase2: false
+# Each path must equal the driver's default (db-switchover-phase2.sh RUN_ROOT, LOG_DIR,
+# METRIC_FILE); tests/test-phase2-db-order.sh compares them.
+dbsw_phase2_driver: /etc/node-maintenance/bin/db-switchover-phase2.sh
+dbsw_phase2_run_root: "{{ state_dir }}/db-switchover-phase2"
+dbsw_phase2_log_dir: "{{ log_dir }}/db-switchover/phase2"
+dbsw_phase2_metric_file: /var/lib/node_exporter/textfile/node_maintenance_db_switchover_phase2.prom
 
 # Kubernetes
 kubeconfig_path: /etc/rancher/k3s/k3s.yaml

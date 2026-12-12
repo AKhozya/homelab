@@ -1,0 +1,40 @@
+---
+# The stop guard of PLAY 1 and PLAY 1b. A stop in this attempt set dbsw_stop on localhost; a stop
+# in an earlier attempt of the run left STOP in the run directory. Either one ends this host before
+# any driver call, upgrade or reboot.
+- name: Read this run's db-switchover STOP file
+  ansible.builtin.stat:
+    path: "{{ dbsw_phase2_run_root }}/{{ hostvars['localhost'].nm_run_id }}/STOP"
+  register: dbsw_guard_stop
+  delegate_to: localhost
+  become: false
+  failed_when: false
+  when: hostvars['localhost'].nm_run_id | default('') | length > 0
+
+# A stat that failed counts as a stop: a run directory that cannot be read must not let a worker by.
+- name: Skip this host after a db-switchover stop of this run
+  when: >-
+    hostvars['localhost'].dbsw_stop is defined
+    or (dbsw_guard_stop is not skipped and ((dbsw_guard_stop.stat | default({})).exists | default(true)))
+  block:
+    # PLAY 2 reads the fact if STOP is absent. A fact that a driver stop set stays.
+    - name: Record a stop the guard found for PLAY 2's outcomes
+      ansible.builtin.set_fact:
+        dbsw_stop:
+          worker: unknown
+          step: guard
+          reason: >-
+            {{ 'the STOP file of this run exists' if (dbsw_guard_stop.stat | default({})).exists | default(false)
+            else 'the stop guard could not read the STOP file of this run' }}
+      delegate_to: localhost
+      delegate_facts: true
+      when: hostvars['localhost'].dbsw_stop is not defined
+
+    - name: Record the skip for PLAY 2's summary
+      ansible.builtin.set_fact:
+        phase2_skipped_hosts: "{{ (hostvars['localhost']['phase2_skipped_hosts'] | default([])) + [inventory_hostname ~ ' (not processed: db stop)'] }}"
+      delegate_to: localhost
+      delegate_facts: true
+
+    - name: Skip the rest of this play for this host
+      ansible.builtin.meta: end_host

@@ -1,0 +1,26 @@
+---
+# PLAY 0 of phase2.yml. phase1 touches the flag once per run and a systemd retry keeps it, so every
+# attempt of a run gets the same ID. The driver never reads the flag: check-phase2-flag-age.sh can
+# delete it mid-run, outside the lock. An empty ID (no flag) makes the driver refuse, which stops.
+- name: Read the phase2-pending flag for the run ID
+  ansible.builtin.stat:
+    path: "{{ flag_file }}"
+  register: nm_run_flag
+  failed_when: false
+
+- name: Set the run ID from the flag's mtime
+  ansible.builtin.set_fact:
+    nm_run_id: "{{ ('nm-' ~ (nm_run_flag.stat.mtime | int)) if ((nm_run_flag.stat | default({})).exists | default(false)) else '' }}"
+  failed_when: false
+
+# The include's STOP write needs the directory before the first driver call. setgid keeps group
+# adm from the parent, as the driver's own mkdir does.
+- name: Create this run's db-switchover directory
+  ansible.builtin.file:
+    path: "{{ dbsw_phase2_run_root }}/{{ nm_run_id }}"
+    state: directory
+    mode: "2750"
+  when:
+    - db_switchover_phase2 | bool
+    - nm_run_id | length > 0
+  failed_when: false

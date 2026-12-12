@@ -1,5 +1,5 @@
 ---
-- name: Install db-switchover.sh and maintenance-state.sh
+- name: Install db-switchover.sh, db-switchover-phase2.sh and maintenance-state.sh
   ansible.builtin.copy:
     src: "{{ item }}"
     dest: "/etc/node-maintenance/bin/{{ item }}"
@@ -8,6 +8,7 @@
     mode: "0755"
   loop:
     - db-switchover.sh
+    - db-switchover-phase2.sh
     - maintenance-state.sh
   tags: [db-switchover]
 
@@ -35,6 +36,20 @@
     owner: root
     group: adm
     mode: "2750"
+  tags: [db-switchover]
+
+# The phase2 driver's run directories and its per-run logs; the operator (group adm) reads both
+# without sudo. The log directory's parent comes from the task above.
+- name: Create the phase2 driver's directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: adm
+    mode: "2750"
+  loop:
+    - /var/lib/node-maintenance/db-switchover-phase2
+    - /var/log/node-maintenance/db-switchover/phase2
   tags: [db-switchover]
 
 - name: Publish the stop metric

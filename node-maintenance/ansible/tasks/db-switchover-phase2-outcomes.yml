@@ -1,0 +1,213 @@
+---
+# PLAY 2 of phase2.yml: one outcome per database worker, from this run's evidence only (done
+# markers, STOP, this attempt's stop fact, the driver log). The first row that matches wins:
+#   (none)           a done marker newer than the flag
+#   stopped          the worker is STOP's origin (with no STOP: the fact's), or its last verdict
+#                    other than blocked is stop
+#   skipped          that last verdict is skip
+#   awaiting-reboot  that last verdict is awaiting-reboot
+#   not-processed    the run has a stop and the worker has no verdict other than blocked
+#   no-outcome       anything else
+# A stop whose origin is not a database worker counts as origin "unknown", which adds a stopped
+# outcome under that name: immich-vm or a malformed name never reaches the alert.
+# Every read defaults. A failure still reaches the rescue, which keeps a known stop: a failure here
+# must not end PLAY 2 before the flag removal and the bot trigger, nor hide a stop.
+- name: Compute the database outcome of each database worker
+  when: db_switchover_phase2 | bool
+  vars:
+    dbsw_db_workers: "{{ groups['workers'] | default([]) | difference(groups['virtual'] | default([])) }}"
+    dbsw_run_dir: "{{ dbsw_phase2_run_root }}/{{ nm_run_id | default('') }}"
+    dbsw_have_run: "{{ nm_run_id | default('') | length > 0 }}"
+  block:
+    - name: Start with no outcomes
+      ansible.builtin.set_fact:
+        dbsw_outcomes: []
+        dbsw_moves: {}
+        dbsw_last: {}
+      failed_when: false
+
+    - name: Read each database worker's done marker
+      ansible.builtin.stat:
+        path: "{{ state_dir }}/phase2-done-{{ item }}"
+      loop: "{{ dbsw_db_workers }}"
+      register: dbsw_done
+      failed_when: false
+
+    - name: Read whether this run has a STOP file
+      ansible.builtin.stat:
+        path: "{{ dbsw_run_dir }}/STOP"
+      register: dbsw_stop_stat
+      failed_when: false
+      when: dbsw_have_run | bool
+
+    - name: Read this run's STOP file
+      ansible.builtin.slurp:
+        src: "{{ dbsw_run_dir }}/STOP"
+      register: dbsw_stop_file
+      failed_when: false
+      when: dbsw_have_run | bool
+
+    - name: Read this run's driver log
+      ansible.builtin.slurp:
+        src: "{{ dbsw_phase2_log_dir }}/{{ nm_run_id | default('') }}.log"
+      register: dbsw_log
+      failed_when: false
+      when: dbsw_have_run | bool
+
+    # A STOP that exists but cannot be read, or a stat that failed, counts as a stop with origin
+    # unknown. The verdict regex skips the driver's note= lines; the reason runs to the line's last
+    # quote, so a reason that holds a quote stays whole.
+    - name: Parse the STOP file and the verdict lines
+      ansible.builtin.set_fact:
+        dbsw_stop_present: "{{ _present | bool }}"
+        dbsw_origin: "{{ _origin if _origin in dbsw_db_workers + [''] else 'unknown' }}"
+        dbsw_stop_ref:
+          step: "{{ (_field.step if _present | bool else (dbsw_stop.step | default(''))) | default('-', true) }}"
+          reason: "{{ (_field.reason if _present | bool else (dbsw_stop.reason | default(''))) | default('-', true) }}"
+        dbsw_verdicts: "{{ _log_lines | map('regex_findall', _re) | select | map('first') | map('list') | list }}"
+      vars:
+        _origin: >-
+          {{ (_origin_raw if _origin_raw is match('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$') else 'unknown')
+             if _present | bool else (dbsw_stop.worker | default('') if dbsw_stop is defined else '') }}
+        _re: '^\S+ run=\S+ worker=(\S+) step=(\S+) verdict=(\S+) moves="([^"]*)" reason="(.*)"$'
+        _present: >-
+          {{ (dbsw_stop_stat is not skipped)
+             and ((dbsw_stop_stat.stat | default({})).exists | default(true)) }}
+        _stop_lines: "{{ (dbsw_stop_file.content | default('') | b64decode).splitlines() }}"
+        _field:
+          step: "{{ _stop_lines | select('match', '^step=') | first | default('step=') | regex_replace('^step=', '') }}"
+          reason: "{{ _stop_lines | select('match', '^reason=') | first | default('reason=') | regex_replace('^reason=', '') }}"
+        _origin_raw: "{{ _stop_lines | select('match', '^worker=') | first | default('worker=') | regex_replace('^worker=', '') }}"
+        _log_lines: "{{ (dbsw_log.content | default('') | b64decode).splitlines() }}"
+      failed_when: false
+
+    - name: Take each database worker's last verdict lines
+      ansible.builtin.set_fact:
+        dbsw_last: >-
+          {{ dbsw_last | combine({item: {
+               'any': _mine | last | default([]),
+               'nb': _mine | rejectattr('2', 'equalto', 'blocked') | list | last | default([]),
+               'moves': _mine | rejectattr('3', 'equalto', '') | list | last | default([])}}) }}
+      loop: "{{ dbsw_db_workers }}"
+      vars:
+        _mine: "{{ dbsw_verdicts | selectattr('0', 'equalto', item) | list }}"
+      failed_when: false
+
+    - name: Decide each database worker's outcome
+      ansible.builtin.set_fact:
+        dbsw_outcomes: >-
+          {{ dbsw_outcomes
+             + ([{'worker': item, 'outcome': _outcome, 'step': _step, 'reason': _reason}] if _outcome != 'none' else []) }}
+      loop: "{{ dbsw_db_workers }}"
+      vars:
+        _mark: "{{ dbsw_done.results | default([]) | selectattr('item', 'equalto', item) | map(attribute='stat', default={}) | first | default({}) }}"
+        # The flag mtime comes from the run ID: check-phase2-flag-age.sh may have deleted the flag.
+        _done: >-
+          {{ (nm_run_id | default('')) is match('^nm-[0-9]+$') and (_mark.exists | default(false))
+             and ((_mark.mtime | default(0) | float) > (nm_run_id[3:] | float)) }}
+        _any: "{{ dbsw_last[item].any | default([]) }}"
+        _nb: "{{ dbsw_last[item].nb | default([]) }}"
+        _nbv: "{{ _nb[2] | default('') }}"
+        _origin_here: "{{ dbsw_origin == item }}"
+        _stop_exists: >-
+          {{ (dbsw_stop_present | bool) or (dbsw_stop is defined)
+             or ('stop' in (dbsw_last.values() | map(attribute='nb') | select | map(attribute='2') | list)) }}
+        _outcome: >-
+          {{ 'none' if _done | bool
+             else 'stopped' if (_origin_here | bool) or _nbv == 'stop'
+             else 'skipped' if _nbv == 'skip'
+             else 'awaiting-reboot' if _nbv == 'awaiting-reboot'
+             else 'not-processed' if (_stop_exists | bool) and (_nb | length == 0)
+             else 'no-outcome' }}
+        _step: >-
+          {{ (dbsw_stop_ref.step if _origin_here | bool
+              else (_nb[1] | default('-')) if _outcome in ['stopped', 'skipped', 'awaiting-reboot']
+              else '-' if _outcome == 'not-processed'
+              else (_any[1] | default('-'))) | default('-', true) }}
+        _reason: >-
+          {{ (dbsw_stop_ref.reason if _origin_here | bool
+              else (_nb[4] | default('')) if _outcome in ['stopped', 'skipped', 'awaiting-reboot']
+              else ('not processed: the run stopped at ' ~ (dbsw_origin | default('', true) or 'another worker'))
+                   if _outcome == 'not-processed'
+              else ('last verdict ' ~ _any[2] ~ ': ' ~ _any[4]) if _any | length > 0
+              else 'no done marker, verdict line or stop for this worker') | default('-', true) }}
+      failed_when: false
+
+    - name: Add the outcome of a stop whose origin is unknown
+      ansible.builtin.set_fact:
+        dbsw_outcomes: >-
+          {{ dbsw_outcomes + [{'worker': dbsw_origin, 'outcome': 'stopped',
+                               'step': dbsw_stop_ref.step, 'reason': dbsw_stop_ref.reason}] }}
+      when: dbsw_origin == 'unknown'
+      failed_when: false
+
+    - name: Take each database worker's moves from its last verdict line that lists one
+      ansible.builtin.set_fact:
+        dbsw_moves: "{{ dbsw_moves | combine({item: dbsw_last[item].moves[3]}) }}"
+      loop: "{{ dbsw_db_workers }}"
+      when: dbsw_last[item].moves | default([]) | length > 0
+      failed_when: false
+
+  rescue:
+    - name: Read whether this run has a STOP file after a failed outcome task
+      ansible.builtin.stat:
+        path: "{{ dbsw_phase2_run_root }}/{{ nm_run_id | default('') }}/STOP"
+      register: dbsw_rescue_stop
+      failed_when: false
+      when: nm_run_id | default('') | length > 0
+
+    - name: Keep a known stop after a failed outcome task
+      ansible.builtin.set_fact:
+        dbsw_moves: {}
+        dbsw_outcomes: []
+        dbsw_rescue_worker: >-
+          {{ (dbsw_stop.worker if dbsw_stop.worker | default('') in dbsw_db_workers else 'unknown') if dbsw_stop is defined
+             else 'unknown' if (dbsw_rescue_stop is not skipped
+                                and ((dbsw_rescue_stop.stat | default({})).exists | default(true)))
+             else '' }}
+      failed_when: false
+
+    - name: Set the fallback outcome of each database worker
+      ansible.builtin.set_fact:
+        dbsw_outcomes: >-
+          {{ dbsw_outcomes + [{'worker': item,
+                               'outcome': 'stopped' if item == dbsw_rescue_worker else 'no-outcome',
+                               'step': (dbsw_stop.step | default('-')) if item == dbsw_rescue_worker else '-',
+                               'reason': 'outcome-computation-failed'}] }}
+      loop: >-
+        {{ dbsw_db_workers
+           + ([dbsw_rescue_worker] if dbsw_rescue_worker | length > 0 and dbsw_rescue_worker not in dbsw_db_workers else []) }}
+      failed_when: false
+
+# The post-reboot report copies these lines; the header ties them to this systemd invocation.
+- name: Write the database lines for the post-reboot report
+  ansible.builtin.copy:
+    dest: "{{ dbsw_phase2_run_root }}/{{ nm_run_id | default('') }}/db-lines"
+    content: |
+      # db run={{ lookup('env', 'INVOCATION_ID') }}
+      {% for o in dbsw_outcomes | default([]) %}
+      FAIL db {{ o.worker }} {{ o.outcome }} step={{ o.step }} reason={{ o.reason }}
+      {% endfor %}
+    mode: "0640"
+  when:
+    - db_switchover_phase2 | bool
+    - nm_run_id | default('') | length > 0
+  failed_when: false
+
+# Whatever the switch: with it off the file holds no series, so turning the switch off clears an
+# old alert. db-switchover-phase2.sh status and clear-unfinished read and rewrite these lines.
+# The comment line keeps the content non-empty: copy refuses an empty content.
+- name: Write the database outcome metric
+  ansible.builtin.copy:
+    dest: "{{ dbsw_phase2_metric_file }}"
+    content: |
+      # db-switchover phase2 outcomes, run={{ _run }}
+      {% for o in dbsw_outcomes | default([]) %}
+      node_maintenance_db_switchover_unfinished{worker="{{ o.worker }}",outcome="{{ o.outcome }}",run="{{ _run }}"} 1
+      {% endfor %}
+    mode: "0644"
+  vars:
+    # clear-unfinished rejects an empty run ID, so a run without the flag gets a label that its
+    # RUN_ID_RE accepts.
+    _run: "{{ nm_run_id | default('', true) | default('no-run-id', true) }}"
+  failed_when: false

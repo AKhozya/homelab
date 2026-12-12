@@ -1,0 +1,113 @@
+---
+# One database step of phase2 for this worker; the caller sets dbsw_step (pre, post-cordon, final).
+# The driver decides; these tasks act on its exit status:
+#   0          go on
+#   10         skip the worker; the run goes on and ends INCOMPLETE
+#   30         fail the play, as the /readyz guard does: phase2-pending stays, no next worker
+#   22         blocked by a stop this run already has: the stop steps, minus the STOP write
+#   any other  stop: no further node is rebooted this run. A missing driver registers rc 2.
+# If the driver crashed, it may have changed the cordon first; these tasks leave the cordon alone.
+- name: Run db-switchover-phase2.sh on the CP for step {{ dbsw_step }}
+  ansible.builtin.command:
+    argv:
+      - "{{ dbsw_phase2_driver }}"
+      - "{{ dbsw_step }}"
+      - "{{ inventory_hostname }}"
+  environment:
+    NM_RUN_ID: "{{ hostvars['localhost'].nm_run_id | default('') }}"
+  register: dbsw_driver
+  delegate_to: localhost
+  become: false
+  changed_when: (dbsw_driver.rc | default(1)) == 0
+  failed_when: false
+
+- name: Show the driver's output for step {{ dbsw_step }}
+  ansible.builtin.debug:
+    msg: "{{ dbsw_driver.stderr_lines | default([]) }}"
+
+- name: Read the driver's exit status and verdict for step {{ dbsw_step }}
+  ansible.builtin.set_fact:
+    dbsw_rc: "{{ dbsw_driver.rc | default(1) | int }}"
+    dbsw_reason: >-
+      {{ (dbsw_driver.stderr_lines | default([]) | select('search', ' verdict=') | list | last | default(''))
+         | regex_findall('reason="(.*)"$') | first | default('db-switchover-phase2.sh ' ~ dbsw_step ~ ' exited '
+         ~ (dbsw_driver.rc | default('without a status')) ~ ' with no verdict line') }}
+
+- name: Skip this worker after step {{ dbsw_step }}
+  when: dbsw_rc | int == 10
+  block:
+    - name: Record the skip for PLAY 2's summary
+      ansible.builtin.set_fact:
+        phase2_skipped_hosts: >-
+          {{ (hostvars['localhost']['phase2_skipped_hosts'] | default([]))
+             + [inventory_hostname ~ ' (db: ' ~ ('awaiting-reboot' if dbsw_step == 'final' else 'skipped') ~ ': ' ~ dbsw_reason ~ ')'] }}
+      delegate_to: localhost
+      delegate_facts: true
+
+    - name: Skip the rest of this play for this worker
+      ansible.builtin.meta: end_host
+
+- name: Abort the play after step {{ dbsw_step }}
+  ansible.builtin.fail:
+    msg: "{{ (dbsw_driver.stderr_lines | default([]) or ['db-switchover-phase2.sh exited 30 with no output']) | last }}"
+  when: dbsw_rc | int == 30
+
+- name: Stop the run at this worker after step {{ dbsw_step }}
+  when: dbsw_rc | int not in [0, 10, 30]
+  vars:
+    dbsw_blocked: "{{ dbsw_rc | int == 22 }}"
+  block:
+    # The fact comes first: if the STOP write below fails, it still ends the later hosts of this
+    # attempt.
+    - name: Record the stop for the later hosts and plays of this attempt
+      ansible.builtin.set_fact:
+        dbsw_stop:
+          worker: "{{ 'unknown' if dbsw_blocked | bool else inventory_hostname }}"
+          step: "{{ dbsw_step }}"
+          reason: "{{ dbsw_reason }}"
+      delegate_to: localhost
+      delegate_facts: true
+
+    # force: false keeps a STOP the driver wrote. For exit 22 the driver owns the write, because
+    # only it knows the origin from the script's marker.
+    - name: Write the run's STOP file unless one exists
+      ansible.builtin.copy:
+        dest: "{{ dbsw_phase2_run_root }}/{{ hostvars['localhost'].nm_run_id }}/STOP"
+        content: |
+          run={{ hostvars['localhost'].nm_run_id }}
+          worker={{ inventory_hostname }}
+          step={{ dbsw_step }}
+          reason={{ dbsw_reason }}
+        force: false
+        mode: "0640"
+      delegate_to: localhost
+      become: false
+      failed_when: false
+      when:
+        - not dbsw_blocked | bool
+        - hostvars['localhost'].nm_run_id | default('') | length > 0
+
+    - name: Record the stop for PLAY 2's summary
+      ansible.builtin.set_fact:
+        phase2_skipped_hosts: >-
+          {{ (hostvars['localhost']['phase2_skipped_hosts'] | default([]))
+             + [inventory_hostname ~ (' (db: blocked by the existing stop of this run at ' ~ dbsw_step ~ ')'
+                                      if dbsw_blocked | bool else ' (db: STOPPED at ' ~ dbsw_step ~ ')')] }}
+      delegate_to: localhost
+      delegate_facts: true
+
+    - name: Alert on the database stop
+      ansible.builtin.command:
+        argv:
+          - "{{ dbsw_notify_bin | default('/usr/local/sbin/telegram-notify.sh') }}"
+          - >-
+            🛑 CRITICAL phase2 db-switchover
+            {{ 'blocked by the existing stop of this run' if dbsw_blocked | bool else 'stop at ' ~ inventory_hostname }}
+            step {{ dbsw_step }}: no further node is rebooted this run.
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      failed_when: false
+
+    - name: Skip the rest of this play for this worker
+      ansible.builtin.meta: end_host

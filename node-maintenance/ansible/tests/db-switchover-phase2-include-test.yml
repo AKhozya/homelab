@@ -1,0 +1,165 @@
+---
+# Runs the production db-switchover task files of phase2.yml against fake hosts and a stub driver:
+# the run-ID tasks (PLAY 0), the include (PLAY 1), the stop guard (PLAY 1 and PLAY 1b), and the
+# outcome, metric, report and summary tasks (PLAY 2). Every host is ansible_connection=local.
+# Run through test-db-switchover-phase2-include.sh, which writes the inventory, the stubs, the
+# state directory and the extra vars, then checks the files this playbook leaves in out_dir.
+- name: Stand-in PLAY 0
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Run ID and run directory for the db-switchover steps
+      ansible.builtin.import_tasks: ../tasks/db-switchover-phase2-run.yml
+
+    # The newline keeps the content non-empty when the flag is missing: copy refuses empty content.
+    - name: Record the run ID
+      ansible.builtin.copy:
+        content: "{{ nm_run_id }}\n"
+        dest: "{{ out_dir }}/nm_run_id"
+        mode: "0644"
+
+    - name: Make the run directory read-only before PLAY 1 (case hook)
+      ansible.builtin.file:
+        path: "{{ dbsw_phase2_run_root }}/{{ nm_run_id }}"
+        mode: "0555"
+      when: case_ro_run_dir == 'play1'
+
+- name: Stand-in PLAY 1
+  hosts: workers:!virtual
+  serial: 1
+  gather_facts: false
+  tasks:
+    # The same skip as production's "Skip a worker this phase2 run already finished".
+    - name: Read the phase2-pending flag and this worker's done marker
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ flag_file }}"
+        - "{{ state_dir }}/phase2-done-{{ inventory_hostname }}"
+      register: phase2_marks
+      delegate_to: localhost
+
+    - name: Skip a worker this phase2 run already finished
+      ansible.builtin.meta: end_host
+      when:
+        - phase2_marks.results[0].stat.exists
+        - phase2_marks.results[1].stat.exists
+        - phase2_marks.results[1].stat.mtime > phase2_marks.results[0].stat.mtime
+
+    # The first worker's guard cannot read STOP; the next worker's hook makes the directory
+    # readable again, before its guard.
+    - name: Make the run directory unsearchable for the first worker's guard only (case hook)
+      ansible.builtin.file:
+        path: "{{ dbsw_phase2_run_root }}/{{ hostvars['localhost'].nm_run_id }}"
+        mode: "{{ '0600' if inventory_hostname == ansible_play_hosts_all[0] else '2750' }}"
+      delegate_to: localhost
+      when: case_guard_fail_once | bool
+
+    - name: Stop guard
+      ansible.builtin.include_tasks: ../tasks/db-switchover-phase2-guard.yml
+      when: db_switchover_phase2 | bool
+
+    - name: Trace start
+      ansible.builtin.shell: printf "%s %s\n" "{{ inventory_hostname }}" start >>"{{ out_dir }}/trace"
+      delegate_to: localhost
+      changed_when: false
+
+    - name: Database step pre
+      ansible.builtin.include_tasks: ../tasks/db-switchover-phase2.yml
+      vars:
+        dbsw_step: pre
+      when: db_switchover_phase2 | bool
+
+    - name: Trace after pre
+      ansible.builtin.shell: printf "%s %s\n" "{{ inventory_hostname }}" after-pre >>"{{ out_dir }}/trace"
+      delegate_to: localhost
+      changed_when: false
+
+    - name: Database step post-cordon
+      ansible.builtin.include_tasks: ../tasks/db-switchover-phase2.yml
+      vars:
+        dbsw_step: post-cordon
+      when: db_switchover_phase2 | bool
+
+    - name: Trace after post-cordon
+      ansible.builtin.shell: printf "%s %s\n" "{{ inventory_hostname }}" after-post-cordon >>"{{ out_dir }}/trace"
+      delegate_to: localhost
+      changed_when: false
+
+    - name: Database step final
+      ansible.builtin.include_tasks: ../tasks/db-switchover-phase2.yml
+      vars:
+        dbsw_step: final
+      when: db_switchover_phase2 | bool
+
+    - name: Trace after final
+      ansible.builtin.shell: printf "%s %s\n" "{{ inventory_hostname }}" after-final >>"{{ out_dir }}/trace"
+      delegate_to: localhost
+      changed_when: false
+
+    - name: Mark this worker done (stand-in for the reboot and its gates)
+      ansible.builtin.file:
+        path: "{{ state_dir }}/phase2-done-{{ inventory_hostname }}"
+        state: touch
+        mode: "0644"
+      delegate_to: localhost
+      when: inventory_hostname not in case_no_done
+
+- name: Stand-in PLAY 1b
+  hosts: virtual
+  gather_facts: false
+  tasks:
+    - name: Stop guard
+      ansible.builtin.include_tasks: ../tasks/db-switchover-phase2-guard.yml
+      when: db_switchover_phase2 | bool
+
+    - name: Trace processed
+      ansible.builtin.shell: printf "%s %s\n" "{{ inventory_hostname }}" processed >>"{{ out_dir }}/trace"
+      delegate_to: localhost
+      changed_when: false
+
+- name: Stand-in PLAY 2
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  gather_subset: [min]
+  tasks:
+    - name: Make the run directory read-only before PLAY 2 (case hook)
+      ansible.builtin.file:
+        path: "{{ dbsw_phase2_run_root }}/{{ nm_run_id }}"
+        mode: "0555"
+      when: case_ro_run_dir == 'play2'
+
+    # check-phase2-flag-age.sh can delete the flag mid-run.
+    - name: Delete the flag before PLAY 2 (case hook)
+      ansible.builtin.file:
+        path: "{{ flag_file }}"
+        state: absent
+      when: case_rm_flag_play2 | bool
+
+    - name: Database outcomes, report lines and alert metric
+      ansible.builtin.import_tasks: ../tasks/db-switchover-phase2-outcomes.yml
+
+    - name: Post-reboot node check
+      ansible.builtin.import_tasks: ../tasks/post-reboot-check.yml
+
+    - name: Telegram summary
+      ansible.builtin.import_tasks: ../tasks/phase2-summary.yml
+
+    - name: Dump the facts the test checks
+      ansible.builtin.copy:
+        content: >-
+          {{ {'outcomes': dbsw_outcomes | default(None),
+              'skipped': phase2_skipped_hosts | default([]),
+              'stop': dbsw_stop | default(None),
+              'moves': dbsw_moves | default(None),
+              'post_reboot': post_reboot_check.stdout | default(None),
+              'summary': tg_summary} | to_json }}
+        dest: "{{ out_dir }}/facts.json"
+        mode: "0644"
+
+    - name: Remove phase2-pending flag (stand-in for production's last task)
+      ansible.builtin.file:
+        path: "{{ flag_file }}"
+        state: absent

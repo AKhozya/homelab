@@ -18,6 +18,22 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-12 — phase 2 can move the database primaries before each worker reboot
+
+phase 2 can now call `db-switchover-phase2.sh` at three points per physical worker: `pre`, `post-cordon` and `final` ([README](../node-maintenance/README.md#database-steps-in-phase-2-db-switchover-phase2sh)). The switch `db_switchover_phase2` stays `false` until the first attended run.
+
+| Commit | Change |
+|---|---|
+| `a90cb8bf` | the driver `db-switchover-phase2.sh` and its offline test |
+| `b8313ea6` | the phase 2 wiring behind the switch: the stop guard, one outcome per database worker, the `FAIL db` report lines, the outcome metric file and the summary lines |
+| this entry's commit | the alerts `NodeMaintenanceDBSwitchoverStopped` (critical) and `NodeMaintenanceDBSwitchoverUnfinished` (warning), the bot prompt that reads the report first, and the docs |
+
+With the switch off, the change does three things:
+
+- the bot prompt reads the report before it reviews the alerts;
+- phase 2 writes the outcome metric file with no series;
+- phase 2 sets the run ID fact.
+
 ### 2026-12-12 — Executor MCP gateway in production
 
 [Executor](https://executor.sh) `2.0.0-beta.84` runs in namespace `executor` as one MCP endpoint for Claude Code and Codex on the Mac, and later for Percy. The design is `docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md`; the operating steps are `apps/executor/README.md`.
