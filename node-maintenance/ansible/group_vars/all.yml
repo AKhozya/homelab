@@ -10,7 +10,7 @@ metrics_file: /var/lib/node_exporter/textfile/node_maintenance.prom
 post_reboot_report: "{{ log_dir }}/post-reboot-check.txt"
 
 # db-switchover in phase2. The attended-run gate: false keeps every driver call out of phase2.
-db_switchover_phase2: false
+db_switchover_phase2: true
 # Each path must equal the driver's default (db-switchover-phase2.sh RUN_ROOT, LOG_DIR,
 # METRIC_FILE); tests/test-phase2-db-order.sh compares them.
 dbsw_phase2_driver: /etc/node-maintenance/bin/db-switchover-phase2.sh

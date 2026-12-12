@@ -20,7 +20,7 @@ The table summarises the months before the dated entries below.
 
 ### 2026-12-12 — phase 2 can move the database primaries before each worker reboot
 
-phase 2 can now call `db-switchover-phase2.sh` at three points per physical worker: `pre`, `post-cordon` and `final` ([README](../node-maintenance/README.md#database-steps-in-phase-2-db-switchover-phase2sh)). The switch `db_switchover_phase2` stays `false` until the first attended run.
+phase 2 can now call `db-switchover-phase2.sh` at three points per physical worker: `pre`, `post-cordon` and `final` ([README](../node-maintenance/README.md#database-steps-in-phase-2-db-switchover-phase2sh)). The branch merged with the switch `db_switchover_phase2` set to `false`. A separate one-line change turns it on for the first attended run, a manual run that the operator starts.
 
 | Commit | Change |
 |---|---|
