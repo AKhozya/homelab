@@ -1802,6 +1802,94 @@ spec:
             Reason: `journalctl -t telegram-notify -p err` on the node.
             Usual causes: a stale /etc/node-maintenance/telegram-token or a missing telegram-chat-id file.
 
+      # One series per database worker that phase2 left unfinished, from the outcome tasks of
+      # phase2.yml PLAY 2 (tasks/db-switchover-phase2-outcomes.yml). The next run rewrites the file,
+      # so a later run clears an old series; clear-unfinished removes one by hand.
+      # Two alert names: the Alertmanager inhibit rule mutes a warning under a critical alert with
+      # the same alertname and namespace, and `max by` drops the scrape's namespace label.
+      # `or on()` keeps the script's stop marker only if no phase2 record exists, so one stop
+      # gives one alert. A healthy mysql-move holds its marker only while it runs.
+      # Metrics: textfile node_maintenance_db_switchover_phase2.prom (phase2) and the
+      # db-switchover.sh publish-metric file (stop_active).
+      - alert: NodeMaintenanceDBSwitchoverStopped
+        expr: |
+          max by (worker, run) (node_maintenance_db_switchover_unfinished{outcome="stopped"}) == 1
+          or on() max(node_maintenance_db_switchover_stop_active) == 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ if not $labels.run }}db-switchover stop marker on the CP{{ else }}phase2 db-switchover stopped run {{ $labels.run }} at {{ $labels.worker }}{{ end }}"
+          description: |
+            {{ if not $labels.run -}}
+            A db-switchover stop marker exists on the CP, or db-switchover.sh cannot list its marker directory, and no phase2 run reports a stopped worker.
+            A standalone mysql-move can leave such a marker.
+            On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+            If report prints `markers: cannot-read`, restore root's access to /var/lib/node-maintenance/db-switchover-stop, then run report again.
+            If report prints `markers: none`, it then tries to rewrite the metric.
+            If the rewrite publishes `stop_active 0`, the alert clears after the next scrape.
+            If the alert stays, look for a note="metric publication failed" line in the report output and read /var/lib/node_exporter/textfile/node_maintenance_db_switchover_stop.prom.
+            Repair what stops the metric write, then run report again.
+            If report prints a line `marker run=<run-id>`, repair the cause.
+            If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+            Then run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop <run-id>`, with the run ID from that line.
+            {{- else -}}
+            {{ if eq $labels.worker "unknown" -}}
+            The phase2 run {{ $labels.run }} stopped, and its evidence does not name the worker.
+            A MySQL move may have started, and no further node was rebooted.
+            Find the stopped worker before any repair: run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status {{ $labels.run }}` on the CP.
+            Read the phase2 journal too: `sudo journalctl -u node-maintenance-phase2.service --since '9 days ago'`.
+            Then run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+            {{- else -}}
+            The phase2 run {{ $labels.run }} stopped at {{ $labels.worker }}.
+            A MySQL move may have started, and no further node was rebooted.
+            On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status {{ $labels.run }}` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+            {{- end }}
+            Repair the cause.
+            If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+            If report lists a stop marker for {{ $labels.run }}, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop {{ $labels.run }}`.
+            Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished {{ $labels.worker }} {{ $labels.run }}`.
+            The run's STOP file stays.
+            It blocks only the retries of {{ $labels.run }}.
+            {{- end }}
+
+      - alert: NodeMaintenanceDBSwitchoverUnfinished
+        expr: |
+          max by (worker, outcome, run) (node_maintenance_db_switchover_unfinished{outcome!="stopped"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "phase2 left {{ $labels.worker }} unfinished: {{ $labels.outcome }} in run {{ $labels.run }}"
+          description: |
+            {{ if eq $labels.outcome "skipped" -}}
+            The phase2 run {{ $labels.run }} skipped {{ $labels.worker }}.
+            Phase 2 did not upgrade or reboot the worker on its last attempt.
+            The line `FAIL db {{ $labels.worker }} skipped` in /var/log/node-maintenance/post-reboot-check.txt on the CP gives the reason.
+            The last verdict for {{ $labels.worker }} other than blocked in /var/log/node-maintenance/db-switchover/phase2/{{ $labels.run }}.log gives it too.
+            If the report shows database-outcome-unwritten instead, read the driver log.
+            The run may already have moved MySQL off {{ $labels.worker }}.
+            The report below shows where each primary is.
+            {{- else if eq $labels.outcome "awaiting-reboot" -}}
+            The phase2 run {{ $labels.run }} upgraded {{ $labels.worker }} but did not reboot it: the database check before the reboot did not pass.
+            The worker may hold a database primary.
+            {{- else if eq $labels.outcome "not-processed" -}}
+            The phase2 run {{ $labels.run }} stopped, and {{ $labels.worker }} has no verdict in that run other than blocked.
+            {{ $labels.worker }} may hold a database primary.
+            First repair the stop that NodeMaintenanceDBSwitchoverStopped reports.
+            If that alert names the worker unknown, the stopped worker can be {{ $labels.worker }}.
+            In that case, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status {{ $labels.run }}` and read the phase2 journal to find it.
+            {{- else -}}
+            The phase2 run {{ $labels.run }} recorded no database outcome for {{ $labels.worker }}: an attempt was interrupted, or the driver or the phase2 tasks failed without evidence.
+            The worker may be upgraded, and it may hold a database primary.
+            First read the phase2 journal: `sudo journalctl -u node-maintenance-phase2.service --since '9 days ago'`.
+            Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status {{ $labels.run }}` on the CP.
+            {{- end }}
+            On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+            Move the primary off {{ $labels.worker }} with the db-primary-pin skill, then reboot {{ $labels.worker }}.
+            Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished {{ $labels.worker }} {{ $labels.run }}`.
+            Or wait for next Saturday's run, which tries {{ $labels.worker }} again.
+
 
   - name: redis-ha
     interval: 60s

@@ -98,7 +98,8 @@
     - role: clusterip_heal_cp
     # Watches the NAS's SSH and firewall hardening; the NAS itself is not in Ansible.
     - role: nas_watch
-    # Nothing calls db-switchover.sh mysql-move automatically yet.
+    # phase2.yml calls db-switchover-phase2.sh, and through it db-switchover.sh, only if
+    # db_switchover_phase2 is true.
     - role: db_switchover
   tasks:
     # This unit serves `kubectl proxy` as root with the admin kubeconfig on 127.0.0.1:8001 and no
