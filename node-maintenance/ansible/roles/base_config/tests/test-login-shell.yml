@@ -13,12 +13,12 @@
         _host_vars: "{{ _host_vars | default({}) | combine({item: lookup('file', _vars ~ '/host_vars/' ~ item ~ '.yml') | from_yaml}) }}"
       loop: [gmk-k3s-control-plane, worker-node, worker-node-2, immich-vm]
 
-    - name: cp, w1 and immich-vm pin bash; w2 keeps its shell until its own switch
+    - name: Every node pins bash as its admin login shell
       ansible.builtin.assert:
         that:
           - _host_vars['gmk-k3s-control-plane'].admin_login_shell == '/usr/bin/bash'
           - _host_vars['worker-node'].admin_login_shell == '/usr/bin/bash'
-          - "'admin_login_shell' not in _host_vars['worker-node-2']"
+          - _host_vars['worker-node-2'].admin_login_shell == '/usr/bin/bash'
           - _host_vars['immich-vm'].admin_login_shell == '/usr/bin/bash'
           - _host_vars['worker-node-2'].admin_user == 'z3us'
 
