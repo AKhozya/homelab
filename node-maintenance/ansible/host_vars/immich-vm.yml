@@ -51,6 +51,9 @@ gpu_vendor: intel
 
 # ---- Admin user ----
 admin_user: akhozya
+# Its login shell, pinned by base_config/tasks/login-shell.yml. cp, w1 and w2 leave it unset until
+# each moves from zsh to bash (dotfiles docs/2026-12-03-bash-migration-design.md §5).
+admin_login_shell: /usr/bin/bash
 
 # ---- sshd port ----
 # The main sshd_config here still reads `#Port 22`; the other nodes set Port there. The

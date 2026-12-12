@@ -3,12 +3,14 @@
 K3s **production** (single env — no staging; merge to `main` deploys straight to prod), 4 nodes, Flux GitOps, 17 apps. Claude reads this through `CLAUDE.md`; Codex reads this file directly.
 
 ## Cluster
+`~/.ssh/config` gives each node its user and port 65300. Agent shells have no `ssh_*` alias.
+
 | Node | IP | Role | SSH |
 |---|---|---|---|
-| `gmk-k3s-control-plane` | 192.168.1.127 | CP | `ssh -p 65300 akhozya@gmk-k3s-control-plane` (alias `ssh_master_node`) |
-| `worker-node` | 192.168.1.129 | W1 | `ssh -p 65300 akhozya@worker-node` (alias `ssh_worker_node`) |
-| `worker-node-2` | 192.168.1.126 | W2 | `ssh -p 65300 z3us@worker-node-2` (alias `ssh_worker_node2` — no dash before 2) |
-| `immich-vm` | 192.168.1.231 | GPU worker (Arch VM on the NAS, Intel QSV passthrough; joined 2026-07-10) | `ssh -p 65300 akhozya@immich-vm` — NEVER in-guest reboot / `virsh destroy` (GPU reset-bug; phase2 carve-out handles reboots) |
+| `gmk-k3s-control-plane` | 192.168.1.127 | CP | `ssh gmk-k3s-control-plane` (user `akhozya`; operator tab alias `ssh_master_node`) |
+| `worker-node` | 192.168.1.129 | W1 | `ssh worker-node` (user `akhozya`; operator tab alias `ssh_worker_node`) |
+| `worker-node-2` | 192.168.1.126 | W2 | `ssh worker-node-2` (user `z3us`; operator tab alias `ssh_worker_node2` — no dash before 2) |
+| `immich-vm` | 192.168.1.231 | GPU worker (Arch VM on the NAS, Intel QSV passthrough; joined 2026-07-10) | `ssh immich-vm` (user `akhozya`) — NEVER in-guest reboot / `virsh destroy` (GPU reset-bug; phase2 carve-out handles reboots) |
 
 Kustomization deps (branching, not a chain): `flux-system` → { `coredns` | `infrastructure-controllers` → { `infrastructure-configs` → `apps` | `monitoring-controllers` → `monitoring-configs` } }. `coredns` has no `dependsOn`, so DNS never waits on cert-manager or Kyverno health.
 
@@ -97,7 +99,13 @@ Rounds 4 and 5 found them. The severity rule requires both rounds. If a 3-round 
 ## Sessions & Worktrees (blast radius = uncommitted files)
 Concurrent agent sessions that share one checkout silently overwrite each other's files. So:
 - **Main tree = pristine.** `/Users/akhozya/source-code/homelab` is the checkout Flux reconciles. NEVER edit files there directly — `worktree-guard` PreToolUse hook BLOCKS Edit/Write/MultiEdit on it.
-- **Edit in a worktree.** Per task: `git worktree add .claude/worktrees/<task> -b wt-<task> && cd .claude/worktrees/<task>`. Commit there → `~/.agents/skills/_shared/merge-worktree.sh wt-<task>` (a PR). If you use the operator's zsh, run `fr` after the PR merges. The operator defines `fr` in `~/.zshrc`. It reconciles every HelmRepository, then the `flux-system` GitRepository, then the seven Kustomizations in a fixed order. Codex and the bot lack `fr`. Flux source = `branch: main`, so worktree branches are invisible to the cluster until merged.
+- **Edit in a worktree.** Per task: `git worktree add .claude/worktrees/<task> -b wt-<task> && cd .claude/worktrees/<task>`. Commit there → `~/.agents/skills/_shared/merge-worktree.sh wt-<task>` (a PR). If `fr` is available where you run, run it after the PR merges. It refreshes every HelmRepository, then reconciles the `flux-system` GitRepository, then the seven Kustomizations in a fixed order. Flux source = `branch: main`, so worktree branches are invisible to the cluster until merged.
+
+  | Where | `fr` |
+  |---|---|
+  | the Mac | `~/.local/bin/fr` |
+  | cp, w1, w2 | If the node has moved to bash, `~/.local/bin/fr`. Over SSH, call it by that full path: a remote command's `PATH` lacks `~/.local/bin` |
+  | immich-vm, the bot pod | absent |
 - **Solo escape.** No other agent session running? `touch .claude/.allow-main-edits` (gitignored, local) to edit main directly. One-off: `WORKTREE_GUARD_SKIP=1`. Commit the changes in a worktree. If the main tree's `main` holds a local commit, `merge-worktree.sh` still merges your PR, but it cannot fast-forward the main tree and exits 3.
 - **Scope = this repo only.** Worktree isolates the homelab tree, NOT `~/.claude/**` (skills/hooks/dotfiles = separate chezmoi repo) — two sessions editing those still race.
 - **Worktree ≠ cluster mutex.** Isolates FILES, not the live cluster. Concurrent `fr`/rollout/SSH still collide (cause of 2026-05-24 wedge). Serialize cluster ops via `cluster-reboot`/`cluster-roll`.

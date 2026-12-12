@@ -1,0 +1,80 @@
+---
+# Checks tasks/login-shell.yml without changing any account: the plays that reach the user module
+# run in check mode against the local user. Run from the repo root:
+#   ansible-playbook -i localhost, -c local node-maintenance/ansible/roles/base_config/tests/test-login-shell.yml
+- name: Each host's vars give the login shell and admin user the migration expects
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _vars: "{{ playbook_dir }}/../../.."
+  tasks:
+    - name: Read each host's vars
+      ansible.builtin.set_fact:
+        _host_vars: "{{ _host_vars | default({}) | combine({item: lookup('file', _vars ~ '/host_vars/' ~ item ~ '.yml') | from_yaml}) }}"
+      loop: [gmk-k3s-control-plane, worker-node, worker-node-2, immich-vm]
+
+    - name: cp, w1 and w2 keep their shell until their own switch; immich-vm pins its current bash
+      ansible.builtin.assert:
+        that:
+          - "'admin_login_shell' not in _host_vars['gmk-k3s-control-plane']"
+          - "'admin_login_shell' not in _host_vars['worker-node']"
+          - "'admin_login_shell' not in _host_vars['worker-node-2']"
+          - _host_vars['immich-vm'].admin_login_shell == '/usr/bin/bash'
+          - _host_vars['worker-node-2'].admin_user == 'z3us'
+
+- name: Without admin_login_shell the task is skipped
+  hosts: localhost
+  gather_facts: false
+  check_mode: true
+  vars:
+    admin_user: "{{ lookup('env', 'USER') }}"
+  tasks:
+    - name: Run the task
+      ansible.builtin.include_tasks: ../tasks/login-shell.yml
+    - name: It was skipped
+      ansible.builtin.assert:
+        that: base_config_login_shell is skipped
+
+- name: With admin_login_shell the task sets that shell for admin_user
+  hosts: localhost
+  gather_facts: false
+  check_mode: true
+  vars:
+    admin_user: "{{ lookup('env', 'USER') }}"
+  tasks:
+    - name: Read the local user's shell
+      ansible.builtin.shell: |
+        set -o pipefail
+        if command -v getent >/dev/null; then
+          getent passwd "{{ admin_user }}" | cut -d: -f7
+        else
+          dscl . -read "/Users/{{ admin_user }}" UserShell | awk '{print $2}'
+        fi
+      args:
+        executable: /bin/bash
+      check_mode: false
+      changed_when: false
+      register: _current
+
+    - name: The current shell needs no change
+      ansible.builtin.include_tasks: ../tasks/login-shell.yml
+      vars:
+        admin_login_shell: "{{ _current.stdout }}"
+    - name: Nothing to change
+      ansible.builtin.assert:
+        that:
+          - base_config_login_shell is not skipped
+          - base_config_login_shell is not changed
+          - base_config_login_shell.name == admin_user
+
+    - name: Another shell is a change
+      ansible.builtin.include_tasks: ../tasks/login-shell.yml
+      vars:
+        admin_login_shell: "{{ '/bin/zsh' if _current.stdout == '/bin/sh' else '/bin/sh' }}"
+    - name: A change for admin_user, to that shell
+      ansible.builtin.assert:
+        that:
+          - base_config_login_shell is changed
+          - base_config_login_shell.name == admin_user
+    # In check mode the module reports the account's present shell, not the target. The two cases
+    # together show the task passes admin_login_shell: the same shell is no change, another is one.

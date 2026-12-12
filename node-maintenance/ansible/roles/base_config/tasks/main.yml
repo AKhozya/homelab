@@ -243,6 +243,9 @@
     shell: /bin/bash
   tags: [base-config, user]
 
+- name: Admin login shell
+  ansible.builtin.import_tasks: login-shell.yml
+
 # HOME ships root:root 0750, so node-maintenance cannot create ~/.cache. If `yay -Syyu`
 # (phase1 on CP, phase2 on workers) compiles an AUR package, Go puts GOCACHE in
 # ~/.cache/go-build and the build fails with `mkdir .cache: permission denied`. On 2026-06-20
