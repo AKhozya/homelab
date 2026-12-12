@@ -18,6 +18,27 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-12 — Executor MCP gateway in production
+
+[Executor](https://executor.sh) `2.0.0-beta.84` runs in namespace `executor` as one MCP endpoint for Claude Code and Codex on the Mac, and later for Percy. The design is `docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md`; the operating steps are `apps/executor/README.md`.
+
+| Merge | What it shipped |
+|---|---|
+| `454a603f` (#1732), `1b6c105a` (#1733) | the design, and the owner's choice of no nightly backup |
+| `4757ce87` (#1738) | namespace, ServiceAccount, NetworkPolicy with no ingress rule |
+| `1143aea8` (#1739) | Secret, PVC, Deployment with the owner guard open, Service; owner setup by `curl` through a port-forward |
+| `ff87aaf0` (#1740) | the owner guard on |
+| `a6db083f` (#1741) | Ingress, Certificate, and the ingress and egress rules for Traefik, cloudflared and Uptime Kuma |
+| `8d7bfbe8` (#1742), `f7dcb5e3` (#1743) | readiness sidecar CPU limit 500m (CPUThrottlingHigh at 50m); memory limit 4Gi |
+| `11427b5d` (#1746) | the Exa app, `deploy-app.mjs`, `check-connection.mjs` with tests in CI, the drill overlay, the Renovate rule |
+| `8bc909ca` (#1753) | resource governance; `secrets-restore.sh` creates the namespace before Flux bootstrap |
+
+| Item | State |
+|---|---|
+| Outside Git | the Exa app shared with groups `owners` and `bots`; connections `mac` (owner) and `percy` (`PercyBot`, two Exa tools); the Workers VPC Service `executor`; Uptime Kuma monitor `Executor` |
+| Checks passed | Claude Code and Codex call Exa through `mac`; both pass the approve and decline checks with `elicitation_mode=browser`; `check-connection.mjs` passes on `percy` |
+| Not done | Percy's Worker; the rebuild drill on an isolated instance |
+
 ### 2026-12-11 — `db_switchover` role added
 
 The role installs [`db-switchover.sh`](../node-maintenance/README.md#database-switchover-db-switchoversh) on the CP. The script can move the MySQL primary off a worker before a reboot and check that Postgres is ready. Nothing calls `mysql-move` automatically yet. The script needs `perl`, so `pacman_packages_base` now lists it.

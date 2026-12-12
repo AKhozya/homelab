@@ -86,6 +86,7 @@ spec:
                   #     bot self-rebuilds on restart, secrets live in SOPS)
                   #   - loki/storage-loki-0, monitoring/vmsingle-vmsingle — log/metric buffers, ephemeral
                   #   - stirling-pdf/stirling-pdf-{pipeline,tessdata}-pvc — regenerable runtime + downloadable model data
+                  #   - executor/executor-data — needs a stopped-pod copy; rebuilt instead (apps/executor/README.md)
                   # backup-replication's PVC_EXPECTED must equal the number of entries here.
                   CRITICAL_PVCS="
                   home-assistant/home-assistant-data-pvc/*home-assistant-data-pvc*

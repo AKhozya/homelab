@@ -60,6 +60,7 @@ From the 2026-05-22 audit:
 | `redis-replication` PVCs (DB0 and DB1) | Cache and job queues only, with no lasting user data. DB0 holds BullMQ and Celery queues and Django sessions, which the apps recover from on restart; DB1 is cache with a timeout on every key. Redis keeps RDB snapshots and an AOF log, and runs two replicas and three Sentinels, which cover the loss of one pod. |
 | `immich/immich-machine-learning` | A model cache that downloads again |
 | `claude-telegram/claude-telegram-home-pvc` | Session state only; the bot rebuilds it on restart, and its secrets are in SOPS |
+| `executor/executor-data` | A consistent copy needs Executor stopped, and the nightly job copies running pods. Git, `apps/executor/README.md` and 1Password hold everything a rebuild needs (owner's decision, 2026-12-11). A rebuild loses every client grant and the approval and call history. Each client signs in again. If Executor comes to hold an upstream OAuth sign-in, or an app with its own records, schedules or webhooks, add a stopped-pod backup |
 | `loki/storage-loki-0`, `monitoring/vmsingle-vmsingle` | Log and metric buffers |
 | `stirling-pdf/stirling-pdf-pipeline-pvc`, `stirling-pdf-tessdata-pvc` | Runtime files and model data that download again |
 

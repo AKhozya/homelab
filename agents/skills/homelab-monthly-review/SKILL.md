@@ -34,6 +34,7 @@ description: Use when running the monthly homelab review ("monthly review", "hom
 | Stale resources | `/cluster-stale-cleanup` quick scan | cleanup recs |
 | Node-maintenance | phase1/phase2 last `systemctl show -p ActiveState,Result` + CP `phase2-pending` absent + per-node `checkupdates` count | both `success`, no stuck flag, counts ≈ 0 — proves workers actually current, not just CP (AUR-build cascade left workers a week stale 2026-06-20; see `gotcha_node_maintenance_aur_build`) |
 | Renovate | `gh pr list --state open` | open PRs triaged |
+| Executor VPC Service | "VPC Service" in `apps/executor/README.md`: `npx wrangler@<version> vpc service list`, then `vpc service get <ID>`. Compare the tunnel with `CF_TUNNEL_UUID` from `sops -d infrastructure/configs/cloudflare/tunnel-mgmt-token.yaml`, read into a shell variable and never printed. wrangler 4.173.1 cannot list VPC Networks (`wrangler vpc --help` lists only `service`): check those in the Cloudflare dashboard | each a failure if it differs: exactly one service named `executor`; host and port equal the README; tunnel equals `CF_TUNNEL_UUID`; no VPC Network on the homelab tunnel |
 
 ```bash
 # security scan rollup — all 4 nodes, current + prior month, prev computed

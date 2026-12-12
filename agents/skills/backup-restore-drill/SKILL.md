@@ -50,6 +50,21 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
 
 Follow `docs/disaster-recovery/README.md` § Full Recovery on **spare cluster/hardware ONLY** — it restores secrets into real namespaces and bootstraps Flux, so it can never run against the prod cluster (scratch namespaces are the monthly-drill tool, invalid here). Order: secrets decrypt (age key from 1Password) → secrets BEFORE Flux bootstrap → per-engine restores → app-level spot checks (login page, one recent record). No cutover of prod traffic.
 
+## Quarterly — Executor rebuild drill
+
+Executor's volume has no backup: the recovery is a rebuild from Git, `apps/executor/README.md` and 1Password. Each quarter, rebuild an isolated instance on Rancher Desktop from a fresh checkout of `main`, with no scratchpad file:
+
+1. Bring up an empty instance and set up its owner with `apps/executor/drill/README.md` (this covers rebuild steps 4–6).
+2. Run rebuild steps 8 and 9 of `apps/executor/README.md` against the drill, with a throwaway bot account and the drill's own Exa app. Never touch production in this drill. Skip step 10's Mac sign-ins and searches: the Mac clients point at production. Create the bot's connection through the API with a fresh UUID as its `id` (`uuidgen | tr A-Z a-z`), and pass that UUID to `check-connection.mjs --connection` in step 3. A `PASS` confirms that Executor accepts the supplied UUID in the connection URL.
+
+   | Production step uses | The drill uses |
+   |---|---|
+   | `https://executor.h0melab.work` as `--url` and API base | `http://localhost:14400`, the drill's port-forward. `check-connection.mjs` then names the production resource but sends every request to the port-forward |
+   | the Mac clients' registrations | none: leave them pointing at production |
+   | a person approving the device code in a browser | the API, because a browser on `localhost` fails the origin check. `POST /api/auth/sign-in/email` as the bot sets the session cookie; keep it, and send it with `POST /api/auth/device/decide`, body `{"user_code":"<code>","accept":true}`. Send the header `Origin: https://executor.h0melab.work` with both requests |
+
+3. Pass: `check-connection.mjs` on the drill's bot connection, the acceptance check of step 10, prints `PASS`. Fix each gap in the README before the next drill, then tear the drill down.
+
 ## Evidence (mandatory — a drill without a record didn't happen)
 
 Append to `docs/HOMELAB_HISTORY.md`: date, engine(s), dump filename + SHA, validation counts, wall time, anything broken. A failed drill = incident: root-cause via `/k8s-diagnostics`, fix the backup chain, re-drill.
