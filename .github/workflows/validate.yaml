@@ -46,8 +46,8 @@ env:
   ACTIONLINT_VERSION: v1.7.12
   ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
   # ast-grep tags carry no v, and the release asset name carries no version.
-  AST_GREP_VERSION: 0.51.3
-  AST_GREP_SHA256: 22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
+  AST_GREP_VERSION: 0.51.4
+  AST_GREP_SHA256: 248adb5ca910983b905fb0da4bbe8efc41a9eed72bd573dc178886786793c2c5
   # vmalert-tool embeds vmalert's rule engine and vmsingle's query engine, so VMUTILS_VERSION must
   # equal spec.image.tag in monitoring/configs/victoria-metrics/vmalert.yaml and vmsingle.yaml;
   # vmagent.yaml follows the same release. scripts/ci/vm-version-check.sh enforces it.
