@@ -290,6 +290,14 @@
       "description": "shellcheck-py tags carry four numbers (v0.11.0.1: shellcheck 0.11.0, package build 1), which semver-coerced finds no update for",
       "matchPackageNames": ["shellcheck-py/shellcheck-py"],
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)$"
+    },
+    {
+      "description": "Executor: Renovate opens the PR only after the owner ticks it on the Dependency Dashboard. An upgrade needs the steps in apps/executor/README.md, and the apps package under apps/executor/executor-apps stays at the version the running image serves",
+      "matchPackageNames": ["ghcr.io/usefulsoftwareco/executor-selfhost"],
+      "versioning": "semver",
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+(-beta\\.\\d+)?$/",
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": ["Before merging, follow the upgrade steps in `apps/executor/README.md`."]
     }
   ],
   "timezone": "Europe/London",
@@ -300,6 +308,7 @@
     "agents/**",
     "monitoring/tests/**",
     "README.md",
-    "clusters/flux-system/gotk-components.yaml"
+    "clusters/flux-system/gotk-components.yaml",
+    "apps/executor/executor-apps/**"
   ]
 }
