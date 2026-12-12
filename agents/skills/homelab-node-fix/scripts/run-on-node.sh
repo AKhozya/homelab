@@ -3,17 +3,17 @@
 # User enters sudo password live in their terminal; output flows back here.
 #
 # Usage:
-#   run-on-node.sh <ssh-alias> <local-script.sh> [args...]
+#   run-on-node.sh <node> <local-script.sh> [args...]
 #
 # Examples:
-#   run-on-node.sh ssh_master_node ./fix-pacman.sh
-#   run-on-node.sh ssh_worker_node2 ./debug-nic.sh eth0
+#   run-on-node.sh gmk-k3s-control-plane ./fix-pacman.sh
+#   run-on-node.sh worker-node-2 ./debug-nic.sh eth0
 #
-# Aliases (resolved by _shared/ssh-alias-resolve.sh):
-#   ssh_master_node   -> akhozya@gmk-k3s-control-plane:65300
-#   ssh_worker_node   -> akhozya@worker-node:65300
-#   ssh_worker_node2  -> z3us@worker-node-2:65300
-#   immich-vm         -> akhozya@immich-vm:65300
+# Nodes (resolved by _shared/ssh-alias-resolve.sh, which also takes cp, w1, w2 and their ssh_* alias names):
+#   gmk-k3s-control-plane -> akhozya@gmk-k3s-control-plane:65300
+#   worker-node           -> akhozya@worker-node:65300
+#   worker-node-2         -> z3us@worker-node-2:65300
+#   immich-vm             -> akhozya@immich-vm:65300
 #
 # Lints the script with shellcheck before transfer.
 # Removes the remote copy on exit.
@@ -24,8 +24,8 @@ ALIAS="${1:-}"
 SCRIPT="${2:-}"
 if [ -z "$ALIAS" ] || [ -z "$SCRIPT" ]; then
   cat >&2 <<EOF
-usage: $0 <ssh-alias> <local-script.sh> [args...]
-known aliases: ssh_master_node, ssh_worker_node, ssh_worker_node2
+usage: $0 <node> <local-script.sh> [args...]
+nodes: gmk-k3s-control-plane, worker-node, worker-node-2, immich-vm
 EOF
   exit 2
 fi
@@ -45,7 +45,6 @@ else
   echo "[WARN] shellcheck not installed; skipping pre-flight lint" >&2
 fi
 
-# Resolve alias -> ssh args (zsh alias not accessible from bash)
 # shellcheck source=../../_shared/ssh-alias-resolve.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../_shared" && pwd)/ssh-alias-resolve.sh"
 SSH_USER_HOST="$(resolve_alias "$ALIAS")" || exit 2

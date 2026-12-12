@@ -12,7 +12,7 @@ journalctl --boot=-1 -u k3s-agent --no-pager | grep -iE '127.0.0.1:6444.*(deadli
 journalctl --boot=-1 --no-pager | grep -iE 'ansible-community.general.ufw|RELOAD_OK|node-maintenance.*192.168.1.127'                            # UFW reconfig trigger
 journalctl --boot=-1 -k --no-pager | grep -iE 'UFW BLOCK.*DPT=8472'                                                                              # flannel VXLAN dropped mid-reload
 # on the CP: did the drift-heal fail unreachable at the same second?
-ssh_master_node 'journalctl -u node-maintenance-config.service --since "<window>" | grep -iE "NOPERMISSION|unreachable|Failed"'
+ssh gmk-k3s-control-plane 'journalctl -u node-maintenance-config.service --since "<window>" | grep -iE "NOPERMISSION|unreachable|Failed"'
 ```
 
 Root cause + fix (repaired>0 gate) + the W2-only Realtek-NIC fragility: memory `gotcha_ufw_reload_node_isolation`. Self-heal for this class = the `node_isolation_heal` watchdog (active since 2026-07-23; `node_isolation_dry_run: false` in its role defaults); `clusterip_heal`/`ufw_heal` do NOT catch it (agent looks "not active" / UFW looks "active").

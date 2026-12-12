@@ -129,7 +129,7 @@ Filter list (skip in alerts): see `security_scan_gotchas.md` memory. Common fals
 
 **Force mirror DB refresh** (after 404 on install — see incident 2026-05-14):
 ```bash
-bash ~/.agents/skills/_shared/pacman-cache-refresh.sh ssh_master_node
+bash ~/.agents/skills/_shared/pacman-cache-refresh.sh gmk-k3s-control-plane
 ```
 Wraps `sudo pacman -Syy` via `ssh -t` — user enters password live.
 

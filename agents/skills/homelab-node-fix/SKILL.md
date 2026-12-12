@@ -17,9 +17,9 @@ SSH-based diagnose + fix workflow for homelab nodes (Arch Linux on all 4).
 
 ## SSH conventions
 
-- Prefer alias `ssh_master_node` / `ssh_worker_node` / `ssh_worker_node2` (note: no dash before 2 in the worker-node2 alias). Tell the user these.
-- GPU worker: `ssh -p 65300 akhozya@immich-vm` (no zsh alias). **NEVER in-guest reboot / `virsh destroy`** — GPU-passthrough reset-bug wedges the NAS host; phase2 carve-out handles reboots. Service restarts fine. Wedge forensics: memory `gotcha_immich_vm_virtio_gpu_fbdev_wedge`.
-- Direct invoke from a script: raw `ssh -p 65300 <user>@<host>` — zsh aliases are not visible to bash subshells.
+- Use the `~/.ssh/config` host names: `ssh gmk-k3s-control-plane`, `ssh worker-node`, `ssh worker-node-2`, `ssh immich-vm`. The config gives each its user and port 65300 (worker-node-2 logs in as `z3us`). Tell the user these.
+- GPU worker `immich-vm`: **NEVER in-guest reboot / `virsh destroy`** — GPU-passthrough reset-bug wedges the NAS host; phase2 carve-out handles reboots. Service restarts fine. Wedge forensics: memory `gotcha_immich_vm_virtio_gpu_fbdev_wedge`.
+- The node scripts take a host name; `_shared/ssh-alias-resolve.sh` maps it, a shorthand (`cp`, `w1`, `w2`), or the `ssh_*` alias name of cp, w1 or w2, to the user and host. It rejects `ssh_immich_vm`; use `immich-vm`. The operator's tabs keep the `ssh_*` aliases; agent shells do not have them.
 - Use `127.0.0.1`, not `localhost`, in scratch images.
 
 ### NAS (`zl-nas`) — adjacent host, NOT a cluster node
@@ -58,7 +58,7 @@ For anything beyond ~5 lines, do NOT inline in `ssh "..."`. Write a local script
 
 ```bash
 bash ~/.agents/skills/homelab-node-fix/scripts/run-on-node.sh \
-  ssh_master_node \
+  gmk-k3s-control-plane \
   ./fix-pacman.sh
 ```
 

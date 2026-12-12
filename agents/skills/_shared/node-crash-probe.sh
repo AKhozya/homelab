@@ -3,8 +3,8 @@
 # Checks: pstore (kernel log dumps, in NVRAM and archived), the kernel log (journalctl -k) for OOM/panic/kill,
 # and the previous boot's error log.
 #
-# Usage: node-crash-probe.sh <ssh-alias>
-# Aliases: ssh_master_node, ssh_worker_node, ssh_worker_node2
+# Usage: node-crash-probe.sh <node>
+# Node: an ~/.ssh/config Host, a shorthand, or the ssh_* alias name of cp, w1 or w2 (_shared/ssh-alias-resolve.sh)
 #
 # Read-only — no sudo needed: kernel log comes from journalctl -k (works via the
 # systemd-journal group); raw dmesg is BLOCKED for unprivileged users on these nodes
@@ -16,7 +16,7 @@ set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ssh-alias-resolve.sh"
 ALIAS="${1:-}"
 if [ -z "$ALIAS" ]; then
-  echo "usage: $0 <ssh_master_node|ssh_worker_node|ssh_worker_node2>" >&2
+  echo "usage: $0 <gmk-k3s-control-plane|worker-node|worker-node-2>" >&2
   exit 2
 fi
 UH="$(resolve_alias "$ALIAS")" || exit 2

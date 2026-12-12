@@ -135,7 +135,7 @@ Then read reference-edge-cases.md § "Actions billing block".
 
 ### 4. Flux Reconciliation
 
-**Full-stack** (preferred): `fr` zsh function — reconciles helm repos, the git source and seven Kustomizations, `coredns` included. It runs them one at a time, in a fixed order that respects every declared dependency.
+**Full-stack** (preferred): `fr`, a script in `~/.local/bin` on the Mac, and on each of cp, w1 and w2 if that node has moved to bash. immich-vm and the bot pod do not have it. It refreshes the helm repos together, then reconciles the git source, then seven Kustomizations, `coredns` included. It runs the Kustomizations one at a time, in a fixed order that respects every declared dependency.
 
 If a Kustomization reconciles out of the order you expect, read reference-edge-cases.md § "`fr` serial order vs the dependency graph".
 

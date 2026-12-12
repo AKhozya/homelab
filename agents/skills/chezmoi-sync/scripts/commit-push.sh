@@ -2,8 +2,14 @@
 # Commit only the named files of the dotfiles source checkout, run the
 # skill-removal hint on that commit, push it, and report what the push sent.
 #
-# Usage: commit-push.sh [--source <dir>] [--expect-tip <commit>] -m <message> -- <file>...
+# Usage: commit-push.sh [--source <dir>] [--expect-branch <name>] [--expect-tip <commit>]
+#                       -m <message> -- <file>...
 #   --source  the checkout; default ~/.local/share/chezmoi
+#   --expect-branch  the branch that HEAD must name when the run starts. If HEAD
+#             names another branch, the run stops with exit 6 before it writes
+#             anything. Pass the name the caller read before its own checks, so a
+#             switch between those checks and this run cannot send the commit to
+#             another branch
 #   --expect-tip  the commit that the branch must be at, here and on the remote, so
 #             the push carries only the new commit. If the local branch is elsewhere,
 #             the run stops with exit 6. If the remote branch is elsewhere, git
@@ -23,8 +29,8 @@
 #       4 nothing to commit in the named files
 #       5 a git step, the pre-commit hook (or no such hook) or the commit failed
 #       6 another session switched or moved the branch, or has a merge,
-#         cherry-pick, revert or rebase in progress, or the branch is not at
-#         --expect-tip
+#         cherry-pick, revert or rebase in progress, or HEAD does not name
+#         --expect-branch, or the branch is not at --expect-tip
 #       8 committed and pushed, but one or more shared index entries were left
 #         as they were; the report names each file
 # Only exits 0, 1 and 8 mean this run moved the branch or wrote the shared
@@ -34,9 +40,11 @@
 # and unstaged changes stay out of it, and it moves the branch only with a
 # compare-and-swap. It runs .githooks/pre-commit through `git hook run`; other
 # commit hooks (commit-msg, prepare-commit-msg) do not run.
-# Assumption: no session switches branches in this checkout during a run. A
-# checkout writes files before it moves HEAD, so no check here can see one that
-# is still running. A gap also remains between the last check of an index entry
+# Assumption: no session switches branches in this checkout during a run. If
+# the caller checks the branch before this run, it passes --expect-branch, so
+# the script sees a switch between that check and its start. A checkout writes
+# files before it moves HEAD, so no check here can see one that is still
+# running. A gap also remains between the last check of an index entry
 # and the update-index that writes it.
 # bash 3.2 syntax only: `env bash` resolves to /bin/bash 3.2 if Homebrew's PATH
 # setup has not run.
@@ -56,12 +64,18 @@ src=${HOME:-}/.local/share/chezmoi
 msg=""
 have_msg=0
 expect=""
+expect_branch=""
 files=()
 while [ $# -gt 0 ]; do
   case $1 in
   --source)
     [ $# -ge 2 ] && [ -n "$2" ] || quit 2 "--source needs a folder"
     src=$2
+    shift 2
+    ;;
+  --expect-branch)
+    [ $# -ge 2 ] && [ -n "$2" ] || quit 2 "--expect-branch needs a branch name"
+    expect_branch=$2
     shift 2
     ;;
   --expect-tip)
@@ -112,6 +126,9 @@ case $ref in
 refs/heads/?*) branch=${ref#refs/heads/} ;;
 *) quit 2 "HEAD names $ref, not a branch" ;;
 esac
+# check_branch compares HEAD with $ref from here on, so this one check covers the run.
+[ -z "$expect_branch" ] || [ "$ref" = "refs/heads/$expect_branch" ] ||
+  quit 6 "HEAD names $branch, not the expected branch $expect_branch; this run did not move a branch"
 before=$(g rev-parse -q --verify "$ref^{commit}") || quit 2 "$branch has no commit yet"
 expect_oid=""
 if [ -n "$expect" ]; then

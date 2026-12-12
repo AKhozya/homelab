@@ -1,6 +1,6 @@
 ---
 name: chezmoi-sync
-description: "AUTO-FIRE skill for the agent (not user-facing). When the agent finishes developing AND testing any edit under chezmoi-tracked paths (~/.claude/, ~/.agents/ incl. skills, ~/.zshrc, ~/.gitconfig, ~/.ssh/config, ~/.config/, ~/.Brewfile), sync to chezmoi source + commit + push to AKhozya/dotfiles WITHOUT asking. If testing requires user (cluster smoke, GUI, manual verify), prompt user once for confirmation, then sync immediately on yes. Handles re-add vs forget decision tree, template/secret-aware syncing, and pre-commit secret scan."
+description: "AUTO-FIRE skill for the agent (not user-facing). When the agent finishes developing AND testing any edit under chezmoi-tracked paths (~/.claude/, ~/.agents/ incl. skills, ~/.bashrc, ~/.bash_profile, ~/.inputrc, ~/.zshrc, ~/.local/bin, ~/.gitconfig, ~/.ssh/config, ~/.config/, ~/.Brewfile), sync to chezmoi source + commit + push to AKhozya/dotfiles WITHOUT asking. If testing requires user (cluster smoke, GUI, manual verify), prompt user once for confirmation, then sync immediately on yes. Handles re-add vs forget decision tree, template/secret-aware syncing, and pre-commit secret scan."
 user-invocable: false
 ---
 
@@ -31,9 +31,9 @@ Fire this skill automatically when BOTH conditions hold:
 
 - `~/.claude/**` (settings, hooks, agents, projects/memory; `skills/` entries are symlinks)
 - `~/.agents/**` (canonical skill sources — `~/.claude/skills/` and `~/.codex/skills/` symlink here; skill edits land in this tree and MUST fire this sync)
-- `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config`, `~/.hushlogin`
+- `~/.bashrc`, `~/.bash_profile`, `~/.inputrc`, `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config`, `~/.hushlogin`
 - `~/.config/**` (nvim, gh, git, starship, ghostty)
-- `~/.Brewfile`, `~/.local/bin/brewfile-sync`
+- `~/.Brewfile`, and the scripts in `~/.local/bin` that `dot_local/bin/` holds (`fr`, `sw_update`, `brewfile-sync` and others)
 - macOS-only: `~/Library/Application Support/k9s/**`, ghostty config
 
 ## Decision Tree
@@ -90,7 +90,7 @@ Run each line as its own command and read its exit status. Then follow § "Skill
 | 3 | a file is refused or matches nothing, or the change reaches a path you did not name (a file that became a folder) | fix the list of files |
 | 4 | nothing to commit in the named files | check the list of files |
 | 5 | a git step failed, or the pre-commit hook failed or is missing, or the commit failed | if the last line says `the unsigned retry failed too`, show the operator the whole output and wait. Otherwise read the last line and fix the cause |
-| 6 | another session moved or switched the branch, or has a merge, cherry-pick, revert or rebase in progress; or the branch is not at the `--expect-tip` commit | wait until that session is done. If you passed `--expect-tip`, fetch again, and run the script again only if the local and upstream tips match, passing that tip. Otherwise run it again after the wait |
+| 6 | another session moved or switched the branch, or has a merge, cherry-pick, revert or rebase in progress; or HEAD does not name the `--expect-branch` branch; or the branch is not at the `--expect-tip` commit | wait until that session is done. If you passed `--expect-branch`, read the branch again, and run the script again only if HEAD names the branch you mean to commit to. If you passed `--expect-tip`, fetch again, and run the script again only if the local and upstream tips match, passing that tip. Otherwise run it again after the wait |
 | 8 | committed and pushed, but the shared index entry of a named file was left as it was | show the operator the lines that name each file, and wait before you stage anything |
 
 After exits 2 to 6, this run has not moved the branch or written the shared index. A pre-commit hook that fails can still have changed files in the working tree, so check `status --short` after exit 5.
@@ -114,7 +114,11 @@ After exits 2 to 6, this run has not moved the branch or written the shared inde
 | the local branch is not at `<commit>` | exit 6; this run commits nothing |
 | the remote branch is not at `<commit>` when the script pushes | git refuses the push (a lease on `<commit>`): exit 1, and the new commit stays on the local branch |
 
-`brewfile-sync from-brew` uses it.
+**If you checked the branch before the run**, also pass `--expect-branch <name>`. Read `<name>` before the tips you check. If HEAD names another branch when the script starts, it exits 6 and commits nothing. Without it, the script cannot see a switch made before it starts. If the other branch and its remote branch are at `<commit>`, the commit and the lease both pass, and the commit lands on the other branch.
+
+Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git symbolic-ref --short HEAD` prints `heads/<name>` if a tag has the same name.
+
+`brewfile-sync from-brew` uses both options.
 
 **Always use `git -C ~/.local/share/chezmoi`** — `cd && git` breaks safe-bash allow pattern.
 
@@ -129,7 +133,7 @@ After exits 2 to 6, this run has not moved the branch or written the shared inde
 - **A skill file can be under edit by another session right now.** If you need the incident, read reference-edge-cases.md § "Two sessions editing one skill file". Check `ls -l` mtime before editing, prefer small exact-match edits over a rewrite, and after editing grep for the other session's sections to prove you did not clobber them.
 - **`chezmoi apply <file>` does not create a missing parent folder**: it fails with `stat …: no such file or directory`. If the target's folder is new, apply the folder.
 - **Quote a path in a template with `shellQuote`, not `squote`**: `squote` wraps the text in `'…'` without escaping a `'` inside it. For a JSON value that holds a shell command, use `{{ … | shellQuote | toJson }}`.
-- **Templates**: `.zshrc`/`.ssh/config`/`.claude/settings.json` are `.tmpl` files (OS-gated `{{ .chezmoi.os }}` etc.). Edit the `.tmpl` directly in source — `re-add` writes raw and breaks templating.
+- **Templates**: `.bashrc`/`.bash_profile`/`.inputrc`/`.zshrc`/`.ssh/config`/`.claude/settings.json` are `.tmpl` files (OS-gated `{{ .chezmoi.os }}` etc.). Edit the `.tmpl` directly in source — `re-add` writes raw and breaks templating.
 - **Live-ahead-of-template drift → NEVER `chezmoi apply`**: if an earlier session edited LIVE `settings.json` (model, enabled plugins) but never synced to the `.tmpl`, `chezmoi diff` shows the stale template as the "target" — `chezmoi apply`/`update` would REVERT live (disable a plugin, flip model). CHECK `chezmoi diff <file>` first; if live is truth, sync live→template by editing the `.tmpl` DIRECTLY (not `re-add` — breaks `{{ }}`; not `apply` — reverts live), then `chezmoi diff` empty = reconciled. If you need the incident, read reference-edge-cases.md § "Live-ahead-of-template drift incident".
 - **Plugin marketplace timestamps**: `.claude/plugins/known_marketplaces.json` `lastUpdated` drifts every session. Skip unless plugins changed.
 - **`.chezmoiignore` linux-side**: excludes mac-only files (Library, Brewfile, ghostty, starship.toml, .ssh, source-code, macos-defaults.sh) — don't track those for linux nodes.
