@@ -176,8 +176,11 @@ Traffic through a VPC Service does not pass Cloudflare Access. The spike reached
 | Item | Decision |
 | --- | --- |
 | VPC Service | One, `executor`, created with `wrangler vpc service create` (it is not in Git). `apps/executor/README.md` records its name, type, host and port, and the exact command. It does not record the service ID or the tunnel ID: the repo is public (2026-12-12) |
-| Drift check | The monthly review finds the service by name with `wrangler vpc service list` and requires exactly one. It compares host and port with the README, and the tunnel with `CF_TUNNEL_UUID` in the SOPS file `infrastructure/configs/cloudflare/tunnel-mgmt-token.yaml`, decrypted in memory. It also confirms that the account has no VPC Network on this tunnel; wrangler 4.173.1 has no command for VPC Networks, so that part uses the Cloudflare dashboard. A difference fails the check |
-| What a binding can reach | The VPC Service fixes its destination; a Worker bound to it reaches that host and port only. A VPC Network binding reaches everything cloudflared can reach |
+| Drift check: the service | The monthly review finds the service by name with `wrangler vpc service list` and requires exactly one. It compares host and port with the README, and the tunnel with `CF_TUNNEL_UUID` in the SOPS file `infrastructure/configs/cloudflare/tunnel-mgmt-token.yaml`, decrypted in memory. A difference fails the check |
+| Drift check: Worker bindings | Every VPC binding in every Worker must target the `executor` VPC Service; anything else fails the check. A VPC Network is a binding in a Worker, not a resource in the account. The check reads each Worker's bindings with `wrangler versions view`. The list of Workers comes from the dashboard, because wrangler 4.173.1 cannot list them |
+| Reach of a VPC Service binding | that service's host and port only |
+| Reach of a VPC Network binding to the tunnel | everything cloudflared can reach |
+| Reach of a VPC Network binding to `cf1:network` | the routes in the account's default virtual network, which can include the tunnel's private route |
 | Percy's deploy token | Connectivity Directory Bind, not Admin. Which services and networks Bind lets that token attach to is unverified (row 18); Percy's rollout must confirm it can attach only the `executor` service |
 
 ### 5. Identities and scopes in Executor
@@ -411,7 +414,7 @@ connection. Docs and source were read at upstream commit
 | --- | --- |
 | Uptime Kuma HTTP monitor on `/health` (alerts via VMAlert) | Executor down or not ready |
 | Percy's `invalid_grant` alert | Percy's grant revoked, expired or lost in a rebuild |
-| Monthly review VPC Service comparison (section 4) | VPC Service deleted or duplicated, or its tunnel, host or port changed; a VPC Network on this tunnel (dashboard check: wrangler 4.173.1 cannot list VPC Networks) |
+| Monthly review VPC Service comparison (section 4) | VPC Service deleted or duplicated, or its tunnel, host or port changed; a VPC Network binding, or a binding to another VPC Service, in any Worker (the list of Workers comes from the dashboard: wrangler 4.173.1 cannot list them) |
 | Rebuild drill (first plan, then quarterly) | a rebuild that the README, Git and 1Password cannot complete |
 | Owner guard and owner readiness | Executor without an owner behind an ingress route, which would let anyone who reaches it claim it |
 
@@ -421,8 +424,8 @@ Not covered:
 - a caller in the `traefik`, `cloudflare-tunnel` or `uptime-kuma` namespace that dials
   the pod's IP directly, while the pod runs without an owner (database lost, `.owner-set`
   kept). Readiness guards only the Service. None of those components dials pod IPs
-  today. A VPC Network binding could; the monthly VPC check (section 4) fails if it finds
-  a VPC Network on the homelab tunnel.
+  today. A VPC Network binding could; the monthly VPC check (section 4) fails if any
+  Worker has a VPC Network binding.
 
 ## Left to the builder
 
