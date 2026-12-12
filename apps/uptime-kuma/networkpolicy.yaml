@@ -70,6 +70,8 @@ spec:
         - protocol: TCP
           port: 3005        # Audiobookshelf
         - protocol: TCP
+          port: 4400        # Executor
+        - protocol: TCP
           port: 5000        # HomeHub
         - protocol: TCP
           port: 5678        # N8N
