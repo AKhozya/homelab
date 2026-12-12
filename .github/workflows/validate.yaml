@@ -148,7 +148,8 @@ jobs:
         run: |
           a=node-maintenance/ansible
           if git diff --quiet HEAD^1 HEAD -- "$a/phase2.yml" "$a/tasks" "$a/tests" "$a/group_vars" \
-            "$a/roles/db_switchover/files/db-switchover-phase2.sh" .github/workflows/validate.yaml; then
+            "$a/roles/db_switchover/files/db-switchover-phase2.sh" "$a/roles/db_switchover/tests/stubs" \
+            .github/workflows/validate.yaml; then
             echo "skipped: no change to the phase2 wiring or validate.yaml"
             exit 0
           fi

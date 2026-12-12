@@ -180,7 +180,7 @@ sudo ansible-playbook -t firmware -e ad_hoc_firmware_apply=true \
 
 ## Database switchover (`db-switchover.sh`)
 
-The `db_switchover` role installs `/etc/node-maintenance/bin/db-switchover.sh` on the CP. Before a worker reboot, the script can move the MySQL primary off that worker and check that Postgres is ready. If `db_switchover_phase2` is on, phase 2 calls it for each physical worker through `db-switchover-phase2.sh` ([below](#database-steps-in-phase-2-db-switchover-phase2sh)). If the switch is off, only a person runs it. Run every command with `sudo` and its full path, for example `sudo /etc/node-maintenance/bin/db-switchover.sh report`: nothing in this repo puts `/etc/node-maintenance/bin` on a `PATH`.
+The `db_switchover` role installs `/etc/node-maintenance/bin/db-switchover.sh` on the CP. Before a worker reboot, the script can move the MySQL primary off that worker and check that Postgres is ready. If `db_switchover_phase2` is on, phase 2 calls it for each physical worker through `db-switchover-phase2.sh` ([below](#database-steps-in-phase-2-db-switchover-phase2sh)). If the switch is off, only a person runs `mysql-move` and the checks. The role still runs `publish-metric` on every run, switch on or off. Run every command with `sudo` and its full path, for example `sudo /etc/node-maintenance/bin/db-switchover.sh report`: nothing in this repo puts `/etc/node-maintenance/bin` on a `PATH`.
 
 | Command | What it does |
 |---|---|
@@ -216,7 +216,16 @@ The run ID is `nm-<mtime of the phase2-pending flag>`. Every retry of one run ke
 
 Each step first reads this run's stop. If this run's `STOP` file or the script's stop marker for this run exists, the step ends `blocked` and calls nothing.
 
-A skip means that phase 2 did not upgrade or reboot the worker on its last attempt. The worker's `FAIL db <worker> skipped` line in the post-reboot report gives the reason, and so does the worker's last verdict other than `blocked` in the driver log. If the report shows `database-outcome-unwritten`, read the driver log. `status <run>` prints the last verdict of any kind, so after a later blocked attempt it shows the blocked reason. A skip can follow a MySQL move: `pre` moves MySQL, then `post-cordon` can skip at its wait for Postgres (`pg-wait`). `report` shows where each primary is. A stop means that something failed after a MySQL move may have started.
+A skip means that phase 2 did not upgrade or reboot the worker on its last attempt. The worker's `FAIL db <worker> skipped` line in the post-reboot report gives the reason, and so does the worker's last verdict other than `blocked` in the driver log. If the report shows `database-outcome-unwritten`, read the driver log. `status <run>` prints the last verdict of any kind, so after a later blocked attempt it shows the blocked reason. A skip can follow a MySQL move: `pre` moves MySQL, then `post-cordon` can skip at its wait for Postgres (`pg-wait`). `report` shows where each primary is.
+
+A reason from the `final` step can start with a label from the driver's `step_final`:
+
+| Label | Names |
+|---|---|
+| `F2` to `F4` | the decisions after the first pair of checks |
+| `R1` to `R6` | the steps of the retry |
+
+A stop means that something failed after a MySQL move may have started.
 
 ### Verdicts
 
@@ -226,7 +235,7 @@ The driver appends one verdict line per step to its log: `<time> run=<id> worker
 |---|---|---|
 | `proceed` | 0 | goes on with this worker |
 | `skip` (`pre`, `post-cordon`) | 10 | does not upgrade or reboot the worker, and goes on with the next one |
-| `awaiting-reboot` (`final`) | 10 | the worker is upgraded but not rebooted; phase 2 goes on with the next one |
+| `awaiting-reboot` (`final`) | 10 | phase 2 attempted the upgrade but did not reboot the worker; phase 2 goes on with the next one |
 | `stop` | 20 | reboots no further node in this run and sends a CRITICAL Telegram message. The driver writes the run's `STOP` file |
 | `blocked` | 22 | the same as `stop`; an earlier stop of this run blocks the step |
 | `abort` (`final`) | 30 | fails the play, as the CP `/readyz` guard does: `phase2-pending` stays and systemd retries |
@@ -245,7 +254,7 @@ After the workers, PLAY 2 gives each database worker one outcome from this run's
 | Outcome | Evidence | Alert | What to do |
 |---|---|---|---|
 | none | a done marker newer than the flag: the worker was rebooted | — | — |
-| `stopped` | the run stopped at this worker. If the evidence names no worker, the outcome goes to worker `unknown` | `NodeMaintenanceDBSwitchoverStopped`, critical, after 10 minutes | `status <run>` and `db-switchover.sh report`; repair (`mysql-fix-primary.sh` from the `db-operations` skill if the MySQL primary is read-only); `db-switchover.sh clear-stop <run>` if `report` lists a marker for the run; then `clear-unfinished <worker> <run>`. For worker `unknown`, first find the worker with `status <run>` and the phase 2 journal |
+| `stopped` | the run stopped at this worker. If the evidence names no worker, the outcome goes to worker `unknown` | `NodeMaintenanceDBSwitchoverStopped`, critical, after 10 minutes | `status <run>` and `db-switchover.sh report`; the verdict line in `status` says if the driver could not uncordon the worker, and `kubectl get node <worker>` shows whether it is schedulable; repair (`mysql-fix-primary.sh` from the `db-operations` skill if the MySQL primary is read-only); `db-switchover.sh clear-stop <run>` if `report` lists a marker for the run; then `clear-unfinished <worker> <run>`. For worker `unknown`, first find the worker with `status <run>` and the phase 2 journal |
 | `skipped` | the last verdict other than `blocked` is `skip` | `NodeMaintenanceDBSwitchoverUnfinished`, warning, after 5 minutes | `db-switchover.sh report`; move the primary off the worker (`db-primary-pin` skill); reboot it; then `clear-unfinished <worker> <run>`. Or wait for next Saturday's run, which tries the worker again |
 | `awaiting-reboot` | the last verdict other than `blocked` is `awaiting-reboot` | the same warning | as `skipped` |
 | `not-processed` | the run stopped, and this worker has no verdict in it other than `blocked`. If the stop's origin is unknown, the stopped worker can be this one | the same warning | repair the stop first, then as `skipped` |
@@ -259,7 +268,7 @@ Each outcome reaches three places:
 | the Telegram summary | `DB unfinished: <worker> <outcome> <reason>`, plus `DB moves:` per worker and `n8n Ready:` |
 | `/var/lib/node_exporter/textfile/node_maintenance_db_switchover_phase2.prom` | `node_maintenance_db_switchover_unfinished{worker,outcome,run} 1`. Each run rewrites the whole file, so the next run clears the old series |
 
-`NodeMaintenanceDBSwitchoverStopped` also fires on `node_maintenance_db_switchover_stop_active` if no phase 2 record exists, for example after a standalone `mysql-move`. That metric is 1 if a stop marker exists or if `db-switchover.sh` cannot list its marker directory; the alert text covers both cases. The alert descriptions hold the full commands. Neither alert is in `silence_alertnames`.
+`NodeMaintenanceDBSwitchoverStopped` also fires on `node_maintenance_db_switchover_stop_active` if no stopped phase 2 record exists, for example after a standalone `mysql-move`. That metric is 1 if a stop marker exists or if `db-switchover.sh` cannot list its marker directory; the alert text covers both cases. The alert descriptions hold the full commands. Neither alert is in `silence_alertnames`.
 
 The bot's prompt reads the report first. If the report has a `FAIL db` line, or if it is missing or from another run, the bot changes nothing in the `databases` namespace. It still reviews the other alerts.
 

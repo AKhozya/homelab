@@ -1807,7 +1807,7 @@ spec:
       # so a later run clears an old series; clear-unfinished removes one by hand.
       # Two alert names: the Alertmanager inhibit rule mutes a warning under a critical alert with
       # the same alertname and namespace, and `max by` drops the scrape's namespace label.
-      # `or on()` keeps the script's stop marker only if no phase2 record exists, so one stop
+      # `or on()` keeps the script's stop marker only if no stopped phase2 record exists, so one stop
       # gives one alert. A healthy mysql-move holds its marker only while it runs.
       # Metrics: textfile node_maintenance_db_switchover_phase2.prom (phase2) and the
       # db-switchover.sh publish-metric file (stop_active).
@@ -1844,6 +1844,8 @@ spec:
             The phase2 run {{ $labels.run }} stopped at {{ $labels.worker }}.
             A MySQL move may have started, and no further node was rebooted.
             On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status {{ $labels.run }}` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+            The verdict line in status says if the driver could not uncordon the worker.
+            `kubectl get node` shows whether the worker is schedulable.
             {{- end }}
             Repair the cause.
             If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
@@ -1871,7 +1873,7 @@ spec:
             The run may already have moved MySQL off {{ $labels.worker }}.
             The report below shows where each primary is.
             {{- else if eq $labels.outcome "awaiting-reboot" -}}
-            The phase2 run {{ $labels.run }} upgraded {{ $labels.worker }} but did not reboot it: the database check before the reboot did not pass.
+            The phase2 run {{ $labels.run }} attempted the upgrade of {{ $labels.worker }} but did not reboot it: the database check before the reboot did not pass.
             The worker may hold a database primary.
             {{- else if eq $labels.outcome "not-processed" -}}
             The phase2 run {{ $labels.run }} stopped, and {{ $labels.worker }} has no verdict in that run other than blocked.

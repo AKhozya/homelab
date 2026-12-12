@@ -77,6 +77,8 @@ tests:
                 The phase2 run nm-1 stopped at worker-node.
                 A MySQL move may have started, and no further node was rebooted.
                 On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                The verdict line in status says if the driver could not uncordon the worker.
+                `kubectl get node` shows whether the worker is schedulable.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
@@ -146,7 +148,7 @@ tests:
             exp_annotations:
               summary: "phase2 left worker-node unfinished: awaiting-reboot in run nm-1"
               description: |
-                The phase2 run nm-1 upgraded worker-node but did not reboot it: the database check before the reboot did not pass.
+                The phase2 run nm-1 attempted the upgrade of worker-node but did not reboot it: the database check before the reboot did not pass.
                 The worker may hold a database primary.
                 On the CP, run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
                 Move the primary off worker-node with the db-primary-pin skill, then reboot worker-node.
@@ -248,6 +250,8 @@ tests:
                 The phase2 run nm-1 stopped at worker-node.
                 A MySQL move may have started, and no further node was rebooted.
                 On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                The verdict line in status says if the driver could not uncordon the worker.
+                `kubectl get node` shows whether the worker is schedulable.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
@@ -330,6 +334,8 @@ tests:
                 The phase2 run nm-1 stopped at worker-node.
                 A MySQL move may have started, and no further node was rebooted.
                 On the CP, run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh status nm-1` and `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
+                The verdict line in status says if the driver could not uncordon the worker.
+                `kubectl get node` shows whether the worker is schedulable.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
