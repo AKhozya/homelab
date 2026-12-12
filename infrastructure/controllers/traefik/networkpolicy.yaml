@@ -67,6 +67,13 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
+              kubernetes.io/metadata.name: executor
+      ports:
+        - protocol: TCP
+          port: 4400
+    - to:
+        - namespaceSelector:
+            matchLabels:
               kubernetes.io/metadata.name: home-assistant
       ports:
         - protocol: TCP

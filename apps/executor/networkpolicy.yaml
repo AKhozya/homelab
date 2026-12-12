@@ -1,5 +1,5 @@
-# No ingress rule: if Executor has no owner, the first caller can claim it without a setup
-# token. Rollout step 4 adds the rules after owner setup and the guard (design section 2).
+# If the Deployment sets ALLOW_NO_OWNER=true, omit spec.ingress: the first caller can claim an
+# unowned instance without a setup token (design section 2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -11,6 +11,31 @@ spec:
   policyTypes:
     - Ingress
     - Egress
+  ingress:
+    # LAN: Mac clients and the owner's browser
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - protocol: TCP
+          port: 4400
+    # Percy's Worker through a Workers VPC Service; no tunnel hostname (design section 3)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflare-tunnel
+      ports:
+        - protocol: TCP
+          port: 4400
+    # Uptime Kuma /health monitor
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: uptime-kuma
+      ports:
+        - protocol: TCP
+          port: 4400
   egress:
     # npm registry for app installs, upstream MCP servers, the Executor catalog.
     - to:

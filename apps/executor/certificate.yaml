@@ -1,0 +1,13 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: executor-tls
+spec:
+  secretName: executor-tls-secret
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - executor.h0melab.work
+  renewBefore: 720h  # 30 days
+  duration: 2160h  # 90 days

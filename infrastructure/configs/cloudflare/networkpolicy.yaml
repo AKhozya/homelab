@@ -119,6 +119,14 @@ spec:
       ports:
         - protocol: TCP
           port: 5678
+    # Executor, for a Workers VPC Service; no tunnel hostname (apps/executor)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: executor
+      ports:
+        - protocol: TCP
+          port: 4400
     # CouchDB (Obsidian sync)
     - to:
         - namespaceSelector:

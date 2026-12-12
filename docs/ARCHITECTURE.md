@@ -20,7 +20,7 @@ sits behind a NetworkPolicy.
 | 2 | **Infrastructure before apps.** Flux `dependsOn` orders the Kustomizations (the units Flux applies): CRDs (custom resource types) before the resources that use them, operators before what they manage, databases before the apps that connect. | Flux applies the apps only after the infrastructure they need reports Ready. | A broken layer holds back every layer that depends on it. |
 | 3 | **Secrets live in Git, encrypted.** SOPS with age encrypts each secret in the repo; only the cluster's age key decrypts them. | One source of truth, reviewable in a diff, and no external secret store to bootstrap. | Losing the age key makes every encrypted secret unreadable (see [Failure modes](#failure-modes)). |
 | 4 | **Several independent layers of defence.** Admission policy, NetworkPolicies, container runtime limits and sign-in each assume the others may fail. | A compromised app still meets a NetworkPolicy, a non-root container with a read-only filesystem, and enforced limits. | A few apps need exceptions, each documented. |
-| 5 | **Two ways in, no open ports.** LAN traffic goes through Blocky DNS to Traefik. Internet traffic comes only through a Cloudflare Tunnel, which the cluster opens from the inside. | The home router forwards nothing inbound. | Tunnel traffic skips Traefik, so Traefik's middleware does not apply to it. |
+| 5 | **Two ways in, no open ports.** LAN traffic goes through Blocky DNS to Traefik. Internet traffic comes only through a Cloudflare Tunnel, which the cluster opens from the inside: either a tunnel hostname or a Workers VPC Service that one of the owner's Cloudflare Workers binds to. | The home router forwards nothing inbound. | Tunnel traffic skips Traefik, so Traefik's middleware does not apply to it. Workers VPC traffic also skips Cloudflare Access. |
 | 6 | **Pin everything; name things after what they are.** Images are pinned to `major.minor.patch-variant`. A database role has the app's name. | Floating tags change without a commit. Predictable names let people and policies find things without a lookup. | Every version bump is an explicit change; Renovate proposes them. |
 
 ---
@@ -142,6 +142,7 @@ Service port directly. It has no egress to the `traefik` namespace:
 | cloudflared may reach | Why |
 |---|---|
 | App namespaces: audiobookshelf, authentik, immich, linkwarden, mealie, n8n, paperless-ngx, stirling-pdf | their tunnel hostnames |
+| `executor` | a Workers VPC Service for Percy's Worker; no tunnel hostname |
 | `databases` | CouchDB, for Obsidian sync |
 | `rustdesk` | RustDesk clients on Cloudflare WARP (Cloudflare's device VPN) |
 | `kube-system` | DNS |
@@ -160,6 +161,19 @@ repo, so nothing here can check them for drift. This table records what was deci
 | `audiobooks`, `immich`, `linkwarden`, `mealie`, `n8n`, `paperless`, `stirling` | none; each app signs users in through Authentik (OIDC) | A gate at the edge would add a second prompt without adding a factor. **Accepted cost:** each app's own sign-in page faces the internet, so a bug in its sign-in is exposed to the internet, not only to the LAN. |
 
 If you add a tunnel hostname, pick one of these three rows and add the hostname to it.
+
+**Workers VPC Services skip Access.** A Worker bound to a VPC Service on this tunnel reaches the
+service's host and port with no Access check. These controls still apply:
+
+| Control | What it permits |
+|---|---|
+| the cloudflared egress policy | the tunnel reaches only the namespaces and ports it lists |
+| the origin's NetworkPolicy | the origin accepts the tunnel only if it admits `cloudflare-tunnel` |
+| the origin's own sign-in | for Executor, a call needs a bearer token |
+
+The VPC Service lives in the Cloudflare account, not in SOPS.
+Section 4 of `docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md` sets who owns the
+one planned service, `executor`, and how the monthly review checks it for drift.
 
 ---
 

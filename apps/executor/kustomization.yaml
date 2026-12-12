@@ -9,6 +9,8 @@ resources:
   - storage.yaml
   - deployment.yaml
   - service.yaml
+  - certificate.yaml
+  - ingress.yaml
 
 components:
   - ../components/allow-dns-egress
