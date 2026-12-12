@@ -107,13 +107,15 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 3
           resources:
-            # The beta.84 measurement shows 660-840Mi idle and a 1474Mi peak under 10 parallel 4 MB replies.
+            # beta.84 uses 550-840Mi idle, about 1Gi during owner setup, and 1474Mi under 10 parallel
+            # 4 MB replies plus 10 searches. These samples can miss short spikes. App installs and
+            # builds share this limit, and their peak is unknown.
             requests:
               cpu: 100m
               memory: 1Gi
             limits:
               cpu: 2000m
-              memory: 2560Mi
+              memory: 4Gi
           volumeMounts:
             - name: data
               mountPath: /app/data
