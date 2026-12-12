@@ -113,6 +113,8 @@ chmod +x secrets-restore.sh
 # 1. Auto-find latest encrypted backup
 # 2. Prompt for passphrase to decrypt
 # 3. Restore all secrets to respective namespaces
+# 4. Create homepage, rustdesk and executor: infrastructure-configs applies objects
+#    into them, and apps, which owns those namespaces, waits for infrastructure-configs
 #
 # Set GPG_PASSPHRASE env var to skip prompt
 ```
