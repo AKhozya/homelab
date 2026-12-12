@@ -41,7 +41,7 @@ spec:
               exit 1
           env:
             - name: ALLOW_NO_OWNER
-              value: "true"
+              value: "false"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
