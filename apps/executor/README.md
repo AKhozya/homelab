@@ -1,0 +1,239 @@
+# Executor
+
+[Executor](https://executor.sh) is an MCP gateway. Each client connects to one Executor endpoint. Executor holds the upstream MCP servers as apps, their API keys, and each client's tool list. The design is [`docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md`](../../docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md); this file holds the operating steps and the state that a rebuild must recreate.
+
+| Item | Value |
+| --- | --- |
+| Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84`, one replica, `strategy: Recreate` |
+| Dashboard and MCP endpoint | `https://executor.h0melab.work`, LAN only. No Cloudflare Tunnel hostname |
+| Bot path | a Workers VPC Service named `executor` (below). It reaches the Service over the homelab tunnel |
+| Data | PVC `executor-data` (`local-path`, 5Gi), mounted at `/app/data`. On beta.84 the data is under `/app/data/product/` and `/app/data/workerd/` |
+| Backup | none. Executor is rebuilt from Git, this file and 1Password (owner's decision, 2026-12-11) |
+| Monitoring | Uptime Kuma monitor `Executor` on `http://executor.executor.svc.cluster.local:4400/health`, every 60 s. `UptimeKumaMonitorDown` fires after 5 minutes down |
+| Drill instance | [`drill/README.md`](drill/README.md): a disposable copy on Rancher Desktop |
+
+## Where things live
+
+| What | Where |
+| --- | --- |
+| `EXECUTOR_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET` | SOPS, `executor-env-secret.yaml` |
+| App sources | `executor-apps/` (the Exa wrapper) |
+| Scripts | `scripts/deploy-app.mjs` deploys an app; `scripts/check-connection.mjs` proves a connection's tool list |
+| Owner and PercyBot passwords and email addresses; the Exa API key (item `Exa API`) | 1Password |
+| The UUID of each connection | 1Password item `Executor connections` (the owner creates it; not there yet on 2026-12-12), and the client that uses it (below). The repo is public, so this file names connections, not their UUIDs |
+| The VPC Service ID | the Cloudflare account. `wrangler vpc service list` shows it |
+| The homelab tunnel ID | SOPS, `infrastructure/configs/cloudflare/tunnel-mgmt-token.yaml`, key `CF_TUNNEL_UUID` |
+
+## State to recreate after a rebuild
+
+The dashboard is the source of these objects. If you change one in the dashboard, change these tables in the same week.
+
+### Organization
+
+Slug `executor`. The owner created it in the owner setup.
+
+### Accounts
+
+| Account | Role | Groups | How it was made |
+| --- | --- | --- | --- |
+| the owner | owner | `owners` | owner setup |
+| `PercyBot` | member | `bots` | an invite link: Organization → Add member → email and role Member → Create invite link → Copy link. The recipient opens the link and selects **Join with this invitation** on the sign-in page |
+
+### Groups
+
+| Group | Members | Use |
+| --- | --- | --- |
+| `owners` | the owner | the owner's own clients |
+| `bots` | `PercyBot` | bot accounts (Percy; Otto later) |
+
+### Apps and audiences
+
+An audience is a closed list: if an app is shared only with `bots`, the owner's tool calls to it fail with `UnknownTool`. So every audience lists `owners` too.
+
+| App | Source | Audience | Account |
+| --- | --- | --- | --- |
+| `Executor` | built in | everyone in the organization | none |
+| `exa` | `executor-apps/exa` | groups `owners` and `bots` | app-level account with the Exa API key |
+
+Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11. Share any other app with `bots` only if a reply over 1 MiB from it carries no key (design spec, section 5).
+
+### Connections
+
+A connection sets the apps and tools one account's clients can use.
+
+| Connection | Account | Apps and tools | Clients |
+| --- | --- | --- | --- |
+| `mac` | the owner | `exa`: all tools. `Executor` app off | Claude Code and Codex on the Mac |
+| `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `Executor` app off | Percy's Worker (not wired yet) |
+
+A new connection allows all tools of each app. For a bot, select **Specific tools**. `percy` leaves out `agent_run` and `agent_run_status`: an agent run is open-ended research billed per run (owner's decision, 2026-12-12).
+
+## Approval modes
+
+An app's code decides which tools ask for approval: `withApprovals` with `always()`. The Exa app sets no approval rule. Each grant decides how an approval reaches a person. Source: [Executor's approval-modes page](https://executor.sh/docs/mcp/approval-modes), read 2026-12-12, and the checks on 2026-12-12.
+
+| Mode | Sign-in label | What happens to a call that needs approval | Used by |
+| --- | --- | --- | --- |
+| `browser` | In your browser | the call returns an approval link. The owner approves it in a signed-in browser, then the client calls `resume` | the Mac clients |
+| `model` | Through your agent | the client answers with `resume`; Executor accepts the client's answer | nobody |
+| `native` | In your client | the client shows its own form; Executor cannot check that it asked anyone | nobody |
+| `automatic` | Automatic | approved with no Executor prompt | Percy |
+
+| Gotcha | Detail |
+| --- | --- |
+| An OAuth grant keeps the mode chosen on the sign-in screen | `?elicitation_mode=` in the URL only preselects the **Approvals** selector on that screen, for the browser sign-in and the device sign-in alike. A later URL change does not change the grant. To change the mode, revoke the grant in the dashboard (Connections → Connected agents → Revoke) and sign in again |
+| A grant that is not `browser` can approve without asking | on 2026-12-12 Claude Code, signed in with no `elicitation_mode` in the URL, ran an `always()` tool with no prompt. Activity recorded "Approved by" the owner |
+| A personal access token reads the mode from each request | a bare token request runs as `automatic` |
+| A `browser` request resumes only in the MCP session that started it | a new `codex exec` cannot resume an earlier run's approval. Approve, then resume in the same session |
+| A bot's connection lists only tools with no approval rule, and nothing destructive | `automatic` runs an `always()` tool without asking anyone |
+
+## Add a Mac client
+
+The MCP URL is `https://executor.h0melab.work/mcp?connection=<mac UUID>&elicitation_mode=browser`. Copy the UUID from 1Password or from the connection's Connect dialog in the dashboard.
+
+| Client | Register | Sign in |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --scope user --transport http executor '<URL>'` | `/mcp` → executor → sign in |
+| Codex | `[mcp_servers.executor]` with `url = "<URL>"` in `~/.codex/config.toml`. The dotfiles template `dot_codex/private_config.toml.tmpl` keeps it inside `{{ if eq .chezmoi.os "darwin" }}`: the claude-telegram pod applies the same file and cannot reach the LAN | `codex mcp login executor` |
+
+On the sign-in screen, check that **Approvals** shows "In your browser" before you approve. The URL only preselects it. If a grant has another mode, revoke it in the dashboard (Connections → Connected agents → Revoke) and sign in again.
+
+Sign in with OAuth, not a personal access token. With a token the tools work, but the approval page refuses every approval (403).
+
+| If | Then |
+| --- | --- |
+| the connection's UUID changed (a rebuild) | update both registrations and sign in again |
+| Claude Code keeps asking for the old URL after `claude mcp remove` and `add` | the old OAuth state survives the re-add, and Executor answers 401. Call the `mcp__executor__authenticate` tool from a session; it asks for the new resource |
+| a call stops after 60 s | the client's timeout, not Traefik's or Executor's: Traefik logs status 499. Executor finishes the call anyway. The settings are `MCP_TOOL_TIMEOUT` (Claude Code) and `tool_timeout_sec` (Codex). The owner left both at their defaults (2026-12-12) |
+
+## Deploy an app from Git
+
+1. In the dashboard, at `/account/tokens`, create a personal access token with the organization scope. "Full account" is not needed.
+2. Read the organization ID: `GET /api/context` with the token returns it as `organization`.
+3. Deploy. Run it from the repo root, with the token in `EXECUTOR_TOKEN`:
+
+   ```sh
+   node apps/executor/scripts/deploy-app.mjs --url https://executor.h0melab.work --org <organization ID> --name exa apps/executor/executor-apps/exa
+   ```
+
+   It prints the app ID. To deploy a new version of an existing app, pass `--app <app ID>` in place of `--name`.
+4. Enter the upstream key in the app's account. These API calls did it on 2026-12-12, with the same token:
+
+   | Call | Body |
+   | --- | --- |
+   | `POST /api/organizations/<org>/apps/<app>/accounts/app/exa/connections` | `{}`. The reply's `id` is the account request |
+   | `POST /api/organizations/<org>/connections/<request id>/submit` | `{"method":"apiKey","fields":{"apiKey":"<Exa key>"}}` |
+
+5. Set the audience (the table above), in the dashboard or with `GET` and then `PATCH /api/organizations/<org>/apps/<app>/access`, body `{"audience":{"kind":"groups","groups":[<group IDs>]},"revision":<revision from the GET>}`.
+6. Delete the token.
+
+## Grant a bot
+
+1. Make the bot's account (invite link, above) and add it to `bots`. Its password goes to 1Password.
+2. Signed in as the bot, create its connection with **Specific tools**. Store the UUID in 1Password.
+3. Check it. The device sign-in prints a code; approve it as the bot, with Approvals set to Automatic:
+
+   ```sh
+   node apps/executor/scripts/check-connection.mjs --url https://executor.h0melab.work --connection <percy UUID> \
+     --allow exa.web_search_exa,exa.web_fetch_exa \
+     --input 'exa.web_search_exa={"query":"executor mcp gateway","objective":"connection check","numResults":1}' \
+     --input 'exa.web_fetch_exa={"urls":["https://example.com"],"maxCharacters":300}' \
+     --input 'exa.agent_run_status={"runId":"check-connection-none"}' \
+     --deny exa.agent_run_status
+   ```
+
+   Expected: `PASS`. The script revokes its grant at the end.
+4. Give the bot's service the URL `https://executor.h0melab.work/mcp?connection=<UUID>&elicitation_mode=automatic`, or the VPC Service path below. Percy's own plan does its production grant.
+
+## VPC Service
+
+Percy's Worker reaches Executor through a Workers VPC Service, not a public hostname. The service is in the Cloudflare account, not in Git.
+
+| Field | Value |
+| --- | --- |
+| Name | `executor` |
+| Type | `http` |
+| Host | `executor.executor.svc.cluster.local` |
+| HTTP port | `4400` |
+| Tunnel | the homelab tunnel |
+
+It was created on 2026-12-12 with wrangler 4.173.1. Read the tunnel ID from SOPS into a variable; do not print it:
+
+```sh
+TUNNEL_ID=$(sops -d infrastructure/configs/cloudflare/tunnel-mgmt-token.yaml | yq '.stringData.CF_TUNNEL_UUID')
+npx wrangler@4.173.1 vpc service create executor --type http --tunnel-id "$TUNNEL_ID" \
+  --hostname executor.executor.svc.cluster.local --http-port 4400
+```
+
+Check, monthly. A difference fails the check:
+
+| Check | How |
+| --- | --- |
+| exactly one service named `executor` | `npx wrangler@4.173.1 vpc service list` |
+| its host and port equal the table above | the same list, or `vpc service get <ID>` |
+| its tunnel equals `CF_TUNNEL_UUID` | `vpc service get <ID>`, compared in the shell with the variable above, never printed |
+| no VPC Network on the homelab tunnel | wrangler 4.173.1 has no command for it (`wrangler vpc --help` lists only `service`). Check in the Cloudflare dashboard; not run yet |
+
+The cloudflared egress policy limits what any VPC Service on the tunnel can reach. Traffic through a VPC Service skips Cloudflare Access.
+
+## Owner guard
+
+Executor has no setup token: whoever completes setup first owns the instance. Two checks keep an unowned instance off every route:
+
+| Check | What it does | If it fails |
+| --- | --- | --- |
+| init container `owner-guard` | the pod starts only if `/app/data/.owner-set` exists, or if `ALLOW_NO_OWNER` is `"true"` in `deployment.yaml` | the pod stays in `Init:Error`, and the guard logs `owner guard: no /app/data/.owner-set` |
+| sidecar `owner-ready` | the pod is Ready only if `/api/auth/self-host/config` returns `"setup":false` | the pod runs but is never Ready, so the Service has no endpoint |
+
+Git keeps `ALLOW_NO_OWNER: "false"`. If the volume lost its data, do not clear the guard by hand: follow the rebuild below.
+
+## Upgrade
+
+Renovate opens an Executor image PR only after the owner ticks it on the Dependency Dashboard. The `apps` package in `executor-apps/` stays at the version the running image serves; Renovate ignores that directory. Read the release notes and the open issues first. If a new image has no `/bin/sh`, the owner guard needs its own small pinned image.
+
+Not run yet. These steps change production. Each "merge a PR" step goes through `merge-worktree.sh` and `fr`.
+
+1. Merge a PR that removes the `ingress:` rules from `networkpolicy.yaml`. Wait until `kubectl -n executor get networkpolicy executor-network-policy -o json | jq '.spec.ingress // [] | length'` prints `0`. From now on no client can sign in, refresh or revoke, so the copy in step 3 stays current.
+2. Merge a PR that sets `replicas: 0`. Wait until `kubectl -n executor get pods -l app=executor` lists no pod.
+3. On the node that holds the PVC, copy its directory. Find the directory with the lookup in STEP 2 of "App volumes (PVCs)" in [`docs/disaster-recovery/README.md`](../../docs/disaster-recovery/README.md). The copy needs root on the node, so the owner runs it.
+4. Merge the upgrade PR with `replicas: 1`. Wait until the pod is Ready and the Service's EndpointSlice lists it as ready: `kubectl -n executor get endpointslice -l kubernetes.io/service-name=executor -o json | jq '[.items[].endpoints[] | select(.conditions.ready)] | length'` prints `1`.
+5. Check tool calls. Through a port-forward, sign in as the owner and create a personal access token. Send both requests with the header `Origin: https://executor.h0melab.work`: from a `localhost` origin, Executor answers 403 `INVALID_ORIGIN` (design spec, evidence row 23). Call the unscoped `/mcp` endpoint with the token: `search`, then an Exa search. The scoped `mac` URL refuses a token. A token makes no OAuth grant, so no client's grant changes. Delete the token.
+6. If step 4 or 5 fails, roll back:
+   1. Merge a PR that sets `replicas: 0`. Wait until no `app=executor` pod is left, as in step 2. Flux applies `apps` with `wait: false`, so a finished reconcile does not prove the pod has stopped.
+   2. On the node, set the new directory aside and put the copy back.
+   3. Merge a PR that pins the old image with `replicas: 1`. Wait until the EndpointSlice check in step 4 prints `1`.
+7. Merge a PR that restores the `ingress:` rules.
+
+After step 7, clients change the grant state, so the copy no longer matches it. A rollback after step 7 is a rebuild.
+
+## Rebuild
+
+Use it when the volume is lost or empty, the owner cannot sign in, or a cluster was rebuilt from `main`. On a rebuilt cluster the guard stops the pod, so start at step 1. A rebuild loses every client grant: each client signs in again.
+
+The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volume. Steps 1–3 and 8–10 have not run in production. The quarterly drill (`backup-restore-drill` skill) brings up an empty instance with [`drill/README.md`](drill/README.md), which covers steps 4–6, then runs steps 8 and 9 and the bot check of step 10 against it. The drill skips the Mac sign-ins: those clients point at production.
+
+1. Merge a PR that removes the `ingress:` rules from `networkpolicy.yaml`. Wait until the check in Upgrade step 1 prints `0`.
+2. Merge a PR that sets `replicas: 0`. Wait until no pod is left.
+3. Empty the volume: the owner deletes the old data, or the PVC.
+4. Merge a PR that sets `ALLOW_NO_OWNER: "true"` and `replicas: 1`. Wait until the `executor` container is running. The pod stays not Ready until setup: `DeploymentReplicasMismatch` and `PodRunningNotReady` fire after 10 and 15 minutes, and that is expected.
+5. Owner setup: follow "Set up the owner" in [`drill/README.md`](drill/README.md) with `--context default` in place of `--context rancher-desktop`, the owner's email and organization name, and a password the owner keeps in 1Password. Then sign in once with `POST /api/auth/sign-in/email` through the port-forward, with the header `Origin: https://executor.h0melab.work`, and check that it returns a session. Write the marker:
+
+   ```sh
+   kubectl --context default -n executor exec deploy/executor -c executor -- /bin/sh -c ': > /app/data/.owner-set'
+   ```
+
+6. Merge a PR that sets `ALLOW_NO_OWNER: "false"`. Wait until all of these hold:
+   - `flux get kustomization apps` shows the merge commit applied and Ready;
+   - exactly one `app=executor` pod exists, it is Ready, and its `owner-guard` env reads `false`;
+   - the ready endpoint in the EndpointSlice (Upgrade step 4) has `targetRef.uid` equal to that pod's UID.
+7. Merge a PR that restores the `ingress:` rules. Sign in to the dashboard from the Mac.
+8. Recreate the state in "State to recreate after a rebuild": deploy the apps from Git, enter the Exa key, make the groups and audiences, and invite the bot accounts.
+9. Recreate each connection, signed in as its account. In the dashboard, a new connection gets a new UUID, so each client's URL changes. To keep the old URL, create the connection through the API with the old UUID as its `id`: `POST /api/organizations/<org>/mcp-connections`, with the account's session cookie and the header `Origin: https://executor.h0melab.work`, body `{"id":"<UUID>","name":"<name>","apps":[{"app":"<exa app ID>","runsAs":[{"kind":"app"}],"tools":<tools>}]}`:
+
+   | Connection | Signed in as | `<tools>` |
+   | --- | --- | --- |
+   | `mac` | the owner | `{"kind":"all"}` |
+   | `percy` | `PercyBot` | `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}` |
+
+   The drill created connections this way with the IDs `wide` and `scoped`; a UUID as the ID has not been tried.
+10. Sign each client in again (Add a Mac client), and run one Exa search from each Mac client. Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.

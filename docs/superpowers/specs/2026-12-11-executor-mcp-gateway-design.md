@@ -1,7 +1,8 @@
 # Executor MCP gateway: design
 
 Date: 2026-12-11. Status: approved by the owner on 2026-12-11, including the backup choice
-in section 7. Nothing is built.
+in section 7. Built on 2026-12-12 (PRs #1738–#1741, #1746, #1753). Corrections from the build
+are dated 2026-12-12; `apps/executor/README.md` holds the operating steps.
 
 ## Intent
 
@@ -24,7 +25,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | Goal | Each agent sees only the tools chosen for it, per MCP server, and no agent holds an upstream key |
 | Non-goal | Moving servers that must run on the Mac (mirroir, the Codex `node_repl`) |
 | Non-goal | Moving the claude.ai connectors (Slack, Gmail, Drive, Calendar, Docs); claude.ai manages them |
-| Non-goal | High availability. One replica; PGlite allows no more |
+| Non-goal | High availability. One replica; Executor locks its data directory (`/app/data/.executor.lock`) and refuses a second instance |
 | Non-goal | A nightly backup of Executor's volume in phase 1. Executor is rebuilt from Git, the README and 1Password (section 7; owner's decision, 2026-12-11) |
 | Anti-goal | A public Executor hostname, even behind Cloudflare Access |
 | Anti-goal | A Percy sandbox that holds anything but a per-turn credential. On Percy's side, only its Worker, a trusted service, keeps an Executor token |
@@ -38,7 +39,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | The Mac stays on the home network, so LAN-only access is enough for it | owner, 2026-12-11 |
 | Stay on Executor v2 beta, not 1.6.x | owner, 2026-12-11 |
 | Percy's code lives in its own repo, which another session owns | owner's repo rules |
-| Executor stores everything in PGlite under `/app/data`; no external Postgres option. Its docs say to back up `/app/data` with the container stopped or from an atomic snapshot | Executor self-host docs |
+| Executor stores everything under `/app/data`; no external database option. On beta.84 the data is SQLite files under `/app/data/product/` and `/app/data/workerd/`, and `hosted.pglite` stays empty (2026-12-12). Its docs say to back up `/app/data` with the container stopped or from an atomic snapshot | Executor self-host docs; the first plan's Task 0 |
 
 ## Approaches
 
@@ -78,9 +79,9 @@ The first plan is done when:
 | --- | --- |
 | Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84` |
 | Why beta.84 | Latest is beta.87. Upstream issue #2666 (per-app tools fail in Claude Code) is open on .87. beta.84 has no per-app tool mode, so the bug cannot occur; .85–.87 notes list only small fixes |
-| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod copy first (section 7). HEAD's Dockerfile builds on distroless, which has no shell; if a new image has no `/bin/sh`, the guard needs its own small pinned image |
+| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod copy first (section 7). beta.84 and HEAD are both distroless with `dash` as `/bin/sh` (2026-12-12); if a new image has no `/bin/sh`, the guard needs its own small pinned image |
 | Namespace | `executor`, files in `apps/executor/` per `app-scaffold` |
-| Replicas | 1, strategy `Recreate` (PGlite holds a file lock) |
+| Replicas | 1, strategy `Recreate` (Executor holds a lock file in `/app/data`) |
 | Pod security | pod: `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`, `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault`. Container: `allowPrivilegeEscalation: false`, drop all capabilities, `readOnlyRootFilesystem: true` |
 | Writable paths | PVC at `/app/data`; emptyDir at `/app/motel-data` and `/tmp` |
 | Storage | `local-path` PVC `executor-data`, `prune: disabled` annotation. No nightly backup (section 7) |
@@ -174,17 +175,17 @@ Traffic through a VPC Service does not pass Cloudflare Access. The spike reached
 
 | Item | Decision |
 | --- | --- |
-| VPC Service | One, `executor`, created by the owner with `wrangler vpc service create` (it is not in Git). `apps/executor/README.md` records its ID, tunnel, host and port, and the exact command |
-| Drift check | The monthly review reads the service with `wrangler vpc service get` and compares tunnel, host and port with the README, and confirms that the account has no VPC Network on this tunnel. A difference fails the check |
+| VPC Service | One, `executor`, created with `wrangler vpc service create` (it is not in Git). `apps/executor/README.md` records its name, type, host and port, and the exact command. It does not record the service ID or the tunnel ID: the repo is public (2026-12-12) |
+| Drift check | The monthly review finds the service by name with `wrangler vpc service list` and requires exactly one. It compares host and port with the README, and the tunnel with `CF_TUNNEL_UUID` in the SOPS file `infrastructure/configs/cloudflare/tunnel-mgmt-token.yaml`, decrypted in memory. It also confirms that the account has no VPC Network on this tunnel; wrangler 4.173.1 has no command for VPC Networks, so that part uses the Cloudflare dashboard. A difference fails the check |
 | What a binding can reach | The VPC Service fixes its destination; a Worker bound to it reaches that host and port only. A VPC Network binding reaches everything cloudflared can reach |
 | Percy's deploy token | Connectivity Directory Bind, not Admin. Which services and networks Bind lets that token attach to is unverified (row 18); Percy's rollout must confirm it can attach only the `executor` service |
 
 ### 5. Identities and scopes in Executor
 
-| Principal | Account | Connection | Approval mode |
+| Principal | Account | Connection | Approval mode of its grants |
 | --- | --- | --- | --- |
 | Owner on the Mac (Claude Code and Codex, both as the owner) | owner | scoped connection `mac` (owner's choice, 2026-12-11) | `browser` |
-| Percy | member account `percy` (bot) in group `bots` | scoped connection `percy`, tool mode `optimized` | `automatic` |
+| Percy | member account `percy` (bot; display name `PercyBot`) in group `bots` | scoped connection `percy`, specific tools only | `automatic` |
 | Otto (later) | its own member account | its own connection | `automatic` |
 
 Each agent's connection limits each app (one wrapped MCP server) in one of three ways:
@@ -198,9 +199,12 @@ Each agent's connection limits each app (one wrapped MCP server) in one of three
 The app's code sets which tools ask first (`withApprovals` with `always()`) or never run
 (`"denied"`), for every caller. The spikes saw both: an `always()` call waited for the
 owner (row 22), and a `"denied"` tool did not run. For each agent, the connection's tool
-list sets which tools it can call, and the connection's approval mode sets whether an
-`always()` call waits for a person. `apps/executor/README.md` records each connection's
-tool list and approval mode, each app's audience, and each group's members.
+list sets which tools it can call, and its grant's approval mode sets whether an
+`always()` call waits for a person. The approval mode belongs to the grant, not to the
+connection: the sign-in screen's **Approvals** selector sets it, and `?elicitation_mode=`
+in the MCP URL only preselects that selector (2026-12-12). `apps/executor/README.md`
+records each connection's tool list, the approval mode its clients' grants use, each
+app's audience, and each group's members.
 
 | Rule | Reason |
 | --- | --- |
@@ -208,7 +212,7 @@ tool list and approval mode, each app's audience, and each group's members.
 | A bot's connection lists only tools that need no approval, and no destructive tool | approval mode `automatic` runs an `always()` tool without asking anyone (spike 2), so only the connection's tool list keeps such a tool from a bot |
 | Each app's audience lists every group that uses it, the owner's own group included | an audience is a closed list. In spike 2, with an app shared with `bots` only, its access record showed `canUse: false` for the owner, and the owner's calls to its tools returned `UnknownTool` (row 26) |
 | The Mac clients sign in with OAuth, not a personal access token | a browser approval needs an OAuth grant in mode `browser`. A token call got an approval link, but the approval page refused it (403) |
-| Upstream keys are app-level accounts | every caller of the app uses the key through Executor. No app is shared with `bots` until evidence row 14 passes |
+| Upstream keys are app-level accounts | every caller of the app uses the key through Executor. No app is shared with `bots` until evidence row 14 passes for it. Exception: Exa, shared with `bots` although row 14 failed (owner, 2026-12-11). The one Exa reply checked in spike 2 held no Exa key |
 
 ### 6. Percy's interface
 
@@ -230,8 +234,10 @@ Executor's docs ask for a backup taken while Executor is stopped, or from an ato
 snapshot. `local-path` has no snapshots, and the shared nightly job copies files while
 pods run. A restored archive would also bring back grants, tool lists and app versions
 that were removed after it was taken, so a safe restore needs every step a rebuild needs.
-Executor keeps nearly all its state in one PGlite database, `/app/data/hosted.pglite`;
-app builds sit in `/app/data/apps-host`. Read in source at `21bfe4b`:
+Executor keeps nearly all its state in its database. On beta.84 that is SQLite files under
+`/app/data/product/` and `/app/data/workerd/`, not `/app/data/hosted.pglite`, which stays
+empty (2026-12-12). App builds sit in `/app/data/apps-host`. The state, read in source at
+`21bfe4b`:
 
 | State in the database | After a rebuild |
 | --- | --- |
@@ -255,7 +261,8 @@ first app with its own records, schedules or webhooks arrives. The steps below f
 | Data | Kept in |
 | --- | --- |
 | app sources (for example the Exa wrapper) | Git, `apps/executor/executor-apps/` |
-| connections with their IDs, owning account, tool mode, tool lists and approval modes; app audiences; groups and their members; bot accounts | `apps/executor/README.md` |
+| connections with their owning account and tool lists; the approval mode each client's grant uses; app audiences; groups and their members; bot accounts | `apps/executor/README.md` |
+| each connection's ID (a UUID the dashboard assigns) | 1Password, and the client that uses it; the repo is public (2026-12-12) |
 | upstream keys; the passwords of the owner and of each bot account | 1Password |
 | `EXECUTOR_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET` | SOPS |
 
@@ -277,9 +284,10 @@ Rebuild:
 8. In the dashboard, deploy the apps from Git, enter the upstream keys, and recreate the
    groups, audiences and bot accounts as the README lists them.
 9. Sign in as each account the README lists, the owner included, and recreate its
-   connections with the README's ID, tool mode, tool list and approval mode. The
-   account chooses the connection ID, which sets its URL `/mcp?connection=<id>` (row
-   28), so the `mac` clients and Percy's Worker keep their URLs.
+   connections with the README's tool list. The dashboard assigns a new UUID, which
+   changes the URL `/mcp?connection=<id>`. The API accepts a chosen ID (row 28), so a
+   connection created through it with the old UUID from 1Password keeps its URL. A UUID
+   as the chosen ID has not been tried (2026-12-12); the rebuild drill tries it.
 10. Sign each client in again. Percy needs a new device sign-in (section 6). Check one
     call through each connection.
 
@@ -350,24 +358,24 @@ connection. Docs and source were read at upstream commit
 | 7 | The homelab tunnel (cloudflared 2026.12.0, QUIC) serves a VPC Service to a cluster DNS name | ✅ | `n8n.n8n.svc.cluster.local:5678/healthz` 200 three times; service deleted after |
 | 8 | Bearer token validity ignores the request Host | ✅ | spike via `localhost` and a spoofed host |
 | 9 | Codex 0.177.1 signs in with `codex mcp login` | ✅ | "Successfully logged in"; isolated `CODEX_HOME` |
-| 10 | Codex calls tools after that sign-in | ⚠️ | not run |
-| 11 | Claude Code's interactive `/mcp` OAuth sign-in against Executor | ⚠️ | not run; needs the owner at a terminal |
+| 10 | Codex calls tools after that sign-in | ✅ | 2026-12-12: `codex exec` returned Exa results through `mac` |
+| 11 | Claude Code's interactive `/mcp` OAuth sign-in against Executor | ✅ | 2026-12-12: the owner signed in with `/mcp`; an Exa search returned results |
 | 12 | Exa wrapper app with an app-level key works | ✅ | deployed on beta.84; `web_search_exa` returned results (owner token) |
 | 13 | Exa wrapper works through a bot's scoped connection | ✅ | spike 2: the bot's connection named only `web_search_exa`. Search listed that one Exa tool, a search returned results, and `web_fetch_exa` returned `GrantForbidden (HTTP 403)` |
-| 14 | No upstream key reaches a caller, including in error, streamed and over-1 MiB replies | 🟡 | spike 2 placed a random key as a header to two echo services. On success the reply held a placeholder (`exsec2_…`), not the key; in a thrown error it held `[redacted]`; an Exa reply held no Exa key. A control check found a planted key. Not run: over 1 MiB (both echo services refused a 1.2 MB body) and streamed replies. Docs say masking stops at 1 MiB |
+| 14 | No upstream key reaches a caller, including in error, streamed and over-1 MiB replies | ❌ refuted; owner accepted for Exa | spike 2: on success a reply held a placeholder (`exsec2_…`), in a thrown error `[redacted]`. Task 0 (2026-12-11): a 2 MiB reply and a 2.4 MiB streamed reply carried the raw key. The limit is a constant, `credentialBodyLimit = 1024 * 1024` (`packages/sdk/src/implementation/credential-handles.ts:36`), not a setting. The owner shared Exa with `bots` anyway (2026-12-11) |
 | 15 | Hot `tar` of `/app/data` restores cleanly | dropped | no nightly backup (section 7). One sample under 40 concurrent calls restored |
-| 16 | beta.84 runs as uid 1000, read-only root, no capabilities | 🟡 | spike in Docker; the image's root-owned `/app/data` needed a manual chown there. Kubernetes `fsGroup` should replace that, not yet run |
+| 16 | beta.84 runs as uid 1000, read-only root, no capabilities | ✅ | first plan, Task 0 on Kubernetes: uid 1000 with `fsGroup`, the PVC writable, no write errors |
 | 17 | Workers VPC stays available and its API stays compatible | 🟡 | open beta since 2025-11-05; binding API unchanged since launch. An ongoing dependency, not a one-off check |
 | 18 | Bind lets Percy's deploy token attach the `executor` service and nothing wider | ⚠️ | not run; error 10196 is the expected failure if Bind is missing |
-| 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ⚠️ | spikes used `http://localhost` |
-| 20 | beta.84 behaviour matches the HEAD docs read | 🟡 | docs read at HEAD; behaviour spot-checked on beta.84 only for items above |
+| 19 | `executor.h0melab.work` over LAN https works for both clients' OAuth | ✅ | 2026-12-12: both clients signed in over LAN https; no CSP block on the consent redirect |
+| 20 | beta.84 behaviour matches the HEAD docs read | ✅ for the parts used | Task 0: the setup logic, self-host README, entrypoint and Dockerfile at the beta.84 tag equal HEAD |
 | 21 | A connection can limit an app to read-only tools | ✅ | spike 2: with `readOnly`, search showed only the query tool. Calls to a mutation, an `always()` tool and a `"denied"` tool each returned `UnknownTool` |
 | 22 | Approval mode `browser` holds a call to an `always()` tool until the owner answers in a signed-in browser | ✅ | spike 2, owner OAuth grant in mode `browser`, with a script as the client: the call returned `approval-required` with a link. `resume` stayed pending until the owner answered. The approval API refused a request without a session (401). The owner's session approved it, and `resume` completed the call. A decline made `resume` return `ApprovalDenied`. Whether Claude Code and Codex show the link to the owner is checked with rows 10 and 11 |
 | 23 | Owner setup over `http://localhost:4400` works while `BETTER_AUTH_URL` is the https origin, including a second sign-in | ✅ refuted in part | spike 2: setup returned 200 and its session listed the organization. A second sign-in and a token creation from that origin returned 403 `INVALID_ORIGIN`. The same sign-in sent to `localhost:4400` with the https origin header returned 200. Section 2 uses that |
-| 24 | The guard: an init container with the beta.84 image's `/bin/sh` can test for `/app/data/.owner-set` under the pod's security settings | 🟡 | spike 2 ran `/bin/sh -c` in the beta.84 image and wrote a file in `/app/data`. Not run as a Kubernetes init container |
-| 25 | Claude Code and Codex show the approval link for an `always()` tool and finish or fail the call after the owner's answer | ⚠️ | not run; row 22 used a script as the client |
+| 24 | The guard: an init container with the beta.84 image's `/bin/sh` can test for `/app/data/.owner-set` under the pod's security settings | ✅ | Task 0 guard matrix on Kubernetes; production since #1740 |
+| 25 | Claude Code and Codex show the approval link for an `always()` tool and finish or fail the call after the owner's answer | ✅ | 2026-12-12, each client signed in with `elicitation_mode=browser`: approve, then `resume`, finished the call; decline, then `resume`, returned `ApprovalDenied`. A grant without `elicitation_mode` ran the tool with no prompt |
 | 26 | An app's audience is a closed list | ✅ | spike 2: shared with `bots` only, the app's access record showed `canUse: false` for the owner; the owner's token call to `tools.shared.read` and an owner OAuth grant's call to `tools.shared.asks` each returned `UnknownTool`. After the owner's group joined the audience, the same grant's search listed the app's tools |
-| 27 | `/api/auth/self-host/config` returns `"setup":true` until initial setup has created a user or an organization, and `"setup":false` after it, so the readiness sidecar can use it. It does not show that the owner can sign in | 🟡 | source at HEAD: `setup` is true only while there is no user and no organization. Not called on beta.84 |
+| 27 | `/api/auth/self-host/config` returns `"setup":true` until initial setup has created a user or an organization, and `"setup":false` after it, so the readiness sidecar can use it. It does not show that the owner can sign in | ✅ | Task 0 on beta.84: `{"setup":true,"sso":false}` before setup, `{"setup":false,"sso":false}` after |
 | 28 | The account that creates a connection chooses its ID, which sets its URL | ✅ | spike 2 created connection `ro` with `id: "ro"`; its grant's resource was `/mcp?connection=ro` |
 
 **Validate before build** (every item below ✅):
@@ -403,7 +411,7 @@ connection. Docs and source were read at upstream commit
 | --- | --- |
 | Uptime Kuma HTTP monitor on `/health` (alerts via VMAlert) | Executor down or not ready |
 | Percy's `invalid_grant` alert | Percy's grant revoked, expired or lost in a rebuild |
-| Monthly review VPC Service comparison (section 4) | VPC Service deleted, or its tunnel, host or port changed; a VPC Network on this tunnel |
+| Monthly review VPC Service comparison (section 4) | VPC Service deleted or duplicated, or its tunnel, host or port changed; a VPC Network on this tunnel (dashboard check: wrangler 4.173.1 cannot list VPC Networks) |
 | Rebuild drill (first plan, then quarterly) | a rebuild that the README, Git and 1Password cannot complete |
 | Owner guard and owner readiness | Executor without an owner behind an ingress route, which would let anyone who reaches it claim it |
 

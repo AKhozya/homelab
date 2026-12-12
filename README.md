@@ -1,6 +1,6 @@
 # Homelab
 
-This repo runs a 4-node **K3s** cluster at home with **17 self-hosted apps**. Every resource in the
+This repo runs a 4-node **K3s** cluster at home with **18 self-hosted apps**. Every resource in the
 cluster is declared here, and [Flux](https://fluxcd.io/) applies what this repo says. The cluster is
 the owner's production: there is no staging copy, so a merge to `main` goes live.
 
@@ -10,7 +10,7 @@ the owner's production: there is no staging copy, so a merge to `main` goes live
 ![Secrets: SOPS](https://img.shields.io/badge/Secrets-SOPS_%2B_age-2E7D32)
 ![Policy: Kyverno](https://img.shields.io/badge/Policy-Kyverno-326CE5?logo=kubernetes&logoColor=white)
 [![CI](https://github.com/AKhozya/homelab/actions/workflows/validate.yaml/badge.svg)](https://github.com/AKhozya/homelab/actions/workflows/validate.yaml)
-![Apps](https://img.shields.io/badge/self--hosted_apps-17-blue)
+![Apps](https://img.shields.io/badge/self--hosted_apps-18-blue)
 ![Last commit](https://img.shields.io/github/last-commit/AKhozya/homelab)
 
 No one changes the cluster by hand. Secrets sit in the repo, encrypted. Admission policies (checks
@@ -47,7 +47,7 @@ flowchart TB
             GRAF["Grafana"]
             LOKI["Loki + Alloy"]
         end
-        APPS["17 self-hosted apps"]
+        APPS["18 self-hosted apps"]
     end
     REPO -.->|each push| CI
     REPO --> FLUX
@@ -122,6 +122,7 @@ flowchart TB
 | [Blocky](apps/blocky) | DNS resolver with ad-blocking | Networking |
 | [RustDesk](apps/rustdesk) | Self-hosted remote desktop relay | Networking |
 | [claude-telegram](apps/claude-telegram) | Telegram bot for ops alerts and control | Ops |
+| [Executor](apps/executor) | MCP gateway: one endpoint and one set of API keys for AI clients | Ops |
 
 Nine apps are also reachable from the internet through the Cloudflare Tunnel; the rest are LAN-only.
 LAN traffic goes through Traefik. Tunnel traffic skips Traefik and goes straight to each app's
@@ -168,7 +169,7 @@ Flux deploys whatever reaches `main`. A check blocks a deploy only if a rule on 
 
 ```
 .
-├── apps/               17 self-hosted apps, one directory each
+├── apps/               18 self-hosted apps, one directory each
 ├── infrastructure/     operators, ingress and policy (controllers); databases, certs and policies (configs)
 ├── monitoring/         metrics, logs, dashboards and alerts
 ├── clusters/           Flux entry point: the Kustomization graph and bootstrap

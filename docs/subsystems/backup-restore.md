@@ -37,6 +37,7 @@ Whitelist (CRITICAL_PVCS) + `nodeSelector: worker-node` + `hostPath /mnt/k8s-sto
 - `stirling-pdf/stirling-pdf-{pipeline,tessdata}-pvc` — runtime + downloadable model data
 - Redis HA PVCs — cache + queue/broker only (DB0 = BullMQ/Celery/Django sessions, DB1 = TTL'd cache)
 - Blocky — no PVC; config in git (`apps/blocky/config.yml`), passwords in SOPS, query log in PG `blocky` DB
+- `executor/executor-data` — Executor's docs ask for a copy taken while it is stopped, and the nightly job copies running pods. It is rebuilt from Git, `apps/executor/README.md` and 1Password instead (owner's decision, 2026-12-11). A rebuild loses the client grants and the approval and call history
 
 ## Replication topology
 Source: `infrastructure/configs/backup-replication/cronjob.yaml` (script inline; NAS rsync creds + Telegram = SOPS secrets alongside).
