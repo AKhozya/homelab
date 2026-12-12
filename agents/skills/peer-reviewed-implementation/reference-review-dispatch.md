@@ -32,7 +32,7 @@ Pass no `--effort`. The wrapper's default is the `effort` that `scripts/reviewer
 | --- | --- |
 | The picker returns `self-review` and you find an error in the family you passed or in PATH | Correct the error and run the picker again. |
 | The picker returns `self-review` with the correct family and PATH | Review the plan or diff yourself at the effort the picker prints. Follow "No peer available" in `~/.codex/AGENTS.md`. If a peer becomes available before implementation starts, send the plan. If a peer becomes available before merge, send the diff. |
-| The user explicitly waives peer review | Review the plan or diff yourself at the effort the picker prints. Apply the round table. |
+| The user explicitly waives peer review | Review the plan or diff yourself at the `self-review` effort that `scripts/reviewer-peer efforts` prints. The picker prints the peer's effort, which can differ. Apply the round table. |
 | A dispatched reviewer hits a rate limit and returns no verdict | Follow the row for `reviewer-peer review` exit 3 in the next table. |
 
 The next table applies to `reviewer-peer review`, after the picker has selected a peer. The command's exit code tells you whether it obtained a verdict. Use the verdict and the "Round table" in `~/.codex/AGENTS.md` to decide whether to commit.

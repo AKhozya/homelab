@@ -90,7 +90,7 @@ Run each line as its own command and read its exit status. Then follow § "Skill
 | 3 | a file is refused or matches nothing, or the change reaches a path you did not name (a file that became a folder) | fix the list of files |
 | 4 | nothing to commit in the named files | check the list of files |
 | 5 | a git step failed, or the pre-commit hook failed or is missing, or the commit failed | if the last line says `the unsigned retry failed too`, show the operator the whole output and wait. Otherwise read the last line and fix the cause |
-| 6 | another session moved or switched the branch, or has a merge, cherry-pick, revert or rebase in progress | wait until that session is done, then run the script again |
+| 6 | another session moved or switched the branch, or has a merge, cherry-pick, revert or rebase in progress; or the branch is not at the `--expect-tip` commit | wait until that session is done. If you passed `--expect-tip`, fetch again, and run the script again only if the local and upstream tips match, passing that tip. Otherwise run it again after the wait |
 | 8 | committed and pushed, but the shared index entry of a named file was left as it was | show the operator the lines that name each file, and wait before you stage anything |
 
 After exits 2 to 6, this run has not moved the branch or written the shared index. A pre-commit hook that fails can still have changed files in the working tree, so check `status --short` after exit 5.
@@ -106,6 +106,15 @@ After exits 2 to 6, this run has not moved the branch or written the shared inde
 | Case | Observed |
 | --- | --- |
 | 2026-12-07 push, range `7fe940d..6a3ebd4` | `6a3ebd4` was this session's; `c790df0` was another session's memory commit |
+
+**If the push must carry only your commit**, pass `--expect-tip <commit>`, where `<commit>` is the upstream tip you fetched and found equal to the local tip:
+
+| If | Then |
+| --- | --- |
+| the local branch is not at `<commit>` | exit 6; this run commits nothing |
+| the remote branch is not at `<commit>` when the script pushes | git refuses the push (a lease on `<commit>`): exit 1, and the new commit stays on the local branch |
+
+`brewfile-sync from-brew` uses it.
 
 **Always use `git -C ~/.local/share/chezmoi`** — `cd && git` breaks safe-bash allow pattern.
 

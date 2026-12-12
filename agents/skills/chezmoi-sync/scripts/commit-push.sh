@@ -2,8 +2,13 @@
 # Commit only the named files of the dotfiles source checkout, run the
 # skill-removal hint on that commit, push it, and report what the push sent.
 #
-# Usage: commit-push.sh [--source <dir>] -m <message> -- <file>...
+# Usage: commit-push.sh [--source <dir>] [--expect-tip <commit>] -m <message> -- <file>...
 #   --source  the checkout; default ~/.local/share/chezmoi
+#   --expect-tip  the commit that the branch must be at, here and on the remote, so
+#             the push carries only the new commit. If the local branch is elsewhere,
+#             the run stops with exit 6. If the remote branch is elsewhere, git
+#             refuses the push (a lease on that commit), and the run exits 1; the
+#             new commit then stays on the local branch
 #   -m        one line; no line break and no AI marker (git-commit-style.sh sees
 #             only command text that holds `git commit`, so it never sees this one)
 #   <file>    a file, relative to the top of the checkout (as `git status --short`
@@ -18,7 +23,8 @@
 #       4 nothing to commit in the named files
 #       5 a git step, the pre-commit hook (or no such hook) or the commit failed
 #       6 another session switched or moved the branch, or has a merge,
-#         cherry-pick, revert or rebase in progress
+#         cherry-pick, revert or rebase in progress, or the branch is not at
+#         --expect-tip
 #       8 committed and pushed, but one or more shared index entries were left
 #         as they were; the report names each file
 # Only exits 0, 1 and 8 mean this run moved the branch or wrote the shared
@@ -49,12 +55,18 @@ quit() {
 src=${HOME:-}/.local/share/chezmoi
 msg=""
 have_msg=0
+expect=""
 files=()
 while [ $# -gt 0 ]; do
   case $1 in
   --source)
     [ $# -ge 2 ] && [ -n "$2" ] || quit 2 "--source needs a folder"
     src=$2
+    shift 2
+    ;;
+  --expect-tip)
+    [ $# -ge 2 ] && [ -n "$2" ] || quit 2 "--expect-tip needs a commit"
+    expect=$2
     shift 2
     ;;
   -m)
@@ -101,6 +113,13 @@ refs/heads/?*) branch=${ref#refs/heads/} ;;
 *) quit 2 "HEAD names $ref, not a branch" ;;
 esac
 before=$(g rev-parse -q --verify "$ref^{commit}") || quit 2 "$branch has no commit yet"
+expect_oid=""
+if [ -n "$expect" ]; then
+  expect_oid=$(g rev-parse -q --verify "$expect^{commit}") || quit 2 "--expect-tip names no commit: $expect"
+  # check_branch compares the tip with $before from here on, so this one check covers the run.
+  [ "$before" = "$expect_oid" ] ||
+    quit 6 "$branch is at $before, not at the expected tip $expect_oid; this run did not move the branch"
+fi
 remote=$(g config "branch.$branch.remote" 2>/dev/null) || remote=origin
 
 # Paths: relative to the top, no empty, `.` or `..` part, never a folder.
@@ -295,7 +314,11 @@ list() {
 
 push_out=$tmp/push.out
 rc=0
-g push --porcelain "$remote" "$oid:refs/heads/$branch" >"$push_out" 2>"$tmp/push.err" || rc=$?
+# A plain push accepts any fast-forward, so a remote rewound to an older commit would get
+# the commits between back. The lease refuses unless the remote branch is at the expected tip.
+lease=()
+[ -z "$expect_oid" ] || lease=("--force-with-lease=refs/heads/$branch:$expect_oid")
+g push --porcelain ${lease[@]+"${lease[@]}"} "$remote" "$oid:refs/heads/$branch" >"$push_out" 2>"$tmp/push.err" || rc=$?
 cat "$tmp/push.err" >&2
 line=$(awk -F '\t' -v want="$oid:refs/heads/$branch" '$2 == want' "$push_out")
 lines=$(awk -F '\t' -v want="$oid:refs/heads/$branch" '$2 == want' "$push_out" | wc -l | tr -d ' ')

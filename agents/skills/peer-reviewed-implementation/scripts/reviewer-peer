@@ -8,15 +8,26 @@ set -euo pipefail
 
   # If you edit this script, run reviewer-peer-selfcheck (next to it) afterwards.
 
-  # Keep equal to the review effort in ~/.codex/AGENTS.md; a dotfiles pre-commit check compares the two.
-  effort_default="high"
+  # Keep equal to the review efforts in ~/.codex/AGENTS.md; a dotfiles pre-commit check compares them.
+  # The Claude value is also the self-review effort.
+  codex_effort="medium"
+  claude_effort="high"
+  # Reviews ignore the model in config.toml, so the Mac and the claude-telegram pod
+  # review with the same model.
+  codex_model="gpt-6.3-astra"
+
+  effort_for() {
+    if [[ "$1" == codex ]]; then printf '%s\n' "$codex_effort"; else printf '%s\n' "$claude_effort"; fi
+  }
 
   picker_usage() {
     cat <<'EOF'
 Usage: reviewer-peer [--current AGENT] [--format text|json] [--allow-self-review]
+       reviewer-peer efforts
        reviewer-peer review --diff <file> --prompt <file> [options]
 
-Without `review`: print the independent reviewer family and required review effort.
+Without a subcommand: print the independent reviewer family and required review effort.
+`efforts`: print the default effort of each reviewer as JSON, whatever is on PATH.
 Set CURRENT_AGENT to avoid passing --current.
 
 Exit: 0 a real peer resolved · 2 usage error · 3 degraded to self-review.
@@ -68,7 +79,8 @@ Usage: reviewer-peer review --diff <file> --prompt <file> [options]
   --deadline <secs>   Send TERM after this long, then KILL 10s later.
                       From 1 to 999999. Default: 600.
   --effort <level>    Codex: minimal, low, medium, high or xhigh.
-                      Claude: low, medium, high, xhigh or max. Default: high.
+                      Claude: low, medium, high, xhigh or max.
+                      Default: medium for Codex, high for Claude.
 
 Each flag may appear once.
 
@@ -184,7 +196,7 @@ EOF
       fi
       ;;
     json)
-      printf '{"current":"%s","reviewer":"%s","effort":"%s","reason":"%s"}\n' "$cur" "$reviewer" "$effort_default" "$reason"
+      printf '{"current":"%s","reviewer":"%s","effort":"%s","reason":"%s"}\n' "$cur" "$reviewer" "$(effort_for "$reviewer")" "$reason"
       ;;
     *)
       echo "reviewer-peer: unsupported format: $format" >&2
@@ -265,7 +277,7 @@ EOF
       [[ -n "$(find_bin "$reviewer")" ]] || die "no peer '$reviewer' on PATH or in ~/.local/bin; check PATH before falling back to self-review"
     fi
 
-    effort="${effort:-$effort_default}"
+    effort="${effort:-$(effort_for "$reviewer")}"
     case "$reviewer:$effort" in
     codex:minimal | codex:low | codex:medium | codex:high | codex:xhigh) ;;
     claude:low | claude:medium | claude:high | claude:xhigh | claude:max) ;;
@@ -422,9 +434,8 @@ builds, tests, linters, installs or network fetches."
       # there can refuse the review's only read. On codex-cli 0.171.0
       # (2026-11-20), one such hook blocks a `cat` of any file over 16,384 bytes.
       # The tested override `-c plugins."…".enabled=false` leaves a plugin's hooks
-      # active. So the script passes the configured model itself. If the config
-      # selects an endpoint or a login setting that the script cannot pass on,
-      # the script stops.
+      # active. If the config selects an endpoint or a login setting that the
+      # script cannot pass on, the script stops.
       # If the script omits project_doc_max_bytes, Codex uses its 32 KiB default
       # and cuts a long project AGENTS.md (observed 2026-11-21).
       # Bun parses the TOML, because the claude-telegram image ships bun and no
@@ -432,8 +443,8 @@ builds, tests, linters, installs or network fetches."
       # directory, so it runs from /; it also takes options from BUN_OPTIONS.
       # Where Bun and Python's tomllib differ: Bun reads 2.0 and 1e3 as
       # integers, fails on an integer above 2^53-1, and accepts a BOM, which the
-      # script rejects. The script also rejects a model that is not a string.
-      local codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" settings model doc_bytes bun_bin
+      # script rejects.
+      local codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" doc_bytes bun_bin
       bun_bin="$(command -v bun || true)"
       [[ -n "$bun_bin" ]] || die "no bun on PATH; the Codex path reads $codex_config with it"
       bun_bin="$(abs "$bun_bin")" || die "cannot resolve $bun_bin"
@@ -476,21 +487,14 @@ for (const key of ["model_provider", "openai_base_url", "chatgpt_base_url",
 const docBytes = value("project_doc_max_bytes");
 if (docBytes !== undefined && !(Number.isSafeInteger(docBytes) && docBytes >= 0))
   fail("project_doc_max_bytes must be a whole number of bytes, from 0 to 2^53-1");
-const model = value("model") ?? "";
-if (typeof model !== "string") fail("model must be a string");
-// The shell reads one value per line. Command substitution drops NUL bytes.
-if (/[\x00-\x1f\x7f]/.test(model)) fail("model must not contain control characters");
-console.log(model);
 console.log(docBytes === undefined ? "" : String(docBytes));
 JS
       )"
-      settings="$(
+      doc_bytes="$(
         cd / && unset BUN_OPTIONS &&
           REVIEWER_PEER_CONFIG="$codex_config" "$bun_bin" -e "$read_config" </dev/null
       )" || die "cannot use the settings in $codex_config"
-      model="$(sed -n 1p <<<"$settings")"
-      doc_bytes="$(sed -n 2p <<<"$settings")"
-      [[ -n "$model" ]] && model_args=(--model "$model")
+      model_args=(--model "$codex_model")
       [[ -n "$doc_bytes" ]] && model_args+=(-c "project_doc_max_bytes=$doc_bytes")
     else
       reviewer_bin="$(find_bin claude)"
@@ -823,6 +827,11 @@ next part until the end."
   if [[ "${1:-}" == review ]]; then
     shift
     review_main "$@"
+  fi
+  if [[ "${1:-}" == efforts ]]; then
+    [[ $# -eq 1 ]] || die "efforts takes no arguments"
+    printf '{"codex":"%s","claude":"%s","self-review":"%s"}\n' "$codex_effort" "$claude_effort" "$claude_effort"
+    exit 0
   fi
   picker_main "$@"
   # picker_main always exits. If it ever returns, this exit still stops bash

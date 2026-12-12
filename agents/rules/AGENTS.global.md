@@ -87,7 +87,7 @@ These rules hold for non-trivial implementation work, whether or not a skill gui
 
 - **Isolate.** If the task touches a Git repo, work in an isolated worktree before the first edit. If the repo or its tooling already isolates the work, or if the user asks you to work in place, skip this step.
 - **Resolve the current agent and the peer reviewer.** If the `peer-reviewed-implementation` skill is installed, run its `scripts/reviewer-peer` with the current family and `--format json`, then dispatch each review with the command that its `reference-review-dispatch.md` gives for your family. If the skill is not installed, pick an available agent of the other family. If none is available, follow "No peer available" in the Code review section.
-- **Use `high` effort** for every plan review and code review by Claude or Codex.
+- **Review effort.** A plan review or code review by Codex runs at `medium` effort, and one by Claude at `high` effort.
 
 If the `peer-reviewed-implementation` skill is installed, follow it. If it is not, follow these steps:
 
