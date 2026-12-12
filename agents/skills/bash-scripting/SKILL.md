@@ -95,11 +95,10 @@ If you write a script, read reference-bashtool-quirks.md § "What each section h
 | `! ssh -t ... sudo ...` → "a terminal is required" (no TTY) | §2 `!` prefix has NO TTY → run in own terminal or `op read` inject |
 | Single Bash call with Write+chmod+lint blocked ("Self-Modification") | §3 Auto-classifier → split into Write / shellcheck / chmod calls |
 | `$()` captures empty / `set -e` silent kill on `cmd \| head -N` (SIGPIPE) | §4 `head -N` SIGPIPE under pipefail → use `awk 'NR<=N'` (redis-master.sh bug) |
-| `B="kustomize build"; $B` → "command not found: kustomize build" | §5 zsh no word-split unquoted `$var` → array or `${=B}` |
+| `mapfile: command not found`, `declare: -A: invalid option` or `bad substitution` from a script | §5 macOS `/bin/bash` is bash 3.2 → `#!/usr/bin/env bash` |
 | `git commit` Bash call blocked on a newline / `cd`-then-commit two-liner | §6 `git-commit-style.sh` blocks newline → one physical line, `git -C` |
 | `rg: command not found` inside a `bash x.sh` script (yet `rg` works in direct Bash-tool calls) | §7 `rg` is a shell function → use `grep`/`grep -E` in scripts |
-| `echo ${PIPESTATUS[0]}` prints an empty value in a Bash-tool call | §8 the tool's shell is zsh → `${pipestatus[1]}` |
-| a test that sends SIGINT to its own process group interrupts the Bash-tool call | §9 start the target as its own group leader (`spawn(..., { detached: true })`), wait for its ready line, then signal that group |
+| a test that sends SIGINT to its own process group interrupts the Bash-tool call | §8 start the target as its own group leader (`spawn(..., { detached: true })`), wait for its ready line, then signal that group |
 
 ## Loops / parallel
 

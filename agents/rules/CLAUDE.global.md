@@ -1,4 +1,4 @@
-<!-- Source-sha256: 5aef1674ca91ef77510773c37258a1ebcf6d478ae969f9796ca5e190b2728f89 -->
+<!-- Source-sha256: 11c07a02719593e42000fee066d963bbf0cf6c1aa1cf25e10cea28d3d18febf6 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.
@@ -60,11 +60,11 @@ If you need the evidence for the sentence-length rule, read `~/.claude/reference
 
 ## Shell
 
-**Standard commands are unaliased** (`~/.zshrc`, since 2026-09-27): `ls`, `cat`, `du`, `rm` and the rest take their standard flags. Call `eza`, `bat`, `dust` or `duf` by name.
+**The Bash tool runs bash 5.3** (Homebrew), set by `CLAUDE_CODE_SHELL` in `~/.claude/settings.json`. `~/.bashrc` defines no alias for agent shells, so `ls`, `cat`, `du`, `rm` and the rest take their standard flags. Call `eza`, `bat`, `dust` or `duf` by name.
 
-**Close stdin if a shell call contains `<`.** If the command text contains `<`, even inside quotes, the Bash tool gives the shell a socket or pipe as stdin. A command that reads from it can block. If a call contains no `<`, the tool gives the shell `/dev/null` as stdin. A command that reads its own pipe or file redirection still gets that input.
+**Close stdin if a shell call contains `<` outside quotes.** If the command text has a redirection such as `<file`, `<<<` or a heredoc, or a comparison such as `[[ a < b ]]`, the Bash tool can give the shell a socket or pipe as stdin. A command that reads from it can block. If the only `<` is inside quotes, the tool gives the shell `/dev/null` as stdin. A command that reads its own pipe or file redirection still gets that input.
 
-| If the call contains `<` and | Then |
+| If the call contains `<` outside quotes and | Then |
 | --- | --- |
 | no command needs to read the shell's inherited stdin | start the call with `exec </dev/null;` as its own command. If you write `exec </dev/null command`, `exec` replaces the shell with `command` |
 | another command needs the inherited stdin | append `</dev/null` to each command that needs no input. An appended `</dev/null` redirects only that command's stdin |

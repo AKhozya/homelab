@@ -28,12 +28,28 @@ Seen 2026-07-07: live `opus[1m]`+skillopt-enabled vs template stale `fable-5`+sk
 
 ## After dotfile sync to nodes
 
-K3s nodes pull via `chezmoi update`:
-```bash
-ssh_master_node "chezmoi update"
-ssh_worker_node "chezmoi update"
-ssh_worker_node2 "chezmoi update"
-```
+The nodes `gmk-k3s-control-plane`, `worker-node` and `worker-node-2` keep their own chezmoi source, which can be months behind `master`. `~/.ssh/config` gives each host its user and port. Update one host at a time, to the reviewed merge commit `<SHA>`:
+
+1. Check that the node holds no local edits. If this prints anything, stop and ask the operator:
+
+   ```bash
+   ssh worker-node 'git -C ~/.local/share/chezmoi status --porcelain --untracked-files=all'
+   ```
+
+2. Move the source to `<SHA>`. If the last line does not print `<SHA>`, stop:
+
+   ```bash
+   ssh worker-node 'git -C ~/.local/share/chezmoi fetch && git -C ~/.local/share/chezmoi merge --ff-only <SHA> && git -C ~/.local/share/chezmoi rev-parse HEAD'
+   ```
+
+3. Run `chezmoi diff`, then `chezmoi apply`, each naming every file the PR changes. If the diff shows a change the PR does not make, stop:
+
+   ```bash
+   ssh worker-node 'chezmoi diff ~/.bashrc ~/.inputrc'
+   ssh worker-node 'chezmoi apply ~/.bashrc ~/.inputrc'
+   ```
+
+Do not run `chezmoi update` or a plain `chezmoi apply` there: either applies every change since the node's last update.
 
 ## End-to-end fast path (after verified done)
 

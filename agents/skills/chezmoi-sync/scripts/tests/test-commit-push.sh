@@ -502,6 +502,54 @@ case_expect_tip_usage() {
   eq "$(tip)" "$before" branch
 }
 
+case_expect_branch() {
+  setup
+  printf 'a2\n' >"$W/a"
+  local before
+  before=$(tip)
+  run --expect-branch master --expect-tip "$before" -m mine -- a
+  eq "$RC" 0 exit
+  eq "$(git -C "$W" rev-parse "$(tip)^")" "$before" parent
+  eq "$(rtip)" "$(tip)" "remote tip"
+}
+
+# Another session switched to a branch at the same commit, on both sides, so only the name differs.
+case_expect_branch_switched() {
+  setup
+  local before
+  before=$(tip)
+  git -C "$W" push -q origin master:refs/heads/other 2>/dev/null
+  git -C "$W" checkout -q -b other
+  git -C "$W" config branch.other.remote origin
+  git -C "$W" config branch.other.merge refs/heads/other
+  printf 'a2\n' >"$W/a"
+  # mktemp makes the script's first write, its private folder in the git dir.
+  printf '#!/bin/bash\necho x >>"$T/mktemp.calls"\nexec /usr/bin/mktemp "$@"\n' >"$T/stub/mktemp"
+  chmod +x "$T/stub/mktemp"
+  run --expect-branch master --expect-tip "$before" -m mine -- a
+  eq "$RC" 6 exit
+  has "not the expected branch master"
+  eq "$(count "$T/mktemp.calls")" 0 "mktemp calls"
+  eq "$(tip)" "$before" master
+  eq "$(tip refs/heads/other)" "$before" other
+  eq "$(count "$T/commit-tree.calls")" 0 "commit-tree calls"
+  eq "$(rtip)" "$before" "remote master"
+  eq "$(rtip refs/heads/other)" "$before" "remote other"
+}
+
+case_expect_branch_usage() {
+  setup
+  printf 'a2\n' >"$W/a"
+  local before
+  before=$(tip)
+  run --expect-branch "" -m m -- a
+  eq "$RC" 2 "exit for an empty name"
+  has "--expect-branch needs a branch name"
+  run --expect-branch
+  eq "$RC" 2 "exit without a value"
+  eq "$(tip)" "$before" branch
+}
+
 case_feature_first_push() {
   setup
   git -C "$W" checkout -q -b feature
@@ -579,7 +627,7 @@ all_cases=(only_named delete_and_add refused_paths file_to_folder no_match nothi
   shared_staging_kept index_locked revert_after_first_entry
   hook_missing merge_in_progress op_folders merge_during_signing ref_locked bad_gpgsign
   two_push_urls push_no_answer expect_tip expect_tip_local_moved expect_tip_remote_rewound
-  expect_tip_usage)
+  expect_tip_usage expect_branch expect_branch_switched expect_branch_usage)
 if [ $# -gt 0 ]; then
   selected=("$@")
 else

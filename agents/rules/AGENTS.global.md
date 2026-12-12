@@ -112,7 +112,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 
   If the run cannot show whether the test catches the change, the script reports VOID. VOID is not a verdict. Do not write a loop that edits, tests and restores the file itself: such a loop repeats the faults that the script reports as VOID.
 - **A check can match itself.** If a search pattern can match the command, script or fixture that holds it, split the pattern. Put the data or the test cases in a file and search the file.
-- **A pipeline's exit status can hide a failure.** If `pipefail` is off, the status is the last command's: `$?` after `make check | grep error` reports `grep`, not `make`. If the exit code of the first command is what you want, run it without a pipe or read `${PIPESTATUS[0]}` in bash or `${pipestatus[1]}` in zsh.
+- **A pipeline's exit status can hide a failure.** If `pipefail` is off, the status is the last command's: `$?` after `make check | grep error` reports `grep`, not `make`. If the exit code of the first command is what you want, run it without a pipe or read `${PIPESTATUS[0]}`.
 - **If you edit a document with a script,** count its level-two headings (`~/.agents/skills/_shared/md-sections.sh count <file>`, which skips headings inside code fences) before the edit and again after it. If the counts differ and you did not intend it, find the section the edit removed or added.
 - **A mutant that dies against a fixture you wrote proves the fixture, not the system.** Build the fixture from bytes the real system produced, for example a captured page, a recorded response or a rendered file. Do not build it from your idea of the shape.
 - **A grep hit does not prove which section it sits in.** Attribute the hit before you state it: `~/.agents/skills/_shared/md-sections.sh find <file> <needle>` prints each line that holds the needle, with the heading of its section.
@@ -120,6 +120,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 
 ## Shell
 
+- **Agent shells run bash.** On the Mac the login shell is Homebrew bash 5.3, so Claude Code and Codex run commands in bash. `/bin/bash` is bash 3.2: a script whose first line is `#!/bin/bash` runs there.
 - **Never run an unfamiliar project script to see its usage.** Many scripts ignore `--help` and do their real work. Read the source, or ask first.
 - **In macOS `/usr/bin/sed`, `\s` matches the letter `s`, not white space.** Use `[[:space:]]`. If a pattern with `\s` matches no line, `sed` changes nothing and still exits 0. If a scripted edit sets up an experiment, read the edited line and compare it with the line you expect before you run the experiment.
 - **yq prints a quoted string after a `select` that matches nothing; jq prints nothing.** Measured on yq v4.53.3 and v4.54.3: `select(false) | "X"` prints `X`. If you format the matches of a yq `select`, make yq emit the field (`select(...) | .key`) and format the text outside yq. Details: `~/.agents/skills/bash-scripting/reference-tools.md`.

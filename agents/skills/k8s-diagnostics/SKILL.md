@@ -92,9 +92,9 @@ Verify each reported gap or ORPHAN against the live pods before you act: a scale
 When pods evicted, OOMKilled cluster-wide, or nodes went `NotReady` then back, run host-side probe via SSH (delegates to `/homelab-node-fix` for SSH workflow):
 
 ```bash
-bash ~/.agents/skills/_shared/node-crash-probe.sh ssh_master_node
-bash ~/.agents/skills/_shared/node-crash-probe.sh ssh_worker_node
-bash ~/.agents/skills/_shared/node-crash-probe.sh ssh_worker_node2
+bash ~/.agents/skills/_shared/node-crash-probe.sh gmk-k3s-control-plane
+bash ~/.agents/skills/_shared/node-crash-probe.sh worker-node
+bash ~/.agents/skills/_shared/node-crash-probe.sh worker-node-2
 bash ~/.agents/skills/_shared/node-crash-probe.sh immich-vm   # GPU VM — wedge history: memory gotcha_immich_vm_virtio_gpu_fbdev_wedge
 ```
 

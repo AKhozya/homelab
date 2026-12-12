@@ -1,6 +1,6 @@
 # Bash Scripting — Claude Code Bash-tool quirk catalog
 
-Loaded on demand from `bash-scripting/SKILL.md`. Each section = one Bash-tool symptom's full diagnosis + workaround + the real session bug that proved it. SKILL.md holds the symptom→section routing table; load this file when one of those symptoms fires. §1–6 are interactive-tool quirks (inside a `#!/usr/bin/env bash` script the normal rules apply); §7 is the inverse — a tool that works interactively but fails in a script.
+Loaded on demand from `bash-scripting/SKILL.md`. Each section = one Bash-tool symptom's full diagnosis + workaround + the real session bug that proved it. SKILL.md holds the symptom→section routing table; load this file when one of those symptoms fires. §1–3 and §6 are interactive-tool quirks (inside a `#!/usr/bin/env bash` script the normal rules apply); §4 applies in scripts too; §5 covers scripts that `/bin/bash` runs; §7 is the inverse — a tool that works interactively but fails in a script.
 
 ## 1. Multi-line loop `$var` un-expansion
 
@@ -50,15 +50,19 @@ MASTER=$(kubectl exec ... | head -1)
 MASTER=$(kubectl exec ... | awk 'NR==1')
 ```
 
-## 5. zsh (Bash tool's outer shell) does NOT word-split unquoted `$var`
+## 5. macOS `/bin/bash` is bash 3.2
 
-The Claude Code Bash tool runs under zsh, which (unlike bash) does NOT word-split unquoted parameter expansions. A multi-word var expands as ONE token:
+A script whose first line is `#!/bin/bash`, or a command that starts with `/bin/bash`, runs bash 3.2.57 on the Mac. `bash` on `PATH` and `#!/usr/bin/env bash` run Homebrew bash 5.3, which is also the Bash tool's shell.
 
 ```bash
-B="kustomize build"; $B path        # → "command not found: kustomize build"
+/bin/bash -c 'mapfile -t X < <(printf "a\n")'   # → /bin/bash: mapfile: command not found (2026-12-12)
+/bin/bash -c 'declare -A m'                     # → declare: -A: invalid option
+/bin/bash -c 'v=AbC; echo "${v,,}"'             # → bad substitution
 ```
 
-**Fix**: call the binary directly, use an array (`cmd=(kustomize build); "${cmd[@]}" path`), or force split with `${=B}` (zsh). Inside a `#!/usr/bin/env bash` script word-splitting works normally — this is interactive-tool-only. Real session bug: a `BUILD="kustomize build"; $BUILD <root>` render check died on the very first call.
+**Fix**: start each new script with `#!/usr/bin/env bash`. If a script must keep `#!/bin/bash`, write it for bash 3.2.
+
+`UID=$(...)` fails in bash 3.2 and bash 5.3, where `UID` is read-only, and in zsh, which tries to change the user ID. Use another name.
 
 ## 6. `git-commit-style.sh` blocks ANY newline in a `git commit` command
 
@@ -74,9 +78,9 @@ git -C /repo add f1 f2 && git -C /repo commit -m 'msg'
 
 **Rule**: when a Bash command contains `git commit`, emit it as ONE physical line — no `cd` prefix line, no `\`-continuation, no heredoc. Use `git -C <abs-repo>` (or `git -C <abs-worktree>`) for the directory. Hook also blocks heredoc bodies + AI markers (`Co-Authored-By: Claude`, `🤖`, `Claude Code`). See gitops-workflow §3.
 
-## 7. `rg` is a shell function — invisible to child scripts (inverse of §1–6)
+## 7. `rg` is a shell function — invisible to child scripts (inverse of §1–3 and §6)
 
-A tool that works in direct Bash-tool calls FAILS inside a script. `rg` is a shell function sourced from `~/.claude/shell-snapshots/snapshot-zsh-*.sh` into the Bash-tool's shell — NOT a binary on PATH (`command -v rg` prints bare `rg`, no path; nothing at `/opt/homebrew/bin/rg`). Shell functions aren't exported to children, so a `bash x.sh` (how SKILL.md runs `scripts/*.sh`) gets `rg: command not found`. `fd` / `jq` / `yq` / `jc` ARE real binaries → fine in scripts; only `rg` is a function.
+A tool that works in direct Bash-tool calls FAILS inside a script. `rg` is a shell function sourced from `~/.claude/shell-snapshots/snapshot-bash-*.sh` into the Bash-tool's shell — NOT a binary on PATH (`command -v rg` prints bare `rg`, no path; nothing at `/opt/homebrew/bin/rg`). Shell functions aren't exported to children, so a `bash x.sh` (how SKILL.md runs `scripts/*.sh`) gets `rg: command not found`. `fd` / `jq` / `yq` / `jc` ARE real binaries → fine in scripts; only `rg` is a function.
 
 **Rule**: in any `*.sh`, use `grep` / `grep -E` (always `/usr/bin/grep`), never `rg`. `rg` stays fine in direct Bash-tool one-liners. ERE maps cleanly: `rg -i 'a|b'` → `grep -iE 'a|b'`; `rg -o pat` → `grep -oE pat`; capture-replace `rg -r '$1'` → `grep -oE` + `sed`.
 
@@ -88,21 +92,7 @@ grep -qiE 'redirect.uri|not.allowed' f  # correct
 
 Real bug (2026-06-02): `_shared/oidc-verify.sh` used `rg -qi` inside an `[[ ... ]] || rg ...` guard; non-interactively rg errored, the `||` fell through to else, and the redirect_uri allowlist probe silently reported PASS (false-negative). Fixed → `grep -qiE`. The kb-hygiene scripts use grep for the same reason.
 
-## 8. zsh has no `PIPESTATUS`
-
-The Bash tool's shell is zsh (§5). zsh keeps the exit status of each pipeline command in the lower-case array `pipestatus`, and it indexes that array from 1. `${PIPESTATUS[0]}` expands to nothing, so a check that prints it shows an empty value and proves nothing.
-
-```bash
-false | true; echo "[${PIPESTATUS[0]}] [${pipestatus[1]}]"   # → [] [1] (zsh 5.9, 2026-12-08)
-```
-
-**Fix**: if zsh runs the command, read `${pipestatus[1]}`, or run the first command without a pipe. Inside a `#!/usr/bin/env bash` script `${PIPESTATUS[0]}` works.
-
-| Case | Observed |
-| --- | --- |
-| 2026-12-07, two Bash-tool checks that echoed `${PIPESTATUS[0]}` after a pipe | each printed `exit=` with no number |
-
-## 9. A SIGINT to your own process group ends the Bash-tool call
+## 8. A SIGINT to your own process group ends the Bash-tool call
 
 A test of Ctrl-C behaviour often sends SIGINT to a whole process group: `process.kill(-pgid, 'SIGINT')` or `kill -INT -<pgid>`. If the test shares the Bash tool's process group, that signal reaches the tool's shell too. If you move the call into a script that still shares the tool's group, the signal still reaches the shell.
 
@@ -119,9 +109,9 @@ A test of Ctrl-C behaviour often sends SIGINT to a whole process group: `process
 
 ## What each section holds
 
-Each section in this file carries the full diagnosis + workaround + the real session bug. §1–6 are interactive-tool-only (in a script the normal rules apply); §7 is the inverse — `rg` works interactively but is absent inside scripts.
+Each section in this file carries the full diagnosis + workaround + the real session bug. §1–3 and §6 are interactive-tool-only (in a script the normal rules apply); §4 applies in scripts too; §7 is the inverse — `rg` works interactively but is absent inside scripts.
 
 | Section | Applies |
 | --- | --- |
-| §8 | wherever zsh runs the command: a Bash-tool call or a zsh script |
-| §9 | to any process in the Bash tool's process group, a script that the tool starts included |
+| §5 | to each script or command that `/bin/bash` runs |
+| §8 | to any process in the Bash tool's process group, a script that the tool starts included |

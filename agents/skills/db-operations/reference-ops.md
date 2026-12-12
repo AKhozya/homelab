@@ -55,7 +55,7 @@ while IFS= read -r p; do
     echo "== $p (replica)"
     printf '%s\n' "$out" | grep -E "(Replica_IO|Replica_SQL|Seconds_Behind)"   # MySQL 8 field names — Slave_* matches nothing
   fi
-done <<<"$pods"   # not `for p in $pods`: zsh does not word-split an unquoted variable
+done <<<"$pods"
 [ "$rc" = 0 ]   # the snippet's status: non-zero if discovery or any query failed
 ```
 | Output | Meaning |

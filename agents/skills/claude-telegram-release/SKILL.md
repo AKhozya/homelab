@@ -185,8 +185,7 @@ docker run --rm --platform linux/amd64 --entrypoint sh ghcr.io/akhozya/claude-te
   In the pod:
 
   ```bash
-  # Quote the -o value: if it is unquoted, zsh treats `[0]` as a glob and the command fails with
-  # "no matches found" before kubectl runs.
+  # Quote the -o value: unquoted, the shell can expand `[0]` as a glob.
   kubectl get pod -n claude-telegram -l app=claude-telegram \
     -o 'custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[0].image,AGE:.metadata.creationTimestamp'
   pod=<the pod you mean>

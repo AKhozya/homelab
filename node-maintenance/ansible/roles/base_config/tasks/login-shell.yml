@@ -1,0 +1,10 @@
+---
+# Sets the admin user's login shell only on a host whose host_vars name one. A host without
+# admin_login_shell keeps whatever shell it has, so the bash migration can switch one node at a time.
+- name: Set the admin user's login shell
+  ansible.builtin.user:
+    name: "{{ admin_user }}"
+    shell: "{{ admin_login_shell }}"
+  when: admin_login_shell is defined
+  register: base_config_login_shell
+  tags: [base-config, user]

@@ -143,7 +143,7 @@ Other invariants live in canonical skills:
 
 ## After validation passes
 
-Commit, merge through a PR with `merge-worktree.sh`, then `fr` (Flux reconcile zsh function). See `/gitops-workflow` for the full flow.
+Commit, merge through a PR with `merge-worktree.sh`, then `fr` (the Flux reconcile script). Run `fr` on the Mac, or on cp, w1 or w2 if that node has moved to bash; immich-vm and the bot pod do not have it. See `/gitops-workflow` for the full flow.
 
 ## CI backstop
 
