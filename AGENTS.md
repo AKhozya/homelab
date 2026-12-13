@@ -15,7 +15,19 @@ K3s **production** (single env — no staging; merge to `main` deploys straight 
 Kustomization deps (branching, not a chain): `flux-system` → { `coredns` | `infrastructure-controllers` → { `infrastructure-configs` → `apps` | `monitoring-controllers` → `monitoring-configs` } }. `coredns` has no `dependsOn`, so DNS never waits on cert-manager or Kyverno health.
 
 ## SSH / sudo
-Agents do not have sudo. Node-side debug + fix workflow: `homelab-node-fix` skill (SSH+TTY pattern). Persistent fixes via ansible roles at `node-maintenance/`. Only the CP runs the node-maintenance timers. Its playbook configures the CP locally and the other three nodes over SSH. To apply a fix now, run on the CP: `sudo systemctl start node-maintenance-sync.service`. It pulls main. If HEAD differs from the recorded applied SHA, it starts `node-maintenance-config.service` to apply the configuration. If the SHAs match, start `node-maintenance-config.service` on the CP instead.
+Agents do not have sudo. Node-side debug + fix workflow: `homelab-node-fix` skill (SSH+TTY pattern). Persistent fixes via ansible roles at `node-maintenance/`. The playbook (`node-maintenance/ansible/node-config.yml`) configures the CP locally and the other three nodes over SSH. These timers run. `node-maintenance/install.sh` installs the first row; the playbook's roles install or enable the rest:
+
+| Timer | Runs on |
+|---|---|
+| `node-maintenance-sync`, `node-maintenance-config`, `node-maintenance`: pull `main` and run the playbook | the CP only |
+| `clusterip-heal-cp-watchdog`, `nas-hardening-probe`, `blocky-fallback-probe` | the CP only |
+| `node-maintenance-security-scan`, `ufw-heal-watchdog`, `ufw-state-metric`, `k3s-image-gc` | every node |
+| OS timers `fstrim`, `logrotate`, `paccache`, `reflector` | every node |
+| `clusterip-heal-watchdog` | W1, W2, immich-vm |
+| `node-isolation-heal-watchdog` | W1, W2. Not on immich-vm, on purpose: its last step is an in-guest reboot, which crashes the NAS host |
+| `immich-gpu-heal-watchdog` | immich-vm only |
+
+To apply a fix now, run on the CP: `sudo systemctl start node-maintenance-sync.service`. It pulls main. If HEAD differs from the recorded applied SHA, it starts `node-maintenance-config.service` to apply the configuration. If the SHAs match, start `node-maintenance-config.service` on the CP instead.
 
 Read cluster state with `kubectl` (+ `jq`); the API is reachable directly from anywhere an agent runs. Never run a `kubectl proxy` on a node: it serves the API with the rights of the kubeconfig behind it to any local process, without a login. No playbook needs one. The claude-telegram pod has no `python3` — `jq`, `node` and `bun` are its JSON tools. The bot has no `pods/exec` in `monitoring`: exec into node-exporter, which runs in each node's host network, would reach the whole LAN. It reads vmsingle, vmalert and Alertmanager through the API server's service proxy (`kubectl get --raw /api/v1/namespaces/monitoring/services/<name>:<port>/proxy/<path>`). The proxy dials pods from the CP's flannel address, 10.42.0.0, so a target's NetworkPolicy must admit that address.
 
@@ -36,7 +48,14 @@ Operator sessions from the Mac use a different key and are unrestricted.
   | `kubectl apply -k infrastructure/coredns/` | if the cluster is fresh, before `flux bootstrap` | Flux's controllers need that DNS to fetch the repo; Flux adopts the objects on its first reconcile |
 
 - **Pin all images** `major.minor.patch-variant`. Floating tags drift silently. Kyverno catches only `:latest`/no-tag. Helm chart-default images (no tag in values) count as pinned via the pinned chart version — don't mirror them into values (renovate-blind bare tags skew on chart bumps). Exception: the VictoriaMetrics CRs `vmsingle`, `vmalert` and `vmagent` pin `spec.image.tag`, and each tag must equal `VMUTILS_VERSION` in `validate.yaml` (CI checks it). An operator chart bump does not move these images.
-- **DB username = app name.** No direct SQL drops, no force-delete DB pods. Use CRDs (CNPG/Percona) + `kubectl rollout restart`, with two exceptions:
+- **DB username = app name**, except these apps:
+
+  | App | DB username |
+  |---|---|
+  | `paperless-ngx` | Postgres role `paperless` |
+  | `uptime-kuma` | MySQL user `uptimekuma` |
+
+  No direct SQL drops, no force-delete DB pods. Use CRDs (CNPG/Percona) + `kubectl rollout restart`, with two exceptions:
 
   | Workload | Restart by | Why not `rollout restart` |
   |---|---|---|
@@ -48,21 +67,7 @@ Operator sessions from the Mac use a different key and are unrestricted.
 - **SOPS = truth** for secrets + Cloudflare tunnel config.
 - **Kyverno enforce resource limits** all containers (init included), PSS, NetworkPolicy, image-pin.
 - **`readOnlyRootFilesystem`** needs `/tmp` emptyDir volume.
-- **CI validation — two required checks: `gitleaks secret scan` and `ci-ok`.** The checks are listed in `.github/workflows/README.md`:
-
-  | Workflow | Runs on | Note |
-  |---|---|---|
-  | `validate.yaml` | push to `main`, PR to `main`; no path filter, because a required check must always report | `ci-ok` succeeds only if every job but the warn-only drift check succeeds. p50 28s, max 69s across the 35 successful runs measured 2026-10-02. kubeconform validates the HelmRelease CR. helm-render checks the chart's own templates |
-  | `gitleaks.yaml` | push to `main`, PR to `main`; no path filter | the ruleset requires its job name |
-
-  The `main` ruleset:
-
-  | Rule | Effect |
-  |---|---|
-  | a PR to `main` needs a successful `gitleaks secret scan` and a successful `ci-ok`, and no approval | an agent merges its own PR once both checks succeed |
-  | no bypass actor | nobody, the owner included, can push to `main` directly or merge a PR before its checks succeed |
-  | merge commits only; force pushes and deletion of `main` are blocked | the rules bind everyone, including Renovate |
-  | a branch need not be up to date with `main` | the checks run on GitHub's test merge with `main` as it was then. If `main` moves after that, only the merge commit's own run on `main` checks the combined result (`/gitops-workflow` step 3c) |
+- **CI validation — two required checks: `gitleaks secret scan` and `ci-ok`.** [`.github/workflows/README.md`](.github/workflows/README.md) lists the workflows, the jobs that `ci-ok` covers and the `main` ruleset. Nobody, the owner included, can push to `main` directly. A PR needs no approval, so an agent merges its own PR once both checks succeed. `validate.yaml` has no path filter, because a required check must always report. Across the 35 successful runs measured 2026-10-02, it took p50 28s and max 69s. `/gitops-workflow` step 3c says when to watch the merge commit's own run on `main`.
 
   | Case | Then |
   |---|---|
@@ -81,30 +86,14 @@ Operator sessions from the Mac use a different key and are unrestricted.
   | the Mac | Codex | `/Users/akhozya/.agents/skills/peer-reviewed-implementation/scripts/reviewer-peer review --reviewer claude --outputs private --current codex --diff <file> --prompt <file> --reads repo --cd <worktree>`. Keep the prefix up to `--outputs private` exactly: the Codex rule that lets Claude log in outside the Codex sandbox matches only that prefix | Claude gets the `Read`, `Grep` and `Glob` tools only |
   | the claude-telegram pod | Claude | `/home/akhozya/.agents/skills/peer-reviewed-implementation/scripts/reviewer-peer review --current claude --diff <file> --prompt <file> --out <file> --log <file> --reads repo --cd <worktree>` | the Codex sandbox cannot start under the pod's seccomp profile, so `apps/claude-telegram/deployment.yaml` sets `REVIEWER_PEER_CODEX_SANDBOX=danger-full-access`. Only the prompt's read contract and the pod's own limits bound Codex, and it can write to the pod's checkout |
 
-A round count alone is the wrong gate. A 3-round cap would have permitted a commit with two real defects on 2026-08-08:
-
-| Defect | Why it mattered |
-|---|---|
-| a helper documented as comparing bytes used `$(cat f)` | command substitution strips trailing newlines, so it never compared bytes |
-| a rule named `bash -e {0}` as GitHub's shell command | an explicit `shell: bash` resolves to `bash --noprofile --norc -eo pipefail {0}`. The added `-o pipefail` changes a piped command's exit code |
-
-Rounds 4 and 5 found them. The severity rule requires both rounds. If a 3-round cap applies, it permits an earlier commit:
-
-| Round | CRITICAL | HIGH | MEDIUM | LOW/NIT | Rule says |
-|---|---|---|---|---|---|
-| 1 | 0 | 3 | 5 | 2 | continue |
-| 2 | 0 | 2 | 3 | 3 | continue |
-| 3 | 0 | 0 | 2 | 5 | continue |
-| 4 | 0 | 0 | 1 | 3 | continue |
-| 5 | 0 | 0 | 1 | 3 | continue |
-| 6 | 0 | 0 | 0 | 0 | commit |
+  The round table, not a fixed round cap, decides when you may commit. Commit `89c6ac0c` records the 2026-08-08 review in which rounds 4 and 5 each found a real defect that a 3-round cap would have shipped.
 
 **No Gemini, no PR-babysitting.**
-- **Review rubric.** Any reviewer (Codex or another agent) MUST check the diff against `.claude/review-invariants.md` — semantic bug-classes CI misses (Flux healthCheck GVK, Kyverno `=()` soft-anchor, NetworkPolicy AND/OR, PSS Baseline hostPath, external-access = central `cloudflared.yaml` not a 2nd Ingress, etc.). Grep the target file to confirm name/GVK claims before flagging.
+- **Review rubric.** Any reviewer (Codex or another agent) MUST check the diff against `.claude/review-invariants.md` — semantic bug-classes CI misses (Flux healthCheck GVK, Kyverno CEL autogen and `orValue` defaults, NetworkPolicy AND/OR, PSS Baseline hostPath, external access = a hostname row in `cloudflared-config-secret.yaml`, not a 2nd Ingress, except a Workers VPC Service origin such as `executor`, etc.). Grep the target file to confirm name/GVK claims before flagging.
 
 ## Sessions & Worktrees (blast radius = uncommitted files)
 Concurrent agent sessions that share one checkout silently overwrite each other's files. So:
-- **Main tree = pristine.** `/Users/akhozya/source-code/homelab` is the checkout Flux reconciles. NEVER edit files there directly — `worktree-guard` PreToolUse hook BLOCKS Edit/Write/MultiEdit on it.
+- **Main tree = pristine.** `/Users/akhozya/source-code/homelab` is the shared main checkout. Flux reconciles GitHub `main`, not this checkout. NEVER edit files there directly — `worktree-guard` PreToolUse hook BLOCKS Edit/Write/MultiEdit on it.
 - **Edit in a worktree.** Per task: `git worktree add .claude/worktrees/<task> -b wt-<task> && cd .claude/worktrees/<task>`. Commit there → `~/.agents/skills/_shared/merge-worktree.sh wt-<task>` (a PR). If `fr` is available where you run, run it after the PR merges. It refreshes every HelmRepository, then reconciles the `flux-system` GitRepository, then the seven Kustomizations in a fixed order. Flux source = `branch: main`, so worktree branches are invisible to the cluster until merged.
 
   | Where | `fr` |
@@ -117,9 +106,9 @@ Concurrent agent sessions that share one checkout silently overwrite each other'
 - **Worktree ≠ cluster mutex.** Isolates FILES, not the live cluster. Concurrent `fr`/rollout/SSH still collide (cause of 2026-05-24 wedge). Serialize cluster ops via `cluster-reboot`/`cluster-roll`.
 
 ## Docs (read before acting)
-- `docs/ARCHITECTURE.md` — how it's organized + why (design principles, mermaid diagrams, cut corners). Read first for orientation. Changes only when *design* changes, not counts.
+- `docs/ARCHITECTURE.md` — how it's organized + why (design principles, mermaid diagrams, deliberate simplifications). Read first for orientation. Changes only when *design* changes, not counts.
 - `docs/HOMELAB_ANALYSIS.md` — state tracker. Update after meaningful change (a Claude PostToolUse hook reminds; nothing blocks).
-- `docs/HOMELAB_HISTORY.md` — changelog of the last 3 months. A new entry goes at the top; the monthly review deletes entries older than 3 months, and git keeps them. To point another doc at a change, cite its commit, not a HISTORY date.
+- `docs/HOMELAB_HISTORY.md` — changelog, newest first. A new entry goes at the top; the monthly review deletes entries older than 3 months, and git keeps them. To point another doc at a change, cite its commit, not a HISTORY date.
 - `docs/subsystems/` — structural maps ([index + content rules](docs/subsystems/README.md)): [apps](docs/subsystems/apps.md), [networking](docs/subsystems/networking.md), [databases](docs/subsystems/databases.md), [monitoring](docs/subsystems/monitoring.md), [backup-restore](docs/subsystems/backup-restore.md).
 - `docs/disaster-recovery/README.md` — DR runbook.
 - `docs/SECRETS_ROTATION.md` — rotation schedule.

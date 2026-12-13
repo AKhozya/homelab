@@ -15,7 +15,7 @@ does not use. Do **not** duplicate cluster facts here; add them to `AGENTS.md`.
 
 ### Tracked `.claude/` assets
 
-`.gitignore` ignores `.claude/*` except the four things below (worktrees, the
+`.gitignore` ignores `.claude/*` except the three things below (worktrees, the
 `.allow-main-edits` sentinel, and other local state stay untracked):
 
 | Path | Purpose |
@@ -23,7 +23,6 @@ does not use. Do **not** duplicate cluster facts here; add them to `AGENTS.md`.
 | `.claude/settings.json` | Permission allowlist + the three hooks (below). |
 | `.claude/hooks/` | The worktree-guard / session-start / analysis-reminder scripts. |
 | `.claude/review-invariants.md` | Reviewer rubric — semantic bug-classes CI can't catch. |
-| `.claude/agents/k8s-devops-reviewer.md` | Opus sub-agent for DevOps/K8s review. |
 
 ### Hooks (`.claude/settings.json`)
 
