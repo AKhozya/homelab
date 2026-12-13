@@ -132,7 +132,30 @@ kustomize build --load-restrictor LoadRestrictionsNone apps/executor/drill \
   | kubectl --context rancher-desktop apply -f -
 ```
 
-Expected: a new pod starts and turns Ready, and `owner-guard` logs nothing. The Deployment uses `strategy: Recreate`, so the port-forward stops. Start it again.
+Expected: a new pod starts and turns Ready, and `owner-guard` logs nothing. The Deployment uses `strategy: Recreate`, so the old pod goes away. The old port-forward process can keep the port and answer with an empty reply. Stop it and start it again.
+
+## Recreate the state by API
+
+Rebuild steps 8 and 9 in [`../README.md`](../README.md) use the dashboard, which refuses a browser on `localhost` (the origin check above). The drill makes the same objects with these calls. Send each one to `localhost:14400` with the header `Origin: https://executor.h0melab.work`. The drill on 2026-12-13 ran them on beta.84; each returned 200.
+
+| Step | Call | Caller | Body | Reply |
+| --- | --- | --- | --- | --- |
+| sign in | `POST /api/auth/sign-in/email` | none | `{"email":"<email>","password":"<password>"}` | a session cookie: keep it |
+| organization ID | `GET /api/auth/organization/list` | the owner's cookie | none | `[0].id` |
+| token | `POST /api/auth/api-key/create` | the owner's cookie | `{"name":"drill deploy","metadata":{"organization":"<org ID>"}}` | `key` and `id`. The key is `EXECUTOR_TOKEN` for `deploy-app.mjs` and the token calls below |
+| invite the bot | `POST /api/auth/organization/invite-member` | the owner's cookie | `{"email":"bot@example.test","role":"member","organizationId":"<org ID>"}` | `id` of the invitation |
+| make the bot's account | `POST /api/auth/self-host/register` | none | `{"name":"DrillBot","email":"bot@example.test","password":"<random>","invitation":"<invitation ID>"}` | the account joins as Member: the API form of **Join with this invitation** |
+| member IDs | `GET /api/organizations/<org ID>/groups` | the token | none | `members[]`, each with `id` and `name` |
+| a group | `POST /api/organizations/<org ID>/groups` | the token | `{"name":"bots","description":"<text>","memberIds":["<member ID>"]}` | `id` of the group |
+
+Then, in this order:
+
+1. Deploy the Exa app, enter its key and set its audience with the token: steps 2–5 of "Deploy an app from Git" in [`../README.md`](../README.md), with `--url http://localhost:14400`.
+2. Create the connections with the call in rebuild step 9, each with the cookie of the connection's account.
+3. Run `check-connection.mjs` on the bot's connection. To approve the device code it prints, send `POST /api/auth/device/decide` with the bot's cookie and the body `{"user_code":"<code>","accept":true}`.
+4. Delete the token: `POST /api/auth/api-key/delete` with the owner's cookie and the body `{"keyId":"<token ID>"}`. Afterwards the token gets 401.
+
+Executor's source (export of 2026-12-11) limits `self-host/setup` and `self-host/register` to 3 requests in 10 s. The drill did not reach the limit.
 
 ## Tear down
 
