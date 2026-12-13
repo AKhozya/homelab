@@ -82,14 +82,6 @@
     },
     {
       "customType": "regex",
-      "description": "ast-grep pin and digest in validate.yaml env; its tags carry no v",
-      "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
-      "matchStrings": ["\\n  AST_GREP_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)\\n  AST_GREP_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"],
-      "datasourceTemplate": "github-release-attachments",
-      "depNameTemplate": "ast-grep/ast-grep"
-    },
-    {
-      "customType": "regex",
       "description": "yamllint pin that CI installs with pip",
       "managerFilePatterns": ["/^\\.github\\/workflows\\/validate\\.yaml$/"],
       "matchStrings": ["\\n      - run: pip install yamllint==(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"],
@@ -274,7 +266,13 @@
       "description": "The VictoriaMetrics images pinned in the operator CRs and the CI vmalert-tool move in one PR. Docker Hub and GitHub can publish a release at different times. If any image tag differs from VMUTILS_VERSION, scripts/ci/vm-version-check.sh fails the PR. An operator chart bump does not move these images",
       "groupName": "VictoriaMetrics components",
       "matchPackageNames": ["victoriametrics/victoria-metrics", "victoriametrics/vmalert", "victoriametrics/vmagent", "VictoriaMetrics/VictoriaMetrics"],
-      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Every pin under .github/ and in .pre-commit-config.yaml waits 3 days after its release, so upstream has time to pull or re-tag a bad release (ast-grep re-tagged 0.51.4 after PR #1760 pinned it). VMUTILS_VERSION falls under this rule. So the VictoriaMetrics group above waits 3 days too. If the group skipped the wait, Renovate could update the images before VMUTILS_VERSION, and vm-version-check would then fail",
+      "matchFileNames": [".github/**", ".pre-commit-config.yaml"],
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "actionlint is pinned in validate.yaml and in .pre-commit-config.yaml; one PR moves both",
