@@ -153,25 +153,12 @@ You may clean up, without asking, a branch or worktree that you created, in the 
 | If the branch or worktree is | Then |
 | --- | --- |
 | a branch you created and opened a PR from, and that PR merged | run `git fetch --prune`, then follow the `worktree-cleanup` skill (`~/.agents/skills/worktree-cleanup/SKILL.md`) for that branch only. If it has no worktree, follow the no-worktree table in that skill |
-| a throwaway you created in this session, such as a probe, whose result is recorded elsewhere (a PR body, a note, a reply) | delete it with `branch-drop.sh` (below) |
+| a throwaway you created in this session, such as a probe, whose result is recorded elsewhere (a PR body, a note, a reply) | delete it with `branch-drop.sh drop`, as the file named below says |
 | anything else, including anything you did not create | ask first, because another session may be using it |
 
-Delete a throwaway branch only with `~/.agents/skills/_shared/branch-drop.sh`. Give each throwaway a unique name, for example `probe-<date>-<random>`.
+Before you delete any throwaway branch or its worktree, including one the user approved under the third row, read `~/.agents/skills/worktree-cleanup/reference-throwaway-branches.md`. If that file is missing, keep the branch and the worktree, and tell the user.
 
-| If you want to | Run |
-| --- | --- |
-| push a throwaway for the first time | `~/.agents/skills/_shared/branch-drop.sh create --repo <repo> --branch <name>`. If the remote already has that branch, the script fails. If it succeeds, it records that it created the branch |
-| delete a throwaway | `~/.agents/skills/_shared/branch-drop.sh drop --repo <repo> --branch <name> --expect <oid> --remote origin`, with the full oid of the commit whose result you recorded. If you never pushed the branch, leave out `--remote` |
-
-| `drop` exits | Means | Then |
-| --- | --- | --- |
-| 0 | it deleted what you asked for; it prints a restore command | done |
-| 3 | it kept something: the branch moved, a worktree uses it, or the remote branch was not made by `create` | report the reason it prints |
-| 2 | usage or git error; a remote check failed before any change | report the error; check what it printed before you retry |
-
-If the script is not installed, keep the branch and tell the user.
-
-If the throwaway has a worktree you created, remove that worktree before `drop`. First check it for ignored files (`git -C <path> status --ignored --short`; ignored paths start with `!!`), because `git worktree remove` deletes them. If the check fails, or the worktree holds ignored files you did not create, keep it. Otherwise run `git worktree remove <path>`, without `--force`. If the removal fails, keep the worktree and the branch, and report it.
+Give each throwaway a unique name, for example `probe-<date>-<random>`. Make its first push only with `~/.agents/skills/_shared/branch-drop.sh create --repo <repo> --branch <name>`, because `drop` deletes a remote branch only if `create` made it.
 
 `~/.agents/skills/_shared/worktree-cleanup.sh --apply` without a worktree path removes every merged worktree and every orphan branch the scan lists, so run it only with the user's approval. If you pass the path of a worktree that you created, and its branch is a branch from the first row, it needs no approval. If you did not create the worktree, ask first.
 
@@ -262,13 +249,8 @@ Follow Plain English (Writing section) and the `avoid-ai-writing` skill.
 
 Read the round outcome row from the INTRODUCED findings still open after the round, disputed tags included: a finding the reviewer confirms as closed does not count, and a finding you dispute does. "Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
 
-| If a dispatch returns a valid verdict | How to count it |
-| --- | --- |
-| you asked only what an existing finding meant, and the reply only explains it | keep the round, verdict and LOW streak |
-| you asked for a fresh assessment, or the reply adds, withdraws or otherwise changes a finding or the verdict | count a new round even if the code is unchanged. If round 6 has already finished, take the new assessment to the user |
+Before each re-review request, and after each reply to a clarification question, read `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. It says how to scope a re-review and when a reply counts as a new round. If that file is missing, count every reply as a new round.
 
-- Scope each re-review to the change since the last round. Include each INTRODUCED finding that is still open, with its disposition and the current text of the lines it cites.
-- If you dispute a CRITICAL, HIGH or MEDIUM finding in rounds 1-5, the round still needs a re-review. Send the dispute in the re-review request. In round 6, give the user the finding and your reason for disputing it.
 - If a review dispatch returns no verdict, dispatch it again. That is not a round, and it never counts as clean.
 - If three dispatches in a row return no verdict, stop and tell the user.
 - The table allows six rounds because a later round can still find a real defect. If round 3 finds a HIGH, round 4 can review its fix before you have to escalate.
