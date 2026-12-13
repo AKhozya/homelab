@@ -45,9 +45,6 @@ env:
   SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
   ACTIONLINT_VERSION: v1.7.12
   ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-  # ast-grep tags carry no v, and the release asset name carries no version.
-  AST_GREP_VERSION: 0.51.4
-  AST_GREP_SHA256: 248adb5ca910983b905fb0da4bbe8efc41a9eed72bd573dc178886786793c2c5
   # vmalert-tool embeds vmalert's rule engine and vmsingle's query engine, so VMUTILS_VERSION must
   # equal spec.image.tag in monitoring/configs/victoria-metrics/vmalert.yaml and vmsingle.yaml;
   # vmagent.yaml follows the same release. scripts/ci/vm-version-check.sh enforces it.
@@ -72,7 +69,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-yq
-      - name: Install shellcheck, actionlint and ast-grep
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Install ast-grep
+        # From PyPI, not the GitHub release: the requirements file says why.
+        run: |
+          set -euo pipefail
+          pip install --require-hashes --only-binary :all: -r .github/ci/ast-grep-requirements.txt
+          command -v ast-grep
+          ast-grep --version
+      - name: Install shellcheck and actionlint
         run: |
           set -euo pipefail
           # The runner image ships its own shellcheck; the pinned one goes first on PATH.
@@ -88,10 +95,6 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $dl/actionlint.tgz" | sha256sum -c -
           tar xzf "$dl/actionlint.tgz" -C "$HOME/.local/bin" actionlint
           "$HOME/.local/bin/actionlint" -version
-          curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-x86_64-unknown-linux-gnu.zip" -o "$dl/ast-grep.zip"
-          echo "${AST_GREP_SHA256}  $dl/ast-grep.zip" | sha256sum -c -
-          unzip -q -o "$dl/ast-grep.zip" ast-grep -d "$HOME/.local/bin"
-          "$HOME/.local/bin/ast-grep" --version
       - name: Run shellcheck
         run: |
           set -euo pipefail
