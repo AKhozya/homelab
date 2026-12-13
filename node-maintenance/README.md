@@ -195,6 +195,21 @@ The script's header lists the exit codes. If a command exits 2, stderr holds the
 
 If a command exits 20 or 21, a person must look. The reason is on stderr, and usually in `/var/log/node-maintenance/db-switchover/runs/<run-id>.log`. Use `report` to list stop markers. Fix the cause, then run `clear-stop <run-id>`. A later `mysql-move` that completes a takeover also removes old markers.
 
+### Planned takeovers in orchestrator's recovery list
+
+Orchestrator has written each of the four `mysql-move` takeovers up to 2026-12-13 into its recovery list as a recovery, `DeadMaster` or `NoWriteableMasterStructureWarning`. Each record has started within 1 s of its takeover's start. To read the list, run this from a workstation; the password stays inside the pod:
+
+```bash
+kubectl -n databases exec main-mysql-orc-0 -c orchestrator -- bash -c 'p=$(<"/etc/orchestrator/orchestrator-users-secret/orchestrator") || exit 1; exec curl -s --fail -u "orchestrator:$p" "http://127.0.0.1:3000/api/audit-recovery/alias/main-mysql.databases"'
+```
+
+A recovery is a planned takeover only if all the lines below exist for it. Otherwise treat it as a real failover.
+
+| File on the CP | Line |
+|---|---|
+| `/var/log/node-maintenance/db-switchover/runs/<run-id>.log` | two `step=takeover` lines of one move: `note="takeover bound_at=…"` when the takeover starts, and `note="the takeover through <orc pod> exited with status 0 after <N>s"` when it succeeds. The recovery must start no earlier than 1 s before the start line and no later than 1 s after the success line. A start line without the success line proves nothing, and the same step also logs each failure |
+| `/var/log/node-maintenance/db-switchover/results/<run-id>.log` | a `result=moved` line with `db=mysql` and the same `run=` and `worker=` |
+
 ## Database steps in phase 2 (`db-switchover-phase2.sh`)
 
 | Fact | Detail |

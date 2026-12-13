@@ -18,6 +18,27 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-13 — the first phase 2 run with the database steps on passed
+
+At the operator's request, an agent started run `nm-1797172409` with `trigger-reboot.sh` at 14:32 UTC and watched it until phase 2 ended at 15:03. phase 2 ended with `Result=success` and `failed=0` on every host. The operator accepted the run on 2026-12-13, and the switch `db_switchover_phase2` stays `true`.
+
+| Check | Result |
+|---|---|
+| driver verdicts | `proceed` at `pre`, `post-cordon` and `final` on both workers |
+| MySQL | `mysql-move` moved the primary off each worker before its cordon: worker-node in 55 s, worker-node-2 in 53 s |
+| Postgres | CNPG logged `SwitchingOver` after the cordon of worker-node-2, the worker that held the primary; no failover |
+| stops | `node_maintenance_db_switchover_stop_active` 0, no `FAIL db` line |
+| n8n | outcome A of the [liveness runbook](runbooks/n8n-liveness-proof.md), on a second baseline. The drain of worker-node evicted the first baseline pod at 14:42:28, so the agent took the baseline again for its replacement at 14:45:41, before the Postgres switchover. Readiness probes failed from 14:49:42. The pod was not Ready from 14:49:52 to 14:49:57. It recovered with the same container and 0 restarts. The kubelet restart path stays unproven |
+
+In all four takeovers so far, orchestrator wrote a recovery into `/api/audit-recovery` within 1 s of the takeover's start. The [node-maintenance README](../node-maintenance/README.md#planned-takeovers-in-orchestrators-recovery-list) says how to tell these records from a real failover.
+
+| Recovery start (UTC) | Record | Takeover |
+|---|---|---|
+| 2026-12-11 23:37:23 | `DeadMaster` | run `proof-20261211`, worker-node |
+| 2026-12-11 23:46:19 | `DeadMaster` | run `proof-20261211`, worker-node-2 |
+| 2026-12-13 14:40:58 | `NoWriteableMasterStructureWarning` | run `nm-1797172409`, worker-node |
+| 2026-12-13 14:48:39 | `DeadMaster` | run `nm-1797172409`, worker-node-2 |
+
 ### 2026-12-13 — ast-grep comes from PyPI; CI tool pins wait 3 days
 
 On 2026-12-12 ast-grep re-tagged 0.51.4 and replaced its GitHub release zip, after Renovate PR #1760 had pinned the first zip's digest. After #1760 merged, `shell lint` failed its checksum on `main` and on every PR.
