@@ -18,6 +18,22 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-13 — Percy uses the Executor MCP gateway
+
+Percy's Worker (`slack-agent`) reaches Executor through the Workers VPC Service `executor` and calls Exa only through the `percy` connection. Percy's PR #38, in its own repo, holds the Worker change. This repo's part is the docs merge `ae7e1605` (#1770).
+
+| Item | State |
+|---|---|
+| Cloudflare | Percy's deploy token has Connectivity Directory: Bind. The Worker has one VPC binding, `MCP_GATEWAY` -> `executor` |
+| Sign-in | the owner approved Percy's device sign-in as `PercyBot` at 16:43 UTC. The Worker renews the token. A search at 17:44 logged a renewal |
+| Check: searches | four Slack searches each call `tools.exa.web_search_exa` through the gateway |
+| Check: Activity | on 2026-12-13, Executor's Activity page lists only `web_search_exa` calls by `PercyBot` |
+| Check: tool surface | the gateway's search finds no `feedback` or `apps` tool |
+| Check: binding | the README's binding check prints `-> executor` |
+| Removed | Percy's own Exa key: the Worker secret `EXA_API_KEY`, and the key itself at Exa. Only Percy held it |
+| Open: renewal | from 2027-01-12, a weekly check that the sign-in still renews past its first 30 days |
+| Open: drill | the rebuild drill on an isolated instance |
+
 ### 2026-12-13 — the first phase 2 run with the database steps on passed
 
 At the operator's request, an agent started run `nm-1797172409` with `trigger-reboot.sh` at 14:32 UTC and watched it until phase 2 ended at 15:03. phase 2 ended with `Result=success` and `failed=0` on every host. The operator accepted the run on 2026-12-13, and the switch `db_switchover_phase2` stays `true`.
