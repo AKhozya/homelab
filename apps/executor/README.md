@@ -64,7 +64,7 @@ A connection sets the apps and tools one account's clients can use.
 | Connection | Account | Apps and tools | Clients |
 | --- | --- | --- | --- |
 | `mac` | the owner | `exa`: all tools. `Executor` app off | Claude Code and Codex on the Mac |
-| `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `Executor` app off | Percy's Worker (not wired yet) |
+| `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `Executor` app off | Percy's Worker, through the VPC Service, since 2026-12-13 |
 
 A new connection allows all tools of each app. For a bot, select **Specific tools**. `percy` leaves out `agent_run` and `agent_run_status`: an agent run is open-ended research billed per run (owner's decision, 2026-12-12).
 
@@ -143,7 +143,7 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    ```
 
    Expected: `PASS`. The script revokes its grant at the end.
-4. Give the bot's service the URL `https://executor.h0melab.work/mcp?connection=<UUID>&elicitation_mode=automatic`, or the VPC Service path below. Percy's own plan does its production grant.
+4. Give the bot's service the URL `https://executor.h0melab.work/mcp?connection=<UUID>&elicitation_mode=automatic`, or the VPC Service path below. For Percy, select **Gateway → Connect** in Percy's web UI, then approve the grant as `PercyBot`.
 
 ## VPC Service
 
@@ -188,7 +188,7 @@ for w in $WORKERS; do
   for v in $vs; do
     out=$(set -o pipefail; npx wrangler@4.173.1 versions view "$v" --name "$w" --json 2>/dev/null |
       jq -r --arg w "$w" --arg sid "$SID" '[.resources.bindings[] | select(.type | test("vpc"))]
-        | "\($w): \(length) VPC binding(s) \(map(.type + " " + .name + (if (tostring | contains($sid)) then " -> executor" else " -> OTHER" end)))"') &&
+        | "\($w): \(length) VPC binding(s) \(map(.type + " " + .name + (if .service_id == $sid then " -> executor" else " -> OTHER" end)))"') &&
       [ -n "$out" ] && echo "$out" || echo "$w: FAIL, version $v not read"
   done
 done
@@ -197,19 +197,22 @@ done
 | Run | Result |
 | --- | --- |
 | 2026-12-12 | two Workers, Percy's and one unrelated to the homelab; each printed `0 VPC binding(s)`. The dashboard's Bindings pages agreed |
+| 2026-12-13 | `slack-agent: 1 VPC binding(s) ["vpc_service MCP_GATEWAY -> executor"]`; the other Worker printed `0 VPC binding(s)` |
 | a name with no Worker | prints `FAIL, deployment not read` |
 | a version ID that does not exist | prints `FAIL, version <ID> not read` |
 | `vpc service list` exits non-zero, or `SID` is empty | prints `FAIL, executor service ID not read` |
 | the classifier on hand-made bindings: one holding the service ID, one holding another ID | `-> executor`, then `-> OTHER` |
+| a hand-made `vpc_networks` binding whose `tunnel_id` holds the service ID (2026-12-13) | `-> OTHER` |
 
-No VPC binding existed on 2026-12-12, so two parts of the loop are untested against real output. Percy's binding to the `executor` VPC Service will be the first. The loop must print `-> executor` for that binding.
+On 2026-12-13, `versions view --json` showed Percy's binding with these fields:
 
-| Untested part | What the loop does | How to verify it |
-| --- | --- | --- |
-| the type string of a VPC binding | matches any type that contains `vpc` | read the type that Percy's binding prints |
-| the field that holds the service ID | searches the whole binding, so an ID in an unrelated field also matches | find the field in Percy's binding with `versions view --json` |
+| Field | Value |
+| --- | --- |
+| `type` | `vpc_service` |
+| `name` | `MCP_GATEWAY` |
+| `service_id` | the `executor` service ID |
 
-If the field is still unknown, treat `-> executor` as provisional and confirm the binding's destination on the Worker's Settings → Bindings page in the dashboard.
+The loop compares only `service_id`. If it searched the whole binding, the ID in an unrelated field, such as a `vpc_networks` binding's `tunnel_id`, would also print `-> executor`.
 
 The cloudflared egress policy limits what any VPC Service on the tunnel can reach. Traffic through a VPC Service skips Cloudflare Access.
 
