@@ -65,7 +65,7 @@ Operator sessions from the Mac use a different key and are unrestricted.
 - **Every ingress = NetworkPolicy.** Dual access (internal + Cloudflare Tunnel) = 2 ingress rules.
 - **NetworkPolicy ports**: container port, not service port.
 - **SOPS = truth** for secrets + Cloudflare tunnel config.
-- **Kyverno enforce resource limits** all containers (init included), PSS, NetworkPolicy, image-pin.
+- **Kyverno enforces resource limits** all containers (init included), PSS, at least one NetworkPolicy in the namespace of a matched workload (not that it admits the Ingress), image-pin.
 - **`readOnlyRootFilesystem`** needs `/tmp` emptyDir volume.
 - **CI validation — two required checks: `gitleaks secret scan` and `ci-ok`.** [`.github/workflows/README.md`](.github/workflows/README.md) lists the workflows, the jobs that `ci-ok` covers and the `main` ruleset. Nobody, the owner included, can push to `main` directly. A PR needs no approval, so an agent merges its own PR once both checks succeed. `validate.yaml` has no path filter, because a required check must always report. Across the 35 successful runs measured 2026-10-02, it took p50 28s and max 69s. `/gitops-workflow` step 3c says when to watch the merge commit's own run on `main`.
 
