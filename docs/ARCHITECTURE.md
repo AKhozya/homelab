@@ -173,7 +173,7 @@ service's host and port with no Access check. These controls still apply:
 
 The VPC Service lives in the Cloudflare account, not in SOPS.
 Section 4 of `docs/superpowers/specs/2026-12-11-executor-mcp-gateway-design.md` sets who owns the
-one planned service, `executor`, and how the monthly review checks it for drift.
+one service, `executor`, and how the monthly review checks it for drift.
 
 ---
 
