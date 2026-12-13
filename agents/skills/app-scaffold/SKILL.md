@@ -52,7 +52,15 @@ Canonical example: `apps/mealie/` (Postgres through PgBouncer, OIDC, Cloudflare 
 
 ## NetworkPolicy invariants
 
-- **Every ingress requires NetworkPolicy**. Kyverno enforces.
+- **Every Ingress needs a NetworkPolicy rule that admits it**: a `traefik` from-block on the container port, plus a
+  `cloudflare-tunnel` from-block if the app is reachable from outside. No tool checks that rule:
+
+  | Check | What it catches | What it misses |
+  |---|---|---|
+  | Kyverno `require-networkpolicy` | a matched workload create or update in a namespace with no NetworkPolicy | whether any rule admits the Ingress |
+  | `_shared/np-coverage.sh` | in a namespace that already has a NetworkPolicy: a running pod on the pod network that no policy selects, and a policy that selects no pod | whether the selecting policy admits the Ingress |
+  | review against `.claude/review-invariants.md` | a missing or wrong from-block | — |
+
 - **Use container port, not service port** in `ports:` block. Service port mapping doesn't apply to NP.
 - Egress: explicit allow for DB proxies, OIDC (authentik), webhooks. DNS comes from the shared `apps/components/allow-dns-egress` component in the app's kustomization, not a per-app DNS block (`.claude/review-invariants.md`).
 - See `/networkpolicy-helper` for templates.
