@@ -7,6 +7,8 @@ description: Use after a PR merges (including squash merges) or when asked to cl
 
 One script: `~/.agents/skills/_shared/worktree-cleanup.sh` (run `--help` for usage).
 
+To push or delete a throwaway branch, such as a probe, read [reference-throwaway-branches.md](reference-throwaway-branches.md).
+
 ```bash
 # post-task: remove the worktree you just merged
 ~/.agents/skills/_shared/worktree-cleanup.sh --repo <repo> --apply <worktree-path>

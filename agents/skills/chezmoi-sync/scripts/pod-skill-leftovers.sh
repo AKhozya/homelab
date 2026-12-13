@@ -597,8 +597,9 @@ p_main() {
 
 pod_script() {
   local -a names
-  mapfile -t names < <(compgen -A function p_)
-  declare -f "${names[@]}"
+  # The caller's || turns off set -e in here, so every step checks its own status.
+  mapfile -t names < <(compgen -A function p_) || return 1
+  declare -f "${names[@]}" || return 1
   printf 'p_main\n'
 }
 
@@ -609,7 +610,9 @@ mac_run() { # mac_run <command...>: sends the pod script to the command's stdin
   MAC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/pod-skill-leftovers.XXXXXX")" || die "cannot make a temp folder"
   # Under set -e, a failed rm in the trap would replace the script's exit status.
   trap 'rm -rf "$MAC_TMP" || true' EXIT
-  pod_script >"$MAC_TMP/script"
+  # If the write fails under set -e, the script exits 1, which the review reads as a finished
+  # check with findings.
+  { pod_script >"$MAC_TMP/script"; } 2>/dev/null || die "cannot write the pod script"
   "$@" <"$MAC_TMP/script" >"$MAC_TMP/out" 2>"$MAC_TMP/err" || rc=$?
   # Command substitution drops NUL bytes, so `RES<NUL>ULT 0` would read as `RESULT 0`. The
   # check rejects any NUL before it reads the file into a variable.

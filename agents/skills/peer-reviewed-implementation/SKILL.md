@@ -100,6 +100,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      to the user.
    - Severity decides whether you may commit. The round count decides when to
      escalate. The round table is in `~/.codex/AGENTS.md`, heading "Round table".
+     Read [reference-round-table.md](reference-round-table.md) to count rounds
+     or scope a re-review.
 
      Document any accepted residual risk.
 

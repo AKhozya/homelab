@@ -78,7 +78,7 @@ fixture_fail() {
 # --- stubs -------------------------------------------------------------------------------
 
 mkdir -p "$ROOT/stub-kubectl" "$ROOT/stub-chezmoi" "$ROOT/stub-git" "$ROOT/stub-rm" "$ROOT/stub-find" \
-  "$ROOT/stub-cat" "$ROOT/stub-bash" "$ROOT/stub-wc" "$ROOT/stub-wait"
+  "$ROOT/stub-cat" "$ROOT/stub-bash" "$ROOT/stub-wc" "$ROOT/stub-wait" "$ROOT/stub-mktemp"
 # A probe is an exec of a bare `bash -s`: --wait reads the pod's HEAD with it. After the raw line of
 # each exec, the stub logs `probe` or `full`, so `events` can order them. Fixture commands write
 # to $KSTUB_LOG.fixture, so their output never reaches the probe's answer.
@@ -376,11 +376,12 @@ c="$(cat "$KSTUB_CLOCK")" || exit 98
 printf '%s\n' "$((c + $1))" >"$KSTUB_CLOCK"
 STUB
 
-# KSTUB_MKTEMP_BLOCK=1 puts a folder at probe.sh in the new folder, so the probe's write fails.
+# KSTUB_MKTEMP_BLOCK=<name> puts a folder at <name> in the new folder, so a write to that file
+# fails. stub-mktemp holds only this stub, for runs that need none of the other stub-wait stubs.
 cat >"$ROOT/stub-wait/mktemp" <<'STUB'
 #!/usr/bin/env bash
 d="$("$REAL_MKTEMP" "$@")" || exit 1
-if [[ "${KSTUB_MKTEMP_BLOCK:-}" == 1 ]]; then mkdir "$d/probe.sh" || exit 98; fi
+if [[ -n "${KSTUB_MKTEMP_BLOCK:-}" ]]; then mkdir "$d/$KSTUB_MKTEMP_BLOCK" || exit 98; fi
 printf '%s\n' "$d"
 STUB
 
@@ -397,6 +398,7 @@ printf '#!/usr/bin/env bash\nexit 1\n' >"$ROOT/stub-rm/rm"
 chmod +x "$ROOT/stub-kubectl/kubectl" "$ROOT/stub-chezmoi/chezmoi" "$ROOT/stub-git/git" "$ROOT/stub-rm/rm" \
   "$ROOT/stub-find/find" "$ROOT/stub-cat/cat" "$ROOT/stub-bash/bash" "$ROOT/stub-wc/wc" \
   "$ROOT/stub-wait/perl" "$ROOT/stub-wait/sleep" "$ROOT/stub-wait/date" "$ROOT/stub-wait/mktemp"
+ln -s "$ROOT/stub-wait/mktemp" "$ROOT/stub-mktemp/mktemp"
 
 # The response of `kubectl get pods -n claude-telegram -l app=claude-telegram -o json` on
 # 2026-12-05, with only the fields the pod selector reads plus apiVersion, kind, name and labels.
@@ -1810,6 +1812,15 @@ c_pod_read_prefix_fails() {
   check "stderr is exactly the read diagnostic" err_is 'check failed: cannot read the response from the pod'
 }
 
+c_mac_script_write_fails() {
+  new_case remote
+  run_remote PATH="$ROOT/stub-mktemp:$ROOT/stub-kubectl:$PATH" KSTUB_MKTEMP_BLOCK=script
+  check "exit 2" rc_is 2
+  check "empty stdout" out_empty
+  check "stderr is exactly the write diagnostic" err_is 'check failed: cannot write the pod script'
+  check "no exec" no_exec
+}
+
 run_remote_closed() { # run_remote_closed out|err [VAR=value...]: run_remote with that stream closed
   local which="$1"
   shift
@@ -2368,7 +2379,7 @@ c_wait_cleanup_fails_match() {
 
 c_wait_probe_write_fails() {
   new_case remote
-  wait_run KSTUB_MKTEMP_BLOCK=1
+  wait_run KSTUB_MKTEMP_BLOCK=probe.sh
   check "exit 2" rc_is 2
   check "the probe diagnostic" err_is "$PROBE_ERR"
   check "only the fetch" events_is fetch
@@ -2436,7 +2447,7 @@ CASES=(
   template_link_marker live_target_final_newline live_base_final_newline committed_folder_final_newline
   link_to_home link_to_home_absolute linked_root_ignored home_name_final_newline source_name_final_newline
   old_bash sources_unreadable targets_unreadable unmanaged_unreadable managed_unreadable entries_unreadable
-  local_uses_checked_bash pod_read_prefix_fails pod_print_fails pod_err_print_fails pod_containers_ready_only
+  local_uses_checked_bash pod_read_prefix_fails mac_script_write_fails pod_print_fails pod_err_print_fails pod_containers_ready_only
   usage_stderr_closed sources_folder targets_folder unmanaged_folder managed_folder entries_folder
   sources_unfinished targets_unfinished old_bash_stderr_closed pod_reader_gone old_bash_stderr_broken
   usage_stderr_broken die_stderr_broken targets_stray_nul wc_count_then_fails wc_hex_count
