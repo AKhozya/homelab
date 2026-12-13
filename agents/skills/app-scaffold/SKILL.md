@@ -1,6 +1,6 @@
 ---
 name: app-scaffold
-description: Use when adding or editing an app in the homelab K3s cluster. Provides conventions and the 2-commit bootstrap checklist (DB role + app), ingress middlewares, NetworkPolicy, SOPS, Kyverno, dual-ingress (internal + Cloudflare Tunnel), image pinning, and OIDC.
+description: Use when adding or editing an app in the homelab K3s cluster. Provides conventions, the bootstrap order for a new namespace, the files outside apps/<app>/ that a new app must update, pod-spec defaults, ingress middlewares, NetworkPolicy, SOPS, Kyverno, dual-ingress (internal + Cloudflare Tunnel), image pinning, and OIDC.
 user-invocable: false
 ---
 
@@ -27,8 +27,9 @@ apps/<app>/                   # all manifests in ONE flat dir (single-env; F-13 
 ├── certificate.yaml          # cert-manager → <app>-tls-secret
 ├── <secret>.yaml             # SOPS-encrypted
 └── *-provision-job.yaml      # one-shot jobs (ttlSecondsAfterFinished + force annotation)
-# DB role secret: infrastructure/configs/databases/postgres/<app>-db-user.yaml (SOPS)
 ```
+
+Canonical example: `apps/mealie/` (Postgres through PgBouncer, OIDC, Cloudflare Tunnel, a provisioning Job). For the rollout order of a new app, read the executor commits `aa315360` → `16ecf429` → `b535e5f7` → `53e3bdc9` (§ Bootstrap order).
 
 ## Ingress conventions
 
@@ -59,11 +60,44 @@ apps/<app>/                   # all manifests in ONE flat dir (single-env; F-13 
 ## Secrets
 
 - **SOPS-encrypted only**. No plain Secrets in repo.
-- DB password Secret labels:
-  - Postgres: `cnpg.io/cluster: main-postgres` + `cnpg.io/reload: "true"`
-  - MySQL: no Percona `User` CR exists. Create the user by hand with SQL (`CREATE USER` + `GRANT`) through `db-operations/scripts/mysql-exec.sh <db> -`, with the SQL on stdin so the password stays out of argv. Add its `CREATE USER` line, with a placeholder password, to `docs/disaster-recovery/mysql-create-dbs.sql`.
-- DB role NOT auto-created from labeled Secret. Add to `infrastructure/configs/databases/postgres/cluster.yaml` `managed.roles[]`. (Why/error 42704: memory `gotchas.md` "CNPG roles must be in cluster.yaml managed.roles".)
-- **DB username = app name** (invariant).
+- Postgres app user, all under `infrastructure/configs/databases/postgres/` (copy the mealie files):
+
+  | File | Content |
+  |---|---|
+  | `<app>-db-user.yaml` | SOPS Secret `<app>-db-user` in `databases`, type `kubernetes.io/basic-auth` (`username`, `password`), label `cnpg.io/reload: "true"`, annotation `cnpg.io/cluster: main-postgres` |
+  | `cluster.yaml` | a `managed.roles[]` entry (`ensure: present`, `login: true`, `passwordSecret.name: <app>-db-user`). The labelled Secret alone creates no role (error 42704: memory `gotchas.md` "CNPG roles must be in cluster.yaml managed.roles") |
+  | `<app>-database.yaml` | a CNPG `Database` CR (`cluster.name: main-postgres`, `name` and `owner` = the role) |
+  | `kustomization.yaml` | both new files |
+
+- MySQL: no Percona `User` CR exists. Create the user by hand with SQL (`CREATE USER` + `GRANT`) through `db-operations/scripts/mysql-exec.sh <db> -`, with the SQL on stdin so the password stays out of argv. Add its `CREATE DATABASE`, `CREATE USER` (with a placeholder password) and `GRANT` lines to `docs/disaster-recovery/mysql-create-dbs.sql`, so a rebuild recreates all three.
+- **DB username = app name** for a new app. Existing exceptions:
+
+  | App | Exception |
+  |---|---|
+  | paperless-ngx | Postgres role `paperless` |
+  | linkwarden | role `linkwarden`, but its Secret is `linkwarden-db-app-user` |
+  | home-assistant | MySQL user `homeassistant` |
+  | uptime-kuma | MySQL user `uptimekuma` |
+
+## Pod spec defaults
+
+Copy them from `apps/mealie/deployment.yaml`. Kyverno rows are Deny ValidatingPolicies in `infrastructure/configs/kyverno-policies/`; CI rows are gates of `scripts/ci/check-manifest-conventions.sh`.
+
+| Field | Value | Enforced by |
+|---|---|---|
+| pod label `app` (also the selector) | `<app>` | Kyverno `require-labels` (accepts `app` or `app.kubernetes.io/name`) |
+| `serviceAccountName` | the app's own ServiceAccount | Kyverno `require-non-default-serviceaccount` (Deployments, StatefulSets, DaemonSets) |
+| `automountServiceAccountToken` | `false`; `true` only if the app calls the API server (homepage, claude-telegram) | convention: every app Deployment sets it |
+| `priorityClassName` | `homelab-standard`; `homelab-critical` is for infrastructure (blocky) | convention |
+| `revisionHistoryLimit` | `2` | CI `deployment-revision-history` |
+| pod `securityContext` | `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault` | Kyverno `require-non-root`, `require-seccomp-runtimedefault` |
+| each container's `securityContext`, init included | `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `readOnlyRootFilesystem: true` | Kyverno `disallow-privilege-escalation`, `require-drop-all-capabilities`, `require-readonly-rootfs` |
+
+**Jobs.** A Job sets `ttlSecondsAfterFinished` and the annotation `kustomize.toolkit.fluxcd.io/force: enabled` (CI `job-ttl-and-force`). Its pod template carries its own `app` label, such as `app: mealie-user-provision`. If neither `app` nor `app.kubernetes.io/name` has a non-empty value, `require-labels` denies the pod in an app namespace, a Job's pod included.
+
+**Job egress.** If the app's NetworkPolicy selects `app: <app>`, it does not select the Job's pods. The `allow-dns-egress` component also skips Job pods. If a Job needs restricted egress, give it its own egress NetworkPolicy. Select the pods by `batch.kubernetes.io/job-name: <job>`, and allow DNS plus every destination the Job reaches, such as the app's container port or Postgres. `.claude/review-invariants.md` lists which Jobs have one. It also lists the two Jobs left without one on purpose (`mealie-user-provision`, `uptime-kuma-setup`), because they install packages from the internet when they run.
+
+**Kyverno exceptions.** If an image cannot run as non-root or with a read-only root filesystem, add the namespace to the policy's `matchConditions` exclude list (`require-non-root-vp.yaml`, `require-readonly-rootfs-vp.yaml`). That removes the guard for the whole namespace, so first try the image's rootless variant or an `emptyDir` for each written path. Read `.claude/review-invariants.md` § securityContext / PSS first.
 
 ## Resource limits (Kyverno enforces)
 
@@ -87,12 +121,52 @@ Apps with cold-start >30s (Django+migrations, Rails+migrations, Spring Boot, Aut
 
 App integrates SSO via authentik OIDC provider → `reference-app-patterns.md` § OIDC/SSO. Covers provider/application/group binding, `OIDC_ISSUER` shape, confidential vs PKCE clients, the redirect_uri-must-match-real-host footgun (F-43, `_shared/oidc-verify.sh`), and the HACS-style init-container release-zip install (Home Assistant `oidc-auth-install`).
 
-## Bootstrap paradox (new namespace)
+## Bootstrap order (new namespace)
 
-Adding new app with namespace + ResourceQuota in `resource-governance` causes circular dep (apps → infra-configs → ns missing). **2-commit pattern**:
+The `apps` Kustomization owns `apps/<app>/namespace.yaml` and depends on `infrastructure-configs`. Three ordering rules follow. In each row, merge the first column and wait until Flux has reconciled it, then merge the second:
 
-1. **Commit 1**: add app to `apps/kustomization.yaml`. **DEFER** governance entry.
-2. After Flux reconciles `apps` (creates ns), **Commit 2**: add `<newapp>.yaml` to `infrastructure/configs/resource-governance/kustomization.yaml`.
+| Must merge first | Before | Because |
+|---|---|---|
+| namespace, ServiceAccount and NetworkPolicy (`apps/<app>/kustomization.yaml` with only those, plus the entry in `apps/kustomization.yaml`) | the workload | `require-networkpolicy` denies a workload in a namespace with no live NetworkPolicy. Flux dry-runs the whole apply set before it applies any of it, so a NetworkPolicy in the same set does not count |
+| the namespace (the row above) | anything `infrastructure-configs` applies into the app namespace: the `resource-governance` files, a claude-telegram RoleBinding | `infrastructure-configs` fails with `namespaces "<app>" not found` until `apps` creates the namespace, and `apps` waits for `infrastructure-configs` |
+| the DB role, Secret and `Database` CR (§ Secrets) | the workload that connects | the app's first start needs its database |
+
+Executor's rollout followed these rules:
+
+| Commit | Content |
+|---|---|
+| `aa315360` | namespace, ServiceAccount, NetworkPolicy without ingress |
+| `16ecf429` | Secret, PVC, Deployment, Service |
+| `b535e5f7` | resource governance, the restore pre-create |
+| `53e3bdc9` | Ingress, Certificate, Traefik, tunnel and Uptime Kuma paths |
+
+Executor opened its ingress last only because of its owner guard (`apps/executor/README.md`). A normal app may ship the Ingress with the workload.
+
+## Files outside `apps/<app>/`
+
+Find the existing entries by searching for `mealie` (or another app with the same needs) in each file.
+
+| If the app | File | Change |
+|---|---|---|
+| always | `apps/kustomization.yaml` | add `<app>` |
+| always | `infrastructure/configs/resource-governance/<tier>-tier/<app>.yaml` + the tier list in its `kustomization.yaml` | a LimitRange and a ResourceQuota for the namespace (copy `small-tier/mealie.yaml`). Bootstrap order applies |
+| has an Ingress | `infrastructure/controllers/traefik/networkpolicy.yaml` | an egress rule to the app namespace on the container port |
+| has an Uptime Kuma monitor | `apps/uptime-kuma/networkpolicy.yaml` | the container port in the "App probes" egress list, if it is not there yet. Create the monitor itself in the Uptime Kuma UI: MySQL holds monitors, not git |
+| is reachable through Cloudflare (a public hostname or a Workers VPC Service) | `infrastructure/configs/cloudflare/networkpolicy.yaml` | an egress rule to the app namespace on the container port |
+| is reachable through WARP at a LoadBalancer IP | `infrastructure/configs/cloudflare/networkpolicy.yaml` | two egress rules on the container ports: an `ipBlock` for the LoadBalancer IP and a namespace selector for the pod. Copy the rustdesk rules |
+| has a public hostname | `infrastructure/configs/cloudflare/cloudflared-config-secret.yaml` (SOPS) | a hostname row. A VPC-only app such as executor has none: its VPC Service lives in the Cloudflare account |
+| uses Postgres | `infrastructure/configs/databases/postgres/` | § Secrets. The Postgres NetworkPolicy already admits every namespace of the `apps` Kustomization |
+| uses MySQL or Redis | `infrastructure/configs/databases/mysql/networkpolicy.yaml`, `infrastructure/configs/databases/redis-ha/networkpolicy.yaml` | the namespace in the `from` list of the port it uses (Redis has one list for 6379 and one for 26379) |
+| has a PVC | `infrastructure/configs/backup/pvc-backup-cronjob.yaml` `CRITICAL_PVCS`, and `PVC_EXPECTED` in `infrastructure/configs/backup-replication/cronjob.yaml` | if the PVC holds state to keep, add it to `CRITICAL_PVCS` and set `PVC_EXPECTED` to the new entry count. pvc-backup reads `/mnt/k8s-storage` on worker-node, so the PV must live there. If it needs no backup, add it to the "Excluded by design" comment with the reason |
+| has a Secret that the restore must apply before Flux runs | `.backup/secrets-backup.sh`, `.backup/secrets-restore.sh` | a backup and a restore line for each such Secret. The restore creates the namespace before it applies them |
+| has no Secret in `secrets-restore.sh`, for example because Flux applies all its application Secrets from SOPS (rustdesk, executor) | `.backup/secrets-restore.sh`, `docs/disaster-recovery/README.md` | the namespace in the pre-create list and in the README's list of pre-created namespaces, so `infrastructure-configs` can apply into it on a bare cluster (`b535e5f7`) |
+| uses the shared Telegram bot token | `scripts/rotate-token.sh` | the Secret file and key in the `pairs` list, so a token rotation updates it too |
+| needs a Kyverno exception | `infrastructure/configs/kyverno-policies/` | § Pod spec defaults |
+| always | `infrastructure/configs/claude-telegram-rbac/rolebindings.yaml` | a row in the bound or the "NOT bound" table of the header comment; a RoleBinding only if bound. Read the header's rule before you bind |
+| should show on the dashboard | `apps/homepage/configmap.yaml` | a tile (`namespace`, `app`, `podSelector`) |
+| always | `README.md`, `AGENTS.md`, `docs/HOMELAB_ANALYSIS.md` | the app count. Find each site with `rg -n -e '\b<count>\b.{0,20}apps' -e 'apps-<count>' --glob '!agents/**' .`, where `<count>` is the number of entries in `apps/kustomization.yaml` before the change |
+| always | `README.md`, `docs/subsystems/apps.md`, `docs/HOMELAB_HISTORY.md` | a row in each app table, and a history entry |
+| has Secrets, SSO, external access, a database or a backup | `docs/SECRETS_ROTATION.md`, `docs/SECURITY.md`, `docs/subsystems/{networking,databases,backup-restore}.md` | the rows for that feature |
 
 ## Checklist before commit
 
@@ -104,9 +178,11 @@ Adding new app with namespace + ResourceQuota in `resource-governance` causes ci
 - [ ] Ingress middlewares + rate limit
 - [ ] Dual ingress if Cloudflare Tunnel access
 - [ ] Secrets SOPS-encrypted
-- [ ] DB role in cluster.yaml `managed.roles` (if Postgres user)
+- [ ] Pod spec defaults set; each Job has `ttlSecondsAfterFinished` and the force annotation
+- [ ] Postgres: role in cluster.yaml `managed.roles`, `<app>-db-user` Secret, `Database` CR, both files in the postgres kustomization
+- [ ] Each applicable row of § Files outside `apps/<app>/` done
 - [ ] `kubectl apply -f <file> --dry-run=server` clean
-- [ ] 2-commit if new namespace + governance
+- [ ] New namespace: merges split by § Bootstrap order
 - [ ] Update `docs/HOMELAB_ANALYSIS.md` post-merge
 
 ## App gotchas (driver-specific)
