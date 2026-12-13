@@ -18,6 +18,21 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-13 — the Executor rebuild drill passes
+
+A throwaway Executor on Rancher Desktop passed the quarterly drill in the `backup-restore-drill` skill. The drill built it from `main` at `54b193a8` (beta.84) and followed only `apps/executor/drill/README.md` and `apps/executor/README.md`. The instance ran from about 22:45 to 22:47 UTC. The drill changed nothing in production. The person who runs the homelab took no step in it.
+
+| Item | Result |
+|---|---|
+| Owner setup | `self-host/setup` 200, the pod turned Ready, and the owner's sign-in returned a session |
+| NetworkPolicy | the probe from `default` was refused; with the allow rule, the control returned `{"status":"ok"}` |
+| Guard on | the new pod turned Ready with `ALLOW_NO_OWNER=false`, `owner-guard` logged nothing, and the owner still signed in |
+| State | the Exa app deployed from Git with `deploy-app.mjs`, the Exa key from 1Password, groups `owners` and `bots`, Exa shared with both, and a bot account made through an invitation |
+| Connections | `mac` and the bot's connection, each created with a fresh UUID as its `id` |
+| Check | `check-connection.mjs` on the bot's connection printed `PASS`. Refresh-token revoke 200, access-token revoke 400, as on 2026-12-12 |
+| Torn down | the drill's token deleted (then 401), then the namespace |
+| Gaps fixed | `drill/README.md` gains the API calls for the dashboard-only steps (token, invitation, groups) and a corrected port-forward note. Rebuild step 9 now says that a UUID works as the ID |
+
 ### 2026-12-13 — Percy uses the Executor MCP gateway
 
 Percy's Worker (`slack-agent`) reaches Executor through the Workers VPC Service `executor` and calls Exa only through the `percy` connection. Percy's PR #38, in its own repo, holds the Worker change. This repo's part is the docs merge `ae7e1605` (#1770).

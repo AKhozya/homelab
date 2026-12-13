@@ -55,7 +55,7 @@ Follow `docs/disaster-recovery/README.md` § Full Recovery on **spare cluster/ha
 Executor's volume has no backup: the recovery is a rebuild from Git, `apps/executor/README.md` and 1Password. Each quarter, rebuild an isolated instance on Rancher Desktop from a fresh checkout of `main`, with no scratchpad file:
 
 1. Bring up an empty instance and set up its owner with `apps/executor/drill/README.md` (this covers rebuild steps 4–6).
-2. Run rebuild steps 8 and 9 of `apps/executor/README.md` against the drill, with a throwaway bot account and the drill's own Exa app. Never touch production in this drill. Skip step 10's Mac sign-ins and searches: the Mac clients point at production. Create the bot's connection through the API with a fresh UUID as its `id` (`uuidgen | tr A-Z a-z`), and pass that UUID to `check-connection.mjs --connection` in step 3. A `PASS` confirms that Executor accepts the supplied UUID in the connection URL.
+2. Run rebuild steps 8 and 9 of `apps/executor/README.md` against the drill, with a throwaway bot account and the drill's own Exa app. Never touch production in this drill. The dashboard refuses a browser on `localhost`, so use the calls in "Recreate the state by API" in `apps/executor/drill/README.md`. Skip step 10's Mac sign-ins and searches: the Mac clients point at production. Create the bot's connection through the API with a fresh UUID as its `id` (`uuidgen | tr A-Z a-z`), and pass that UUID to `check-connection.mjs --connection` in step 3. A `PASS` confirms that Executor accepts the supplied UUID in the connection URL.
 
    | Production step uses | The drill uses |
    |---|---|

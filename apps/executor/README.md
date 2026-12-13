@@ -108,7 +108,7 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
 
 ## Deploy an app from Git
 
-1. In the dashboard, at `/account/tokens`, create a personal access token with the organization scope. "Full account" is not needed.
+1. In the dashboard, at `/account/tokens`, create a personal access token with the organization scope. "Full account" is not needed. If you cannot use a browser, use the token call in [`drill/README.md`](drill/README.md), "Recreate the state by API", with `https://executor.h0melab.work` in place of `localhost:14400`. These calls have run only against the drill.
 2. Read the organization ID: `GET /api/context` with the token returns it as `organization`.
 3. Deploy. Run it from the repo root, with the token in `EXECUTOR_TOKEN`:
 
@@ -275,5 +275,5 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    | `mac` | the owner | `{"kind":"all"}` |
    | `percy` | `PercyBot` | `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}` |
 
-   The drill created connections this way with the IDs `wide` and `scoped`; a UUID as the ID has not been tried.
+   The drill on 2026-12-13 created both connections this way, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID.
 10. Sign each client in again (Add a Mac client), and run one Exa search from each Mac client. Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
