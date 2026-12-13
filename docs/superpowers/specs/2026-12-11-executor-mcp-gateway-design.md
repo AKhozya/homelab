@@ -78,7 +78,7 @@ The first plan is done when:
 | Item | Decision |
 | --- | --- |
 | Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84` |
-| Why beta.84 | Latest is beta.87. Upstream issue #2666 (per-app tools fail in Claude Code) is open on .87. beta.84 has no per-app tool mode, so the bug cannot occur; .85–.87 notes list only small fixes |
+| Why beta.84 | On 2026-12-11 the latest release was beta.87. Upstream issue #2666 (per-app tools fail in Claude Code) affects beta.87, and by the owner's check on 2026-12-12 also beta.88 and beta.89. beta.84 has no per-app tool mode, so the bug cannot occur; .85–.87 notes list only small fixes |
 | Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod copy first (section 7). beta.84 and HEAD are both distroless with `dash` as `/bin/sh` (2026-12-12); if a new image has no `/bin/sh`, the guard needs its own small pinned image |
 | Namespace | `executor`, files in `apps/executor/` per `app-scaffold` |
 | Replicas | 1, strategy `Recreate` (Executor holds a lock file in `/app/data`) |
