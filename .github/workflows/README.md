@@ -43,13 +43,15 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | in YAML outside `agents/`, `node-maintenance/ansible/` and `.github/workflows/`: `sh -c` and `bash -c` scripts in command/args lists, ConfigMap `.sh` and `.bash` keys, steps of composite actions under `.github/actions/` | yes | yes |
 | ansible `shell:` tasks, extensionless scripts, objects a Helm chart renders | no | no |
 
-The `env` block of `validate.yaml` pins each downloaded tool to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. Renovate PR #1682 (kubeconform v0.6.7 to v0.8.0) rewrote both lines, and CI passed with the new digest. If a digest is wrong, the install step fails.
+The `env` block of `validate.yaml` pins each tool that CI downloads from a GitHub release to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. Renovate PR #1682 (kubeconform v0.6.7 to v0.8.0) rewrote both lines, and CI passed with the new digest. If a digest is wrong, the install step fails.
+
+A GitHub release asset can be replaced under the same tag, and its old digest then fails every run. On 2026-12-12 ast-grep re-tagged 0.51.4 and rebuilt its zip after Renovate PR #1760 had pinned the first one. So ast-grep comes from PyPI, which never lets a published file be replaced. Renovate also waits 3 days after a release before it proposes any pin under `.github/` or in `.pre-commit-config.yaml`. The VictoriaMetrics group waits 3 days too, because `VMUTILS_VERSION` in `validate.yaml` must move in the same PR as the images.
 
 | Tool | Pin | Renovate |
 |---|---|---|
 | yq, kubeconform, shellcheck | `YQ_VERSION`, `KUBECONFORM_VERSION`, `SHELLCHECK_VERSION` | version and digest, one PR per tool |
 | actionlint | `ACTIONLINT_VERSION` and the `.pre-commit-config.yaml` hook | version and digest; one PR moves both pins |
-| ast-grep | `AST_GREP_VERSION` (its tags carry no `v`) | version and digest, one PR per release; 23 releases in the 12 months to 2026-12-04 |
+| ast-grep | `.github/ci/ast-grep-requirements.txt`: the PyPI package `ast-grep-cli` with the hash of every file of that version, installed with `pip install --require-hashes` | the `pip_requirements` manager rewrites the version and the hashes, one PR per release; 23 releases in the 12 months to 2026-12-04 |
 | yamllint | the `pip install` line (no digest) and the `.pre-commit-config.yaml` hook | one PR moves both |
 | vmalert-tool | `VMUTILS_VERSION` (the `vmutils-linux-amd64` archive) | version and digest, in one PR with the VictoriaMetrics images. Docker Hub and GitHub can publish a release at different times. If any image tag differs from `VMUTILS_VERSION`, `alert-rule-tests` fails |
 | kustomize | `KUSTOMIZE_VERSION` | not tracked: it must match the kustomize API that kustomize-controller embeds |

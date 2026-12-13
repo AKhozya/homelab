@@ -18,6 +18,16 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-13 — ast-grep comes from PyPI; CI tool pins wait 3 days
+
+On 2026-12-12 ast-grep re-tagged 0.51.4 and replaced its GitHub release zip, after Renovate PR #1760 had pinned the first zip's digest. After #1760 merged, `shell lint` failed its checksum on `main` and on every PR.
+
+| Change | Why |
+|---|---|
+| CI installs `ast-grep-cli` from `.github/ci/ast-grep-requirements.txt` with `pip install --require-hashes` | PyPI never lets a published file be replaced, so a re-tag upstream cannot break the pin |
+| Renovate's `minimumReleaseAge` is 3 days for every pin under `.github/` and in `.pre-commit-config.yaml` | upstream gets time to pull or re-tag a bad release before a PR pins it |
+| the VictoriaMetrics group waits 3 days too | `VMUTILS_VERSION` in `validate.yaml` must move in the same PR as the images |
+
 ### 2026-12-12 — phase 2 can move the database primaries before each worker reboot
 
 phase 2 can now call `db-switchover-phase2.sh` at three points per physical worker: `pre`, `post-cordon` and `final` ([README](../node-maintenance/README.md#database-steps-in-phase-2-db-switchover-phase2sh)). The branch merged with the switch `db_switchover_phase2` set to `false`. A separate one-line change turns it on for the first attended run, a manual run that the operator starts.
