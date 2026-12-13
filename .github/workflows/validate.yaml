@@ -34,8 +34,8 @@ env:
   # The SHA-256 of the linux amd64 asset, from the release's checksums file. Renovate does not
   # track kustomize, so bump this digest by hand together with KUSTOMIZE_VERSION.
   KUSTOMIZE_SHA256: 029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d
-  YQ_VERSION: v4.54.3
-  YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+  YQ_VERSION: v4.55.1
+  YQ_SHA256: 6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
   # A commit, not `main`: an upstream push would otherwise change the CRD schemas this
   # job validates against. If a CRD gains fields, update the catalog commit.
   DATREE_CATALOG_SHA: ad3b08c5045129d7bb1eeffd8e61719b2c8dd1e2
