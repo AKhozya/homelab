@@ -1,6 +1,6 @@
 ---
 name: cnpg-full-roll
-description: Full-cluster CNPG (CloudNativePG) instance rolling restart for spec-changes that the operator doesn't treat as a rolling-update trigger. Use when "CNPG pods didn't pick up spec change", "homelab-critical not on Postgres instances after edit", or after editing Cluster.spec for fields the operator-versioned reconciler skips.
+description: 'Use for a full rolling restart of the CNPG (CloudNativePG) Postgres instances after a Cluster.spec change the operator does not roll: "CNPG pods didn''t pick up spec change", "homelab-critical not on Postgres instances after edit".'
 user-invocable: false
 ---
 

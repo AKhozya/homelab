@@ -1,6 +1,6 @@
 ---
 name: cluster-stale-cleanup
-description: Use to find and clean stale K8s resources in homelab — failed/evicted pods, completed Jobs lacking ttlSecondsAfterFinished, zero-replica ReplicaSets beyond revisionHistoryLimit, unbound PVCs, released PVs, stuck Helm releases, orphan ConfigMaps. Outputs scan table + GitOps cleanup recommendations. NEVER raw `kubectl delete` for git-managed objects — patches manifests (ttlSecondsAfterFinished, revisionHistoryLimit) then commits via /gitops-workflow. Released PVs need cleanup outside GitOps. Fix stuck Helm releases in Git.
+description: 'Use to find and clean stale homelab K8s resources: failed/evicted pods, completed Jobs lacking ttlSecondsAfterFinished, zero-replica ReplicaSets beyond revisionHistoryLimit, unbound PVCs, released PVs, stuck Helm releases, orphan ConfigMaps. NEVER raw `kubectl delete` for git-managed objects: patch the manifests and commit via /gitops-workflow. Released PVs need cleanup outside GitOps.'
 ---
 
 # Cluster Stale Cleanup

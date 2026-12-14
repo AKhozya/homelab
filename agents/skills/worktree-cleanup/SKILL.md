@@ -1,6 +1,6 @@
 ---
 name: worktree-cleanup
-description: Use after a PR merges (including squash merges) or when asked to clean up stale git worktrees or local branches. Removes merged or squash-merged clean worktrees and their branches, plus orphan branches whose upstream is gone. Merged means the tip is on origin/HEAD; a squash-merged branch is deleted only if origin/HEAD holds its exact change. Every branch delete goes through branch-drop.sh. With --gh it also lists kept branches whose merged GitHub PR head is their tip, and deletes none of them. Dry-run by default.
+description: Use after a PR merges (squash merges included) or when asked to clean up stale git worktrees or local branches. Removes merged clean worktrees, their branches, and orphan branches whose upstream is gone. If a branch was squash-merged, it goes only if origin/HEAD holds its exact change. Every branch delete goes through branch-drop.sh. --gh also lists kept branches whose merged PR head is their tip and deletes none of them. Dry-run by default.
 ---
 
 # Worktree cleanup

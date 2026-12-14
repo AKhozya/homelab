@@ -1,7 +1,7 @@
 ---
 name: secrets-rotation
 description: >-
-  Use to rotate homelab database passwords (MySQL/Percona, PostgreSQL/CNPG, Redis ACL users, CouchDB admin), the Authentik secret key and OIDC client secrets — after a leak/compromise, on the SECRETS_ROTATION.md schedule (the 180-day batch), or when the user says "rotate the <app> db password". Covers SOPS + live change + GitOps deploy + pod cycle + proof the app logged in. Cycle app pods with `_shared/restart-workload.sh`, NEVER `kubectl rollout restart` (Flux strips the restartedAt annotation, so the restart does nothing).
+  Use to rotate homelab database passwords (MySQL/Percona, PostgreSQL/CNPG, Redis ACL, CouchDB admin), the Authentik secret key or OIDC client secrets: after a leak or compromise, on the SECRETS_ROTATION.md 180-day batch, or for "rotate the <app> db password". Cycle app pods with `_shared/restart-workload.sh`, NEVER `kubectl rollout restart`.
 ---
 
 # Secrets Rotation (DB users)

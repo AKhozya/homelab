@@ -1,6 +1,6 @@
 ---
 name: app-scaffold
-description: Use when adding or editing an app in the homelab K3s cluster. Provides conventions, the bootstrap order for a new namespace, the files outside apps/<app>/ that a new app must update, pod-spec defaults, ingress middlewares, NetworkPolicy, SOPS, Kyverno, dual-ingress (internal + Cloudflare Tunnel), image pinning, and OIDC.
+description: 'Use when adding or editing an app in the homelab K3s cluster: namespace bootstrap order, files outside apps/<app>/, pod-spec defaults, ingress middlewares, dual ingress (internal + Cloudflare Tunnel), NetworkPolicy, SOPS, Kyverno, image pinning, OIDC.'
 user-invocable: false
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: pii-scrub
 description: >-
-  Use before making a repo public, open-sourcing, sharing a tree externally, or whenever the user says "scrub", "sanitize", "redact PII", "is this safe to publish", or "remove secrets/emails". Sweeps the working tree for plaintext credentials/keys (gitleaks) AND personal PII (emails, usernames, sourced at runtime — never hardcoded), separates real leaks from placeholders, and reports file:line + remediation. Read-only by default. Knows the homelab conventions: SOPS secrets, internal IPs/hostnames/`h0melab.work` are KEPT by decision, only personal identifiers get scrubbed.
+  Use before making a repo public, open-sourcing or sharing a tree, or when asked to "scrub", "sanitize", "redact PII", "is this safe to publish" or "remove secrets/emails". Read-only by default: sweeps for plaintext credentials/keys (gitleaks) and personal identifiers (emails, usernames; sourced at runtime, NEVER hardcoded), separates real leaks from placeholders, reports file:line and a fix. Homelab conventions: SOPS secrets, internal IPs, hostnames and the domain stay by decision; it scrubs only personal identifiers.
 ---
 
 # PII / Secret Scrub

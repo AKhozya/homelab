@@ -1,6 +1,6 @@
 ---
 name: monitoring-check
-description: "Use to check homelab monitoring stack health — VictoriaMetrics (vmsingle/vmagent/vmalert), Grafana, Loki, Alertmanager (v2), Popeye, Kyverno. Also: alert won't clear / staleness window / VMAgent stuck remoteWrite / Go DNS resolver cached failure. Always queries BOTH VMAlert AND Alertmanager — one alone can look clean while notification routing is broken."
+description: "Use to check homelab monitoring health (VictoriaMetrics vmsingle/vmagent/vmalert, Grafana, Loki, Alertmanager, Popeye, Kyverno), or for an alert that won't clear, a staleness window, VMAgent stuck on remoteWrite or a cached Go DNS failure. Always queries BOTH VMAlert and Alertmanager."
 ---
 
 # Monitoring Check Skill

@@ -1,6 +1,6 @@
 ---
 name: backup-restore-drill
-description: Use for the MONTHLY single-DB test restore or the QUARTERLY full DR restore drill (BACKUP_STRATEGY.md verification checklist), or when the user asks to "test restore", "verify backups actually restore", "DR drill". Monthly restores go to scratch namespaces, quarterly full-DR to spare hardware — the prod cluster is never a restore target. Evidence-capture built in.
+description: Use for the MONTHLY single-DB test restore (to a scratch namespace) or the QUARTERLY full DR drill (to spare hardware) from the BACKUP_STRATEGY.md checklist, or when asked to "test restore", "verify backups actually restore" or "DR drill". The prod cluster is never a restore target. Captures evidence.
 user-invocable: false
 ---
 

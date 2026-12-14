@@ -1,6 +1,6 @@
 ---
 name: mutation-testing
-description: "Use before claiming a test covers a behaviour, and after fixing a review finding that came with a new test. Runs _shared/mutate.sh to break the code on purpose and require the suite to go red. Returns VOID rather than a verdict when the mutant never applied, did not compile, the suite was already red, or the restore failed. Covers picking mutants that still compile, keeping anchors unique, and running a list of mutants with _shared/mutate-list.sh."
+description: "Use before claiming a test covers a behaviour, and after fixing a review finding that came with a new test. Runs _shared/mutate.sh, or _shared/mutate-list.sh for a list, to break the code on purpose and require the suite to go red. Returns VOID, not a verdict, if the mutant never applied, did not compile, the suite was already red or the restore failed."
 user-invocable: false
 ---
 

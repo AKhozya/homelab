@@ -1,6 +1,6 @@
 ---
 name: homelab-yaml-validate
-description: "Use when editing or generating any K8s/Kustomize/Helm/Flux YAML in homelab repo before commit. Validation ladder — yamllint syntax, kubeconform -strict schema (offline), kubectl --dry-run=client parse, kubectl --dry-run=server schema+admission (Kyverno). Handles SOPS overlay caveat (unknown field sops) via kustomize build+grep or flux build kustomization. Catches schema drift, image-pin violations, missing resource limits, before commit/Flux reconcile."
+description: "Use when editing or generating any K8s, Kustomize, Helm or Flux YAML in the homelab repo, before commit. Runs yamllint, kubeconform -strict, kubectl --dry-run=client then --dry-run=server (Kyverno admission). Handles the SOPS overlay caveat (unknown field sops). Catches schema drift, image-pin violations and missing resource limits."
 user-invocable: false
 ---
 
