@@ -1,10 +1,7 @@
 ---
 name: db-primary-pin
 description: >-
-  Pin homelab DB primary (CNPG / Percona MySQL) to a target node. Use when "make sure DB primary on W1" / "switchover Postgres to <node>".
-  CNPG: `cnpg promote` with verify, refused while a node-maintenance reboot run is active.
-  Percona: prints the root command to run on the CP (`db-switchover.sh mysql-move`).
-  Redis is NOT pinnable — operator repairs topology; skill reports Redis placement read-only. Pin is best-effort — operator may re-fail-over under outage.
+  Use to pin a homelab DB primary (CNPG / Percona MySQL) to a node: "make sure DB primary on W1", "switchover Postgres to <node>". CNPG: a verified `cnpg promote`; it refuses if a node-maintenance reboot run is active. Percona: it prints the root command for the CP. Redis is NOT pinnable; the skill reports its placement read-only. Best-effort.
 user-invocable: false
 ---
 

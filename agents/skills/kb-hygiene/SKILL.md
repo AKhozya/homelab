@@ -1,6 +1,6 @@
 ---
 name: kb-hygiene
-description: Use when cross-reviewing the agent knowledge corpora — memory files, gotchas, skill .md/.sh, CLAUDE.md, repo docs — for duplication, stale claims, or drift, or when the user asks to "clean up memory/skills", "dedup gotchas", "find stale memory", or run a periodic KB hygiene pass. Knowledge-base maintenance only; not for source-code review.
+description: Use to cross-review agent knowledge (memory files, gotchas, skill .md/.sh, CLAUDE.md, repo docs) for duplication, stale claims or drift, or when asked to "clean up memory/skills", "dedup gotchas", "find stale memory" or run a periodic KB hygiene pass. Knowledge-base maintenance only; not for source-code review.
 ---
 
 # KB Hygiene Cross-Review

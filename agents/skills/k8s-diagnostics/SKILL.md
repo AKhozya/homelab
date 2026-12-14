@@ -1,6 +1,6 @@
 ---
 name: k8s-diagnostics
-description: "Use when SOMETHING IS WRONG — unhealthy pods, CrashLoopBackOff, performance regressions, network/storage troubleshooting, or unexplained behavior. Symptom-driven. For post-deploy verification (clean-tree checks) use `/gitops-verify` instead. Sequenced checks — nodes, Flux, DBs (CNPG/Percona/CouchDB/Redis), top pods, NetworkPolicy gap-finder, VMAlert+Alertmanager. Also: vanished Job pod (no logs), node crash forensics (OOM/panic), alert cascade when an alert persists after a fix, StatefulSet pod that keeps crashing after its fix already reconciled."
+description: "Use when SOMETHING IS WRONG: unhealthy pods, CrashLoopBackOff, performance regressions, network or storage faults, unexplained behaviour, a vanished Job pod (no logs), node crash forensics (OOM/panic), an alert cascade or an alert that persists after its fix, a StatefulSet pod still crashing after its fix reconciled. Symptom-driven checks of nodes, Flux, DBs (CNPG/Percona/CouchDB/Redis), top pods, the NetworkPolicy gap-finder and VMAlert+Alertmanager. For post-deploy verification → gitops-verify."
 ---
 
 # K8s Diagnostics Skill

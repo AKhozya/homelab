@@ -1,6 +1,6 @@
 ---
 name: homelab-monthly-review
-description: Use when running the monthly homelab review ("monthly review", "homelab review", review wakeup fires — 1st week each month). Full posture sweep — node security scans, Kyverno PolicyReports, trivy-scan image-CVE run, Popeye score diff, alerts, Flux/CI, certs, backups, disk, DB health, stale resources, renovate, rotation deadlines, pending-item sweep, upstream re-checks, skill stocktake + skill review/actualization pass, subsystem-map verify, docs currency, code comment hygiene, memory/KB health, worktree-guard marker age, then actions via worktree + /gitops-workflow.
+description: 'Use for the monthly homelab review ("monthly review", "homelab review", the 1st-week review wakeup): node security scans, Kyverno PolicyReports, trivy-scan image CVEs, the Popeye score diff, alerts, Flux/CI, certs, backups, disk, DB health, stale resources, renovate, rotation deadlines, pending items, upstream re-checks, skill stocktake and actualization, subsystem maps, docs, comment hygiene, memory/KB health, worktree-guard marker age; then fixes via a worktree and /gitops-workflow.'
 ---
 
 # Homelab monthly review

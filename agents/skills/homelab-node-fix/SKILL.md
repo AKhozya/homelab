@@ -1,6 +1,6 @@
 ---
 name: homelab-node-fix
-description: "Use when fixing or debugging issues on homelab nodes (gmk-k3s-control-plane, worker-node, worker-node-2, immich-vm) — pacman lock, systemd service failure, disk pressure, NIC drop, kernel oops, journalctl error, package install, sudo-required ops, pam_faillock lockout / sudo locked out, UFW disabled cascade, NAS / zl-nas access. Provides SSH workflow with TTY password prompt (user enters live, output flows back), scp+exec+cleanup for multi-line scripts, drift-heal routing through ansible node-maintenance services, faillock recovery via CP+ansible bypass, monthly security-scan helpers. Cross-refs /bash-scripting for script standards, /k8s-diagnostics for cluster-side symptoms, /monitoring-check for VMAgent stuck after node fix."
+description: "Use to fix or debug a homelab node (gmk-k3s-control-plane, worker-node, worker-node-2, immich-vm): pacman lock, systemd service failure, disk pressure, NIC drop, kernel oops, journalctl error, package install, sudo-required ops, pam_faillock / sudo locked out (faillock recovery), UFW disabled cascade, NAS / zl-nas access, monthly security-scan helpers. SSH with a TTY sudo prompt, scp-and-run scripts, ansible drift-heal. Script standards → bash-scripting. Cluster-side symptoms → k8s-diagnostics. VMAgent stuck after a node fix → monitoring-check."
 user-invocable: false
 ---
 

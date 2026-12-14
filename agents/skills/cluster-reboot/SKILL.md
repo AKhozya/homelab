@@ -1,14 +1,7 @@
 ---
 name: cluster-reboot
 description: >-
-  Use when the user wants to UPDATE + REBOOT the homelab K3s nodes safely (all 4: CP
-  gmk-k3s-control-plane, workers worker-node / worker-node-2, and immich-vm, which reboots only
-  through the phase2 carve-out — NEVER an in-guest reboot or virsh destroy). ONLY sanctioned path:
-  trigger the ansible node-maintenance phase1 → phase2 rolling-reboot flow and monitor it. NEVER
-  hand-roll `ssh ... sudo reboot` in a loop across nodes — bypasses the per-worker serial:1 ClusterIP
-  gate. Single-node reboot = reuse verify-clusterip around it. NOT for in-place pod
-  recycling without a reboot → `cluster-roll` skill. NOT for k3s VERSION upgrades (pinned as
-  `k3s_version` in git; the rolling restart installs it, phase1/phase2 never does) → `k3s-upgrade` skill.
+  Use to UPDATE + REBOOT the homelab K3s nodes (gmk-k3s-control-plane, worker-node, worker-node-2, immich-vm). ONLY sanctioned path: trigger and monitor the ansible node-maintenance phase1 → phase2 rolling reboot. NEVER loop `ssh ... sudo reboot` across nodes. immich-vm reboots only through phase2: NEVER in-guest or `virsh destroy`. Single-node reboot: wrap it in verify-clusterip. NOT for pod recycling → cluster-roll. NOT for k3s version upgrades → k3s-upgrade.
 ---
 
 # cluster-reboot

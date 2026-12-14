@@ -1,6 +1,6 @@
 ---
 name: peer-reviewed-implementation
-description: Use for non-trivial feature implementation, bug fixes, refactors, or workflow/tooling changes. Enforces worktree isolation, plan-first execution, explicit assumptions and cut corners, research/spikes for unknowns, opposite-agent peer review before and after coding, receiving-code-review handling, focused verification, and commit/push only after review is addressed.
+description: Use for non-trivial feature implementation, bug fixes, refactors, or workflow/tooling changes. Enforces a worktree, a plan with assumptions and cut corners, spikes for unknowns, opposite-agent peer review before and after coding, focused checks, and commit/push only after review is addressed.
 ---
 
 # Peer-Reviewed Implementation

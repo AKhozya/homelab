@@ -1,6 +1,6 @@
 ---
 name: bash-scripting
-description: "Use when writing or editing any bash/shell script (.sh, .bash, executable with shebang) or proposing a multi-line bash snippet meant to persist. Also: Claude Code Bash-tool quirks (! prefix no TTY for sudo, auto-classifier blocks combined write+chmod+lint, multi-line $var loops need bash -c wrap). Enforces set -euo pipefail + quoting, prefers installed brew tools over hand-rolled parsing, gates commits on shellcheck + shfmt; catches SC2015, unquoted globs, cd-and-cmd, ls|grep, /tmp/$$, missing trap cleanup, SIGPIPE under pipefail."
+description: "Use when writing or editing any bash/shell script (.sh, .bash, a shebang file) or a multi-line bash snippet meant to persist, and for Claude Code Bash-tool quirks (! prefix has no TTY for sudo, auto-classifier blocks combined write+chmod+lint, multi-line $var loops need a bash -c wrap). Enforces set -euo pipefail and quoting. Prefers installed brew tools over hand-rolled parsing. Gates commits on shellcheck + shfmt. Catches SC2015, unquoted globs, cd-and-cmd, ls|grep, /tmp/$$, missing trap cleanup, SIGPIPE under pipefail."
 user-invocable: false
 ---
 

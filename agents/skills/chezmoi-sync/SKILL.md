@@ -1,6 +1,6 @@
 ---
 name: chezmoi-sync
-description: "AUTO-FIRE skill for the agent (not user-facing). When the agent finishes developing AND testing any edit under chezmoi-tracked paths (~/.claude/, ~/.agents/ incl. skills, ~/.bashrc, ~/.bash_profile, ~/.inputrc, ~/.zshrc, ~/.local/bin, ~/.gitconfig, ~/.ssh/config, ~/.config/, ~/.Brewfile), sync to chezmoi source + commit + push to AKhozya/dotfiles WITHOUT asking. If testing requires user (cluster smoke, GUI, manual verify), prompt user once for confirmation, then sync immediately on yes. Handles re-add vs forget decision tree, template/secret-aware syncing, and pre-commit secret scan."
+description: "AUTO-FIRE, WITHOUT asking, if you have developed and tested an edit under a chezmoi-managed path (~/.claude, ~/.agents incl. skills, ~/.bashrc, ~/.bash_profile, ~/.inputrc, ~/.zshrc, ~/.local/bin, ~/.gitconfig, ~/.ssh/config, ~/.config, ~/.Brewfile): sync it to the chezmoi source, commit and push to dotfiles. If a test needs the user, ask once, then sync on yes. Covers re-add vs forget, templates and the secret scan."
 user-invocable: false
 ---
 

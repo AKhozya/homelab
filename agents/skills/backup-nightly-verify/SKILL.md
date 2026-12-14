@@ -1,6 +1,6 @@
 ---
 name: backup-nightly-verify
-description: Use the morning after a backup change, or when asked to "check last night's backups", "did the backups run", "verify the backup cycle". Confirms all five nightly CronJobs succeeded and that the two with SILENT failure modes (CouchDB partial dump, replication uploading a path it then deletes) produced the right log evidence. Read-only — never triggers a job.
+description: 'Use the morning after a backup change, or when asked to "check last night''s backups", "did the backups run" or "verify the backup cycle". Read-only, never triggers a job: confirms all five nightly CronJobs succeeded, with log evidence for the two silent failure modes (CouchDB partial dump, replication deleting the path it uploads).'
 user-invocable: true
 ---
 

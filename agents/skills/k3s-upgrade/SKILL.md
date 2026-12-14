@@ -1,14 +1,7 @@
 ---
 name: k3s-upgrade
 description: >-
-  Use when upgrading or updating the k3s VERSION on the homelab cluster (e.g. "update k3s",
-  "upgrade k3s to 1.38", "bump kubernetes version"), when a Renovate PR for k3s-io/k3s appears,
-  or when a k3s upgrade fails or needs a rollback. `k3s_version` in
-  node-maintenance/ansible/group_vars/all.yml pins the version; Renovate bumps it, and merging the
-  PR upgrades every node through the drift-heal and the sanctioned rolling restart (no reboot,
-  zero pod disruption). Covers merging, the minor-version gate, watching, verifying and rollback.
-  NOT for node OS/package updates or reboots → cluster-reboot skill. NOT for pod recycling →
-  cluster-roll skill.
+  Use to upgrade the k3s VERSION ("update k3s", "upgrade k3s to 1.38", "bump kubernetes version", a Renovate PR for k3s-io/k3s) or when an upgrade fails or needs a rollback. Merging the `k3s_version` bump upgrades every node with no reboot. NOT for node OS/package updates or reboots → cluster-reboot. NOT for pod recycling → cluster-roll.
 ---
 
 # k3s-upgrade

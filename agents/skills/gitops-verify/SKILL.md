@@ -1,6 +1,6 @@
 ---
 name: gitops-verify
-description: Use ONLY for post-deploy verification after a PR merges infra changes, after Flux reconciliation, or before/after maintenance windows. NOT for symptom-driven diagnosis — use `/k8s-diagnostics` for that. Runs structured checks (git, dry-run, Flux, pods, events, VMAlert+Alertmanager, Kyverno, priority-class audit) and outputs PASS/FAIL/WARN/SKIP report.
+description: 'Use ONLY to verify after a PR merges infra changes, after a Flux reconcile, or before/after a maintenance window: git, dry-run, Flux, pods, events, VMAlert+Alertmanager, Kyverno and priority-class checks with a PASS/FAIL/WARN/SKIP report. NOT for symptom-driven diagnosis → k8s-diagnostics.'
 ---
 
 # /gitops-verify

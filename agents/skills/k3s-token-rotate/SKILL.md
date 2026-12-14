@@ -1,11 +1,7 @@
 ---
 name: k3s-token-rotate
 description: >-
-  Use to rotate the homelab k3s SERVER token cluster-wide — after it leaks/is exposed (pasted into a
-  chat/log/ticket, committed, screen-shared) or on a rotation schedule. The server token
-  (K10…::server:…) is the credential that lets a node JOIN the cluster; rotating it kills the old
-  value for future joins. NOT for DB passwords → secrets-rotation skill. NOT for the k3s binary
-  version → k3s-upgrade skill. NOT for SOPS/app secrets.
+  Use to rotate the homelab k3s SERVER join token (K10…::server:…) after it leaks (pasted into a chat, log or ticket, committed, screen-shared) or on schedule. NOT for DB passwords → secrets-rotation. NOT for the k3s version → k3s-upgrade. NOT for SOPS/app secrets.
 ---
 
 # k3s server-token rotation

@@ -1,18 +1,7 @@
 ---
 name: cluster-roll
 description: >-
-  Use to recycle pods cluster-wide in ORDERED, tier-by-tier fashion on the K3s cluster
-  (Flux GitOps) — the safe replacement for "kubectl rollout restart -A". Gates each tier on
-  rollout status + a ClusterIP re-probe on all 4 nodes. Fires when you need to restart
-  workloads after a config/secret/DNS change, clear cached Go-resolver/PgBouncer DNS failures, or
-  bounce the fleet. NOT for node reboots — use the cluster-reboot skill for that. kubectl-only
-  (+ SSH probe), no sudo. GitOps-safe: rollout restart + a restart-workload.sh fallback only,
-  never edit/patch/replace.
-  OPERATOR-ONLY — run from a workstation, not from the claude-telegram bot. It is built on
-  `kubectl rollout restart`, and the bot's ServiceAccount lost workload `patch` on 2026-08-06;
-  the script calls `die` on the first non-zero restart, so from the bot it aborts on workload one.
-  The restart-workload.sh path inside it is a stale-pod fallback after a SUCCESSFUL restart,
-  not a permission fallback.
+  Use to recycle pods cluster-wide on the K3s cluster (Flux GitOps) in order, tier by tier, gating each tier on rollout status and a ClusterIP probe: the safe replacement for `kubectl rollout restart -A` after a config, secret or DNS change, to clear cached Go-resolver/PgBouncer DNS failures, or to bounce the fleet. kubectl rollout restart plus a restart-workload.sh fallback only. No sudo. Never edit/patch/replace. OPERATOR-ONLY: run it from a workstation, not the claude-telegram bot. NOT for node reboots → cluster-reboot.
 ---
 
 # cluster-roll
@@ -23,6 +12,10 @@ Ordered, tier-by-tier pod-recycle orchestrator. Safe replacement for blanket
 Script: `scripts/cluster-roll.sh` (kubectl-only + the SSH ClusterIP probe; **no sudo**).
 
 ## When to use / NOT use
+- **DO NOT RUN from the claude-telegram bot.** The script uses `kubectl rollout restart`. The
+  bot's ServiceAccount lost workload `patch` on 2026-08-06. The script calls `die` on the first
+  non-zero restart, so from the bot it aborts on workload one. Its restart-workload.sh path is a
+  stale-pod fallback after a SUCCESSFUL restart, not a permission fallback.
 - **USE**: recycle pods fleet-wide after a config/secret/ConfigMap/DNS change, to clear cached
   Go-resolver or PgBouncer DNS-failure state, or any deliberate "bounce everything" — but SAFELY,
   in dependency order with health gates between tiers.

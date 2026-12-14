@@ -1,6 +1,6 @@
 ---
 name: claude-telegram-release
-description: Use to build, publish and deploy a new claude-telegram-bot image — "rebuild the bot", "new bot version", "publish the bot image", "release the bot". Covers both paths — the normal GitHub Actions workflow and the local amd64 build on the Rancher socket when Actions is billing-blocked — plus the live tool-surface probe and the homelab deployment bump.
+description: Use to build, publish and deploy a new claude-telegram-bot image ("rebuild the bot", "new bot version", "publish the bot image", "release the bot"). Covers GitHub Actions and, if Actions is billing-blocked, the local amd64 build on the Rancher socket, plus the live tool-surface probe and the homelab deployment bump.
 user-invocable: true
 ---
 
