@@ -4,10 +4,10 @@
 
 | Item | Value |
 | --- | --- |
-| Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84`, one replica, `strategy: Recreate` |
+| Image | `ghcr.io/usefulsoftwareco/executor-selfhost`, pinned in `deployment.yaml` (beta.92 since 2026-12-16), one replica, `strategy: Recreate` |
 | Dashboard and MCP endpoint | `https://executor.h0melab.work`, LAN only. No Cloudflare Tunnel hostname |
 | Bot path | a Workers VPC Service named `executor` (below). It reaches the Service over the homelab tunnel |
-| Data | PVC `executor-data` (`local-path`, 5Gi), mounted at `/app/data`. On beta.84 the data is under `/app/data/product/` and `/app/data/workerd/` |
+| Data | PVC `executor-data` (`local-path`, 5Gi), mounted at `/app/data`. On beta.84 and beta.92 the data is under `/app/data/product/` and `/app/data/workerd/` |
 | Backup | none. Executor is rebuilt from Git, this file and 1Password (owner's decision, 2026-12-11) |
 | Monitoring | Uptime Kuma monitor `Executor` on `http://executor.executor.svc.cluster.local:4400/health`, every 60 s. `UptimeKumaMonitorDown` fires after 5 minutes down |
 | Drill instance | [`drill/README.md`](drill/README.md): a disposable copy on Rancher Desktop |
@@ -97,6 +97,13 @@ The MCP URL is `https://executor.h0melab.work/mcp?connection=<mac UUID>&elicitat
 | Codex | `[mcp_servers.executor]` with `url = "<URL>"` in `~/.codex/config.toml`. The dotfiles template `dot_codex/private_config.toml.tmpl` keeps it inside `{{ if eq .chezmoi.os "darwin" }}`: the claude-telegram pod applies the same file and cannot reach the LAN | `codex mcp login executor` |
 
 On the sign-in screen, check that **Approvals** shows "In your browser" before you approve. The URL only preselects it. If a grant has another mode, revoke it in the dashboard (Connections → Connected agents → Revoke) and sign in again.
+
+The MCP URL also sets which tools a client lists (beta.92):
+
+| `tool_mode` in the URL | The client lists | Checked |
+| --- | --- | --- |
+| none, as every client here has it | `search`, `describe`, `call`, `execute`, `resume`, `skills` | the live instance |
+| `optimized` | the same tools and one tool per app | a throwaway instance, with the unscoped `/mcp` URL and a token (2026-12-16). Nobody has tried it on a connection URL |
 
 Sign in with OAuth, not a personal access token. With a token the tools work, but the approval page refuses every approval (403).
 
@@ -229,9 +236,20 @@ Git keeps `ALLOW_NO_OWNER: "false"`. If the volume lost its data, do not clear t
 
 ## Upgrade
 
-Renovate opens an Executor image PR only after the owner ticks it on the Dependency Dashboard. The `apps` package in `executor-apps/` stays at the version the running image serves; Renovate ignores that directory. Read the release notes and the open issues first. If a new image has no `/bin/sh`, the owner guard needs its own small pinned image.
+Renovate opens an Executor image PR only after the owner ticks it on the Dependency Dashboard. Read the release notes and the open issues first. If a new image has no `/bin/sh`, the owner guard needs its own small pinned image.
 
-Not run yet. These steps change production. Each "merge a PR" step goes through `merge-worktree.sh` and `fr`.
+Renovate ignores `executor-apps/`, so pin its `apps` package by hand. The Exa app pins `0.0.1-beta.151`:
+
+| Executor image | `apps` version it ships | An app pinned to `0.0.1-beta.151` |
+| --- | --- | --- |
+| beta.84 | `0.0.1-beta.151` | deploys and runs |
+| beta.92 | `0.0.1-beta.153` | a test app deployed and ran (2026-12-16) |
+
+**Pinning the old image is not enough to go back: the old data must come back too.** A new version changes the database when it starts. From beta.84 to beta.92 it removes tables and columns that beta.84 uses (read in source, not run). If there is no copy from before the upgrade, going back is a rebuild.
+
+The upgrade to beta.92 on 2026-12-16 did not use the steps below. The owner merged the Renovate PR (#1794) with the ingress rules in place, about a minute after a copy of the running volume went to the Mac. Claude Code, Codex and Percy kept their sign-ins. Going back to beta.84 from here is a rebuild: clients can have changed the grant state since that copy, and nobody has started Executor from it.
+
+The steps below have not run yet. They copy the data while Executor is stopped, so nothing writes to it during the copy. They change production. Each "merge a PR" step goes through `merge-worktree.sh` and `fr`.
 
 1. Merge a PR that removes the `ingress:` rules from `networkpolicy.yaml`. Wait until `kubectl -n executor get networkpolicy executor-network-policy -o json | jq '.spec.ingress // [] | length'` prints `0`. From now on no client can sign in, refresh or revoke, so the copy in step 3 stays current.
 2. Merge a PR that sets `replicas: 0`. Wait until `kubectl -n executor get pods -l app=executor` lists no pod.

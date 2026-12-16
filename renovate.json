@@ -290,7 +290,7 @@
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)$"
     },
     {
-      "description": "Executor: Renovate opens the PR only after the owner ticks it on the Dependency Dashboard. An upgrade needs the steps in apps/executor/README.md, and the apps package under apps/executor/executor-apps stays at the version the running image serves",
+      "description": "Executor: Renovate opens the PR only after the owner ticks it on the Dependency Dashboard. An upgrade needs the steps in apps/executor/README.md, and the apps package under apps/executor/executor-apps is pinned by hand",
       "matchPackageNames": ["ghcr.io/usefulsoftwareco/executor-selfhost"],
       "versioning": "semver",
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+(-beta\\.\\d+)?$/",

@@ -2,7 +2,8 @@
 
 Date: 2026-12-11. Status: approved by the owner on 2026-12-11, including the backup choice
 in section 7. Built on 2026-12-12 (PRs #1738–#1741, #1746, #1753). Corrections from the build
-are dated 2026-12-12; `apps/executor/README.md` holds the operating steps.
+are dated 2026-12-12, and those from the upgrade to beta.92 are dated 2026-12-16;
+`apps/executor/README.md` holds the operating steps.
 
 ## Intent
 
@@ -39,7 +40,7 @@ Percy to it. A later Codex bot (Otto) follows the Percy pattern.
 | The Mac stays on the home network, so LAN-only access is enough for it | owner, 2026-12-11 |
 | Stay on Executor v2 beta, not 1.6.x | owner, 2026-12-11 |
 | Percy's code lives in its own repo, which another session owns | owner's repo rules |
-| Executor stores everything under `/app/data`; no external database option. On beta.84 the data is SQLite files under `/app/data/product/` and `/app/data/workerd/`, and `hosted.pglite` stays empty (2026-12-12). Its docs say to back up `/app/data` with the container stopped or from an atomic snapshot | Executor self-host docs; the first plan's Task 0 |
+| Executor stores everything under `/app/data`; no external database option. On beta.84 and beta.92 the data is SQLite files under `/app/data/product/` and `/app/data/workerd/`, and `hosted.pglite` stays empty (2026-12-12, 2026-12-16). Its docs say to back up `/app/data` with the container stopped or from an atomic snapshot | Executor self-host docs; the first plan's Task 0 |
 
 ## Approaches
 
@@ -77,9 +78,10 @@ The first plan is done when:
 
 | Item | Decision |
 | --- | --- |
-| Image | `ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.84` |
-| Why beta.84 | On 2026-12-11 the latest release was beta.87. Upstream issue #2666 (per-app tools fail in Claude Code) affects beta.87, and by the owner's check on 2026-12-12 also beta.88 and beta.89. beta.84 has no per-app tool mode, so the bug cannot occur; .85–.87 notes list only small fixes |
-| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod copy first (section 7). beta.84 and HEAD are both distroless with `dash` as `/bin/sh` (2026-12-12); if a new image has no `/bin/sh`, the guard needs its own small pinned image |
+| Image | `ghcr.io/usefulsoftwareco/executor-selfhost`, pinned in `apps/executor/deployment.yaml`. Built on beta.84; beta.92 since 2026-12-16 (#1794) |
+| Why beta.84 first | On 2026-12-11 the latest release was beta.87, where per-app tools fail in Claude Code (upstream issue #2666). beta.84 has no per-app tools, so the bug cannot occur |
+| Why beta.92 | On 2026-12-16 the per-app call from #2666 failed on beta.87 and worked on beta.92, in throwaway containers. The source suggests that the fix arrived in beta.88; nobody here ran beta.88 to beta.91. Since beta.88, per-app tools are also off by default |
+| Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod copy first (section 7), because going back needs the old data as well as the old image. beta.84 and beta.92 both have `/bin/sh`; if a new image has no `/bin/sh`, the guard needs its own small pinned image |
 | Namespace | `executor`, files in `apps/executor/` per `app-scaffold` |
 | Replicas | 1, strategy `Recreate` (Executor holds a lock file in `/app/data`) |
 | Pod security | pod: `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`, `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault`. Container: `allowPrivilegeEscalation: false`, drop all capabilities, `readOnlyRootFilesystem: true` |
@@ -237,9 +239,9 @@ Executor's docs ask for a backup taken while Executor is stopped, or from an ato
 snapshot. `local-path` has no snapshots, and the shared nightly job copies files while
 pods run. A restored archive would also bring back grants, tool lists and app versions
 that were removed after it was taken, so a safe restore needs every step a rebuild needs.
-Executor keeps nearly all its state in its database. On beta.84 that is SQLite files under
+Executor keeps nearly all its state in its database. On beta.84 and beta.92 that is SQLite files under
 `/app/data/product/` and `/app/data/workerd/`, not `/app/data/hosted.pglite`, which stays
-empty (2026-12-12). App builds sit in `/app/data/apps-host`. The state, read in source at
+empty (beta.84 on 2026-12-12, beta.92 on 2026-12-16). App builds sit in `/app/data/apps-host`. The state, read in source at
 `21bfe4b`:
 
 | State in the database | After a rebuild |
@@ -313,7 +315,9 @@ Upgrade, with the only copy of the volume:
    Exa search. This checks tool execution only. A token issues no OAuth grant, so no
    client's grant changes. Delete the token after the check. The copy predates the
    token, so a rollback does not bring it back.
-6. If step 4 or 5 fails, roll back:
+6. If step 4 or 5 fails, roll back. The copy is required: a new version changes the
+   database when it starts, and beta.92 removes tables and columns that beta.84 uses
+   (read in source, 2026-12-16).
    1. Merge a PR that sets `replicas: 0`. Wait until the pod is gone.
    2. On the node, set the new directory aside and put the copy back.
    3. Merge a PR that pins the old image with `replicas: 1`. Wait until the pod is Ready
@@ -354,7 +358,7 @@ connection. Docs and source were read at upstream commit
 | --- | --- | --- | --- |
 | 1 | beta.84 supports scoped connections and the device flow | ✅ | spike: register, device code, approve, token; scoped search shows only the chosen tools; excluded tool returns GrantForbidden |
 | 2 | Claude Code 2.1.346 calls tools through a static bearer and through a Worker proxy | ✅ | `claude -p --mcp-config` both ways; read, 20 s call and GrantForbidden correct |
-| 3 | beta.84 exposes no per-app tools, so #2666 cannot occur | ✅ | tool list: search, describe, call, execute, resume, skills |
+| 3 | beta.84 exposes no per-app tools, so #2666 cannot occur | ✅ | tool list: search, describe, call, execute, resume, skills. beta.92 shows the same list by default. With `?tool_mode=optimized` on the unscoped `/mcp` URL and a token, a per-app call worked on it (2026-12-16) |
 | 4 | Worker → VPC Service → tunnel → Executor carries MCP | ✅ | spike, 100–200 ms per call |
 | 5 | A 150 s tool call survives the path | ✅ | 200 after 150.3 s |
 | 6 | Refresh through the Worker works; old refresh token replays within 1 h | ✅ | 200, rotated token; replay returned the same tokens; garbage token → 400 `invalid_grant` |

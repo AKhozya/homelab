@@ -18,6 +18,18 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-16 — Executor moves from beta.84 to beta.92
+
+The owner merged Renovate's PR #1794 (`72ddd8e1`) at 13:51 UTC, and the new pod was Ready at 13:53. The pin had stayed at beta.84 because of upstream issue #2666, where a direct call to an app's own tool fails in Claude Code.
+
+| Item | Result |
+|---|---|
+| #2666, in throwaway containers | the call fails on beta.87 (Claude Code 2.1.348) and works on beta.92 (Claude Code and Codex 0.177.4). [Reported upstream](https://github.com/UsefulSoftwareCo/executor/issues/2666#issuecomment-7773116243); the issue is still open |
+| Copy before the upgrade | the volume's files, read from the running pod to the Mac at 13:50 UTC. SQLite's integrity check passed on all six databases. Executor was not started from it |
+| Pod | no restarts and no error lines in the log; 593Mi of memory five minutes after the start |
+| Clients | Claude Code and Codex list the same four Exa tools, and Percy lists its two. Exa searches from Claude Code and Percy returned results. No client had to sign in again |
+| Going back to beta.84 | a rebuild (`apps/executor/README.md`). The old image alone is not enough: beta.92 removes tables and columns that beta.84 uses (read in source). Clients can have changed their grants since the copy, so putting it back could restore a grant that someone revoked later |
+
 ### 2026-12-13 — the Executor rebuild drill passes
 
 A throwaway Executor on Rancher Desktop passed the quarterly drill in the `backup-restore-drill` skill. The drill built it from `main` at `54b193a8` (beta.84) and followed only `apps/executor/drill/README.md` and `apps/executor/README.md`. The instance ran from about 22:45 to 22:47 UTC. The drill changed nothing in production. The person who runs the homelab took no step in it.
