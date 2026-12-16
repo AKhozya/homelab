@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-16 — immich upgrades fail on Helm 4.3.3, so its schema check goes off
+
+The upgrade to immich v3.4.3 (#1801, `a38e1a9f`) failed from 21:33 UTC. `FluxResourceNotReady` fired for it. The pods kept running server v3.4.2 and machine learning v3.4.1.
+
+| Item | Detail |
+|---|---|
+| Cause | Flux 2.10.2 (`6671d486`) brought helm-controller 1.7.3 with Helm 4.3.3. That Helm refuses a `values.schema.json` that points at a remote file, and immich chart 0.13.4 has one. On 2026-12-16, `helm show chart` reports 0.13.4 as the newest chart. [immich-charts#428](https://github.com/immich-app/immich-charts/issues/428) is open |
+| Fix | `disableSchemaValidation: true` for install and upgrade, one of the two remedies in the helm-controller 1.7.3 changelog |
+| Check | Helm 4.3.3 reproduces the error with the check on. With the check off it renders the same output as Helm 4.3.1 with the check on, so the current values pass the schema |
+| Not chosen | a copy of the chart with the schema built in: about 176 files in this repo, and Renovate would no longer update the chart |
+
 ### 2026-12-16 — Executor moves from beta.84 to beta.92
 
 The owner merged Renovate's PR #1794 (`72ddd8e1`) at 13:51 UTC, and the new pod was Ready at 13:53. The pin had stayed at beta.84 because of upstream issue #2666, where a direct call to an app's own tool fails in Claude Code.
