@@ -16,7 +16,12 @@ spec:
         name: immich
         namespace: immich
   timeout: 15m
+  # Chart 0.13.4's values.schema.json points at a remote file. Helm 4.3.3, in helm-controller
+  # 1.7.3, refuses that, so every install and upgrade fails while schema validation is on.
+  # If a newer chart has no remote $ref, remove both disableSchemaValidation flags:
+  # https://github.com/immich-app/immich-charts/issues/428
   install:
+    disableSchemaValidation: true
     remediation:
       retries: 3
   maxHistory: 3
@@ -26,6 +31,7 @@ spec:
   # upgrade retries every 10m until it succeeds or an operator fixes the cause. Do not add
   # upgrade.remediation: this strategy ignores it.
   upgrade:
+    disableSchemaValidation: true
     strategy:
       name: RetryOnFailure
       retryInterval: 10m
