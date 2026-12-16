@@ -98,10 +98,20 @@ while read -r hr; do
       rc=1
       continue
     fi
+    # If only one action disables schema validation, keep checking. A cluster rebuild runs install,
+    # and an existing release runs upgrade.
+    schema_args=()
+    note=""
+    # Compare the fields in bash: yq's "and" also prints a result for each document the select drops.
+    schema_off=$(yq -N "select(document_index == $idx) | (.spec.install, .spec.upgrade) | .disableSchemaValidation" "$hr")
+    if [ "$schema_off" = $'true\ntrue' ]; then
+      schema_args=(--skip-schema-validation)
+      note=" (values schema not checked: disableSchemaValidation is set)"
+    fi
     if helm template rel "$target" --version "$ver" \
-      --kube-version "$KUBE_VERSION" "${API_VERSIONS[@]}" \
+      --kube-version "$KUBE_VERSION" "${API_VERSIONS[@]}" "${schema_args[@]}" \
       -f "$tmp/values.yaml" >/dev/null 2>"$tmp/err"; then
-      echo "OK   $chart@$ver"
+      echo "OK   $chart@$ver$note"
     else
       echo "FAIL $chart@$ver -> $(grep -m1 . "$tmp/err")"
       rc=1
