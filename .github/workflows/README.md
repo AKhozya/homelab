@@ -33,7 +33,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | `manifest-conventions` | the six conventions in the gate table at the top of the script. The check reads the YAML files in git outside `agents/`. It renders `clusters/flux-system` with kustomize to read the Flux controllers' values. It does not see objects that a Helm chart renders | `scripts/ci/check-manifest-conventions.sh`, after its offline tests in `scripts/ci/tests/` |
 | `kubeconform` | manifest schemas in all seven Kustomize roots | inline |
 | `homelab-analysis-drift` | key numbers in `docs/HOMELAB_ANALYSIS.md` still match the repo; warn-only (`continue-on-error: true`) | inline |
-| `helm-render` | every HelmRelease chart renders at its pinned version; kubeconform checks only the HelmRelease resource, not the chart's templates | `scripts/ci/helm-render-check.sh` |
+| `helm-render` | every HelmRelease chart renders at its pinned version; kubeconform checks only the HelmRelease resource, not the chart's templates. If a release sets `disableSchemaValidation: true` for both install and upgrade, the render skips the chart's values schema, as Flux does | `scripts/ci/helm-render-check.sh`, after its offline tests in `scripts/ci/tests/` |
 | `ci-ok` | every job above except `homelab-analysis-drift` succeeded; the ruleset requires this check | inline |
 
 | Shell source | shellcheck | ast-grep rules |
