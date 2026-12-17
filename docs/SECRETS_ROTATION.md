@@ -1,6 +1,6 @@
 # Secrets Rotation Playbook
 
-**Cluster**: K3s Homelab (k3s v1.37.3+k3s1, 4 nodes) | **Last Updated**: 2026-10-04
+**Cluster**: K3s Homelab (k3s v1.37.4+k3s1, 4 nodes) | **Last Updated**: 2026-10-04
 **Audit Trail**: rotation dates in git commit history
 
 Every Kubernetes Secret this repo deploys lives in Git, encrypted with SOPS and an age key, next to
@@ -703,7 +703,8 @@ edits the checkout it lives in.
    | every 10-min sync on the CP | `lib/sync-from-git.sh` runs `lib/refresh-telegram-creds.sh`, which copies `bot_token` and `chat_id` from the `backup-telegram` Secret into `/etc/node-maintenance/telegram-token` and `telegram-chat-id`. So the CP files match the Secret within one sync after Flux applies it. |
    | next drift-heal | the `security_scan` role copies both files from the CP to the other nodes. Drift-heal runs at 03:00 and 15:00 UTC, each up to 5 minutes later (`RandomizedDelaySec=300`), and after a sync that applies a new commit. |
    | if the read fails or a value is empty | the refresh keeps both old files, and the sync prints a `WARN` line. It writes the two files only if both values are non-empty. |
-   | if a send fails | `telegram-notify.sh` writes `node_maintenance_telegram_notify_success 0`. If the gauge stays 0 for 5 minutes, the `NodeMaintenanceTelegramNotifyFailed` alert fires. |
+   | if the TLS handshake fails (curl exit 35) | `telegram-notify.sh` logs a warning and retries once after one second. It does not retry a timeout because Telegram may already have the message. |
+   | if the final attempt fails | The script sets `node_maintenance_telegram_notify_success` to 0. If the gauge stays at 0 for 5 minutes, `NodeMaintenanceTelegramNotifyFailed` fires. The next successful send sets the gauge to 1. |
 
    To test, wait for the first sync after Flux applies the Secret, which is at most 10 minutes
    later. If you test earlier, the CP file may still hold the revoked token. Then run this on the

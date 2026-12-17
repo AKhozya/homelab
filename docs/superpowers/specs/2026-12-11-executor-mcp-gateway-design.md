@@ -78,7 +78,7 @@ The first plan is done when:
 
 | Item | Decision |
 | --- | --- |
-| Image | `ghcr.io/usefulsoftwareco/executor-selfhost`, pinned in `apps/executor/deployment.yaml`. Built on beta.84; beta.92 since 2026-12-16 (#1794) |
+| Image | `ghcr.io/usefulsoftwareco/executor-selfhost`, pinned in `apps/executor/deployment.yaml`. Production has run beta.94 since 2026-12-17 (#1811, `835a23c1`). The [upgrade record](../../../apps/executor/README.md#upgrade) covers the rollback risk. |
 | Why beta.84 first | On 2026-12-11 the latest release was beta.87, where per-app tools fail in Claude Code (upstream issue #2666). beta.84 has no per-app tools, so the bug cannot occur |
 | Why beta.92 | On 2026-12-16 the per-app call from #2666 failed on beta.87 and worked on beta.92, in throwaway containers. The source suggests that the fix arrived in beta.88; nobody here ran beta.88 to beta.91. Since beta.88, per-app tools are also off by default |
 | Upgrades | Renovate must not open automerge PRs for this image. Upgrade by hand after reading the release notes and the open-issue list; take a stopped-pod copy first (section 7), because going back needs the old data as well as the old image. beta.84 and beta.92 both have `/bin/sh`; if a new image has no `/bin/sh`, the guard needs its own small pinned image |

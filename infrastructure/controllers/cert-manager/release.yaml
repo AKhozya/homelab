@@ -54,6 +54,16 @@ spec:
       # Reaches the three Deployments and the startupapicheck Job, a post-install-only hook.
       priorityClassName: homelab-standard
 
+    # Kyverno checks the post-install Job before the LimitRange can set pod defaults.
+    startupapicheck:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 256Mi
+
     replicaCount: 2
 
     # Chart default is false; upstream values say to enable it whenever replicaCount > 1.
