@@ -18,6 +18,15 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-17 — K3s and Executor upgrades, Telegram delivery and cert-manager installation
+
+| Component | Operational effect |
+|---|---|
+| K3s (#1807, `dd5bd6cb`) | All four nodes run `v1.37.4+k3s1`. CI uses 1.37.4 for schema checks and Helm rendering. The number of skipped schemas stayed the same in each of the seven builds. |
+| Executor (#1811, `835a23c1`) | The owner approved the direct upgrade to beta.94. The [upgrade record](../apps/executor/README.md#upgrade) lists the Exa check and recovery limits. |
+| Telegram | The control plane logged curl exit 35 at 18:35 UTC. The notifier now retries that TLS handshake failure once. It reports the result of the last attempt. |
+| cert-manager | Kyverno rejected the post-install Job in a server dry run. The same check passed with CPU and memory limits. The three rendered Deployments stayed identical. |
+
 ### 2026-12-17 — immich drops the IMMICH_HOST override
 
 | Item | Detail |

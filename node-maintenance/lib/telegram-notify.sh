@@ -10,7 +10,9 @@
 set -euo pipefail
 
 MESSAGE="${1:-}"
-[ -n "$MESSAGE" ] || { echo "Usage: $0 <message>" >&2; exit 1; }
+[ -n "$MESSAGE" ] || {
+  echo "Usage: $0 <message>" >&2; exit 1
+}
 
 TOKEN_FILE="/etc/node-maintenance/telegram-token"
 CHAT_FILE="/etc/node-maintenance/telegram-chat-id"
@@ -32,14 +34,14 @@ write_metric() {
 }
 
 fail() {
-  logger -p user.err -t telegram-notify "Telegram notify FAILED: $1" 2>/dev/null || true
+  logger -p user.err -t telegram-notify "Telegram notify FAILED: $1" 2> /dev/null || true
   echo "Telegram notify FAILED: $1" >&2
   write_metric 0
   exit 1
 }
 
 [ -r "$TOKEN_FILE" ] || fail "missing $TOKEN_FILE"
-[ -r "$CHAT_FILE" ]  || fail "missing $CHAT_FILE"
+[ -r "$CHAT_FILE" ] || fail "missing $CHAT_FILE"
 
 TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")" || fail "cannot read $TOKEN_FILE"
 CHAT_ID="$(tr -d '[:space:]' < "$CHAT_FILE")" || fail "cannot read $CHAT_FILE"
@@ -48,12 +50,24 @@ CHAT_ID="$(tr -d '[:space:]' < "$CHAT_FILE")" || fail "cannot read $CHAT_FILE"
 BODY="$(jq -n --arg c "$CHAT_ID" --arg t "$MESSAGE" '{chat_id: $c, text: $t}')" \
   || fail "jq could not build the payload"
 
-# The URL carries the token, so it goes in through --config on a pipe: any local user can
-# read a process's argv. printf is a shell builtin, so the token reaches no argv here either.
-curl -fsS --max-time 10 \
-  --config <(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN") \
-  -H "Content-Type: application/json" \
-  --data-binary @- <<< "$BODY" > /dev/null \
-  || fail "curl exit $? (bad token, network or Telegram API)"
+send_message() {
+  # The config pipe keeps the token out of argv. Ignore curlrc retries and redirects.
+  curl -q -fsS --max-time "$1" \
+    --config <(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN") \
+    -H "Content-Type: application/json" \
+    --data-binary @- <<< "$BODY" > /dev/null
+}
+
+# Exit 35 precedes the POST. A timeout can follow delivery, so retrying it risks duplicates.
+rc=0
+send_message 10 || rc=$?
+if ((rc == 35)); then
+  logger -p user.warning -t telegram-notify "TLS handshake failed (curl exit 35). Retrying once." 2> /dev/null || true
+  # ufw-heal-post-k3s.sh reserves 15 seconds for the whole notification.
+  sleep 1 || fail "curl exit 35, retry delay interrupted"
+  send_message 3 || fail "curl exit 35, retry exit $?"
+elif ((rc != 0)); then
+  fail "curl exit $rc (bad token, network or Telegram API)"
+fi
 
 write_metric 1
