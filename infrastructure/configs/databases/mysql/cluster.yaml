@@ -191,7 +191,7 @@ spec:
     haproxy:
       enabled: true
       size: 2
-      image: percona/haproxy:3.4.7
+      image: percona/haproxy:3.4.9
       imagePullPolicy: IfNotPresent
       serviceAccountName: main-mysql
       priorityClassName: homelab-critical
