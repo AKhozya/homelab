@@ -18,6 +18,13 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-17 — immich drops the IMMICH_HOST override
+
+| Item | Detail |
+|---|---|
+| Override | v3.4.3 starts its own metrics server ([immich-app/immich#33480](https://github.com/immich-app/immich/pull/33480)), so the metrics ports answer with the default host again. `IMMICH_HOST: "0.0.0.0"`, added on 2026-11-19, is gone |
+| Startup warning `The function "user_search" exists but should be removed` | not an immich fault, and immich needs no change. CloudNativePG 1.25.0 creates `public.user_search` in every database for PgBouncer. CloudNativePG 1.31.0 maintains only the copy in the `postgres` database and leaves the old copies in place. The pooler queries the `postgres` copy (`auth_dbname = postgres`). Whether to drop the old copies is a separate decision. Only `postgres` and `cnpg_pooler_pgbouncer` may execute the copy in the immich database |
+
 ### 2026-12-16 — immich upgrades fail on Helm 4.3.3, so its schema check goes off
 
 The upgrade to immich v3.4.3 (#1801, `a38e1a9f`) failed from 21:33 UTC. `FluxResourceNotReady` fired for it. The pods kept running server v3.4.2 and machine learning v3.4.1.
