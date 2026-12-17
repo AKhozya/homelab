@@ -50,6 +50,19 @@ while read -r f; do
 done < "$candidates"
 sort -u "$tmp/repos.raw" > "$tmp/repos"
 
+# For an OCI chart, helm writes "Pulled:" and "Digest:" lines to stderr before the error. A schema
+# error names the bad value only on a later line. If no line starts with "Error:", for example
+# after a panic, print everything.
+helm_error() {
+  awk '
+    NF { line[++n] = $0 }
+    /^Error:/ && !start { start = n }
+    END {
+      for (i = start ? start : 1; i <= n; i++) out = out (out == "" ? "" : " ") line[i]
+      print out
+    }' "$1"
+}
+
 declare -A repo_url
 while IFS='|' read -r name url; do
   [ -n "$name" ] || continue
@@ -113,7 +126,7 @@ while read -r hr; do
       -f "$tmp/values.yaml" >/dev/null 2>"$tmp/err"; then
       echo "OK   $chart@$ver$note"
     else
-      echo "FAIL $chart@$ver -> $(grep -m1 . "$tmp/err")"
+      echo "FAIL $chart@$ver -> $(helm_error "$tmp/err")"
       rc=1
     fi
     rendered=$((rendered + 1))

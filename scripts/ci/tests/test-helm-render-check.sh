@@ -124,19 +124,19 @@ expect "valid values pass with the schema checked" 0 "$ok"$'\n--- rendered 1 cha
 
 new_case
 release - - "$bad_values"
-expect "no flag: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' schema
+expect "no flag: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' "schema.*size"
 
 new_case
 release false false "$bad_values"
-expect "both flags false: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' schema
+expect "both flags false: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' "schema.*size"
 
 new_case
 release true - "$bad_values"
-expect "only install set: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' schema
+expect "only install set: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' "schema.*size"
 
 new_case
 release - true "$bad_values"
-expect "only upgrade set: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' schema
+expect "only upgrade set: the schema is checked" 1 "$bad"$'\n--- rendered 1 chart(s), exit 1' "schema.*size"
 
 new_case
 release true true "$bad_values"
@@ -146,7 +146,7 @@ new_case
 release true true "$bad_values"
 release - - "$bad_values"
 expect "one release's flags do not reach the next release in the file" 1 \
-  "$ok_off"$'\n'"$bad"$'\n--- rendered 2 chart(s), exit 1' schema
+  "$ok_off"$'\n'"$bad"$'\n--- rendered 2 chart(s), exit 1' "schema.*size"
 
 new_case
 release true true "$bad_values"
@@ -158,6 +158,56 @@ new_case
 release true true '{}'
 expect "both flags set: a template error still fails" 1 \
   "$bad"$'\n--- rendered 1 chart(s), exit 1' "size is required"
+
+# These cases put a stand-in helm first in PATH, because a real OCI chart needs a registry. It
+# prints the lines that helm 4.3.1 printed for ghcr.io/immich-app/immich-charts/immich, then runs
+# the real helm.
+real_helm=$(command -v helm)
+mkdir "$work/oci" "$work/panic"
+cat >"$work/oci/helm" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = template ]; then
+  printf '%s\\n' "Pulled: ghcr.io/immich-app/immich-charts/immich:0.13.4" \\
+    "Digest: sha256:9957cfe69ed64f4d4550f39b369c6cf3b2b040bb4d9a5abdced9a60c1153093f" |
+    tee "$work/oci/sent" >&2
+fi
+exec "$real_helm" "\$@"
+STUB
+cat >"$work/panic/helm" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = template ]; then
+  echo "panic: stand-in failure" >&2
+  exit 2
+fi
+exec "$real_helm" "\$@"
+STUB
+chmod +x "$work/oci/helm" "$work/panic/helm"
+
+# expect_line <name> <regex for the whole FAIL line>
+expect_line() {
+  local name=$1 regex=$2 out
+  out=$("$check" "$case_dir" 2>&1) || true
+  if grep -qx -- "$regex" <<<"$out"; then
+    pass=$((pass + 1))
+    echo "ok   $name"
+  else
+    fail=$((fail + 1))
+    echo "FAIL $name: no line matches $regex, output:"
+    sed 's/^/     /' <<<"$out"
+  fi
+}
+
+new_case
+release - - "$bad_values"
+PATH="$work/oci:$PATH" expect_line "an OCI pull does not hide the error" "FAIL demo@1.0.0 -> Error: .*size.*"
+# If the stand-in prints no pull lines, the case above can pass without testing them.
+for prefix in Pulled Digest; do
+  if ! grep -qs "^$prefix: " "$work/oci/sent"; then
+    fail=$((fail + 1))
+    echo "FAIL the stand-in helm did not print its $prefix: line"
+  fi
+done
+PATH="$work/panic:$PATH" expect_line "a failure without an Error: line is shown" "FAIL demo@1.0.0 -> panic: stand-in failure"
 
 echo "--- $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
