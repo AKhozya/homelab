@@ -22,7 +22,8 @@ env:
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   # Must match what kustomize-controller embeds, or CI renders a different tree
-  # than the cluster does. Re-derive it on any Flux bump: the controller's go.mod
+  # than the cluster does. The helm-render job also uses it for postRenderers, which
+  # helm-controller applies: v1.7.3 embeds the same api version. Re-derive it on any Flux bump: the controller's go.mod
   # names a sigs.k8s.io/kustomize/api version, and the kustomize CLI release built
   # on that api version is the match. A replace directive in that go.mod overrides
   # the require line: v1.10.1 requires api v0.21.2 but replaces it with v0.21.1.
@@ -327,6 +328,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-yq
+      - uses: ./.github/actions/install-kustomize
       - name: Offline tests for the check
         run: scripts/ci/tests/test-helm-render-check.sh
       # KUBERNETES_VERSION comes from the workflow-level env above.

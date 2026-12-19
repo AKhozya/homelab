@@ -4,6 +4,10 @@
 # fails only in-cluster after Flux applies it. kube-prometheus-stack 90.0.0 rejects this
 # repo's values that way (2026-09-07, fixed in commit b46d0803).
 #
+# A release's postRenderers can also fail after its chart renders. immich 0.14.0 listed a new volume
+# first, so a JSON patch `test` op on volume 0 failed in the cluster while this check passed
+# (2026-12-19, fixed in commit 1e3be691). So this check applies them too.
+#
 # Every path that renders nothing must fail. A check that silently skips a chart and
 # exits 0 is worse than no check, because it reads as proof the chart is fine.
 set -euo pipefail
@@ -63,6 +67,44 @@ helm_error() {
     }' "$1"
 }
 
+# post_render <manifest> <postRenderers JSON>: run each renderer on the output of the one before, as
+# helm-controller does. Its default strategy, "combined", includes hooks, and so does `helm template`.
+#
+# Kustomize skips a patch whose target matches no object and still exits 0. A chart that renames a
+# Deployment would then lose the patch without an error. So each patch with a target gets a probe
+# build first: the patches before it, which can change what it selects, then an annotation in its
+# place. A patch without a target needs no probe: kustomize fails if its object is missing.
+post_render() {
+  local in=$1 spec=$2 dir="$tmp/post" renderers patches i k target
+  renderers=$(jq length "$spec") || return 1
+  for ((i = 0; i < renderers; i++)); do
+    rm -rf "$dir"
+    mkdir -p "$dir" || return 1
+    cp "$in" "$dir/in.yaml" || return 1
+    patches=$(jq --argjson i "$i" '.[$i].kustomize.patches // [] | length' "$spec") || return 1
+    for ((k = 0; k < patches; k++)); do
+      target=$(jq -c --argjson i "$i" --argjson k "$k" '.[$i].kustomize.patches[$k].target' "$spec") || return 1
+      [ "$target" != null ] || continue
+      # $tmp is new in each run, so no annotation of the chart's own can equal it.
+      jq --argjson i "$i" --argjson k "$k" --arg mark "$tmp" '.[$i].kustomize.patches | {resources: ["in.yaml"],
+        patches: (.[:$k] + [{target: .[$k].target, patch: ({apiVersion: "v1", kind: "Probe",
+          metadata: {name: "probe", annotations: {"ci-probe": $mark}}} | tojson)}])}' \
+        "$spec" > "$dir/kustomization.yaml" || return 1
+      kustomize build "$dir" > "$dir/probe.out" || return 1
+      mark=$tmp yq -N 'select(.metadata.annotations.ci-probe == strenv(mark)) | .kind' \
+        "$dir/probe.out" > "$dir/matched" || return 1
+      if [ ! -s "$dir/matched" ]; then
+        echo "Error: no rendered object matches patch target $target" >&2
+        return 1
+      fi
+    done
+    jq --argjson i "$i" '.[$i].kustomize | {resources: ["in.yaml"], patches: (.patches // []),
+      images: (.images // [])}' "$spec" > "$dir/kustomization.yaml" || return 1
+    kustomize build "$dir" > "$dir/final.out" || return 1
+    cp "$dir/final.out" "$in" || return 1
+  done
+}
+
 declare -A repo_url
 while IFS='|' read -r name url; do
   [ -n "$name" ] || continue
@@ -101,7 +143,12 @@ while read -r hr; do
       rc=1
       continue
     fi
+    # Patch targets name objects, and charts build those names from the release name. These are
+    # Flux's defaults.
+    release=$(yq -N "select(document_index == $idx) | .spec.releaseName // ([.spec.targetNamespace, .metadata.name] | map(select(. != null)) | join(\"-\"))" "$hr")
+    namespace=$(yq -N "select(document_index == $idx) | .spec.targetNamespace // .metadata.namespace // \"default\"" "$hr")
     yq -N "select(document_index == $idx) | .spec.values" "$hr" > "$tmp/values.yaml"
+    yq -N -o=json "select(document_index == $idx) | .spec.postRenderers // []" "$hr" > "$tmp/post.json"
     if [ "${url#oci://}" != "$url" ]; then
       target="$url/$chart"
     elif helm repo add --force-update "chk-$src" "$url" >/dev/null 2>"$tmp/err"; then
@@ -121,9 +168,12 @@ while read -r hr; do
       schema_args=(--skip-schema-validation)
       note=" (values schema not checked: disableSchemaValidation is set)"
     fi
-    if helm template rel "$target" --version "$ver" \
+    if helm template "$release" "$target" --namespace "$namespace" --version "$ver" \
       --kube-version "$KUBE_VERSION" "${API_VERSIONS[@]}" "${schema_args[@]}" \
-      -f "$tmp/values.yaml" >/dev/null 2>"$tmp/err"; then
+      -f "$tmp/values.yaml" >"$tmp/out.yaml" 2>"$tmp/err" &&
+      post_render "$tmp/out.yaml" "$tmp/post.json" 2>>"$tmp/err"; then
+      patches=$(jq '[.[].kustomize.patches // [] | length] | add // 0' "$tmp/post.json")
+      [ "$patches" -eq 0 ] || note+=" ($patches postRenderer patch(es) applied)"
       echo "OK   $chart@$ver$note"
     else
       echo "FAIL $chart@$ver -> $(helm_error "$tmp/err")"
