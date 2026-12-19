@@ -28,7 +28,7 @@ The chart 0.14.0 upgrade (#1833, `13d7dd22`) failed from 22:18 UTC, and `FluxRes
 | Fix | `server.persistence.data` in the chart values now sets the hostPath by name, and the postRenderer no longer touches the library volume. `globalMounts` must name `/data`. If it is missing, the chart mounts the library at `/var/lib/immich-library` |
 | Schema check | The release turns it back on. Chart 0.14.0 bundles its schema, and Helm 4.3.3 accepts it with our values |
 | Machine learning URL | The release no longer sets `IMMICH_MACHINE_LEARNING_URL`. Immich v4 deprecates it, and the chart sets its replacement, `IMMICH_CONFIG_MACHINE_LEARNING_URLS`, to the same address |
-| CI | `helm-render` passed on #1833, because it renders the chart without the release's postRenderers |
+| CI | `helm-render` passed on #1833, because it rendered the chart without the release's postRenderers. It now applies them for every release, and fails on the manifest that #1833 merged |
 
 ### 2026-12-17 — K3s and Executor upgrades, Telegram delivery and cert-manager installation
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Offline tests for how helm-render-check.sh treats disableSchemaValidation. A chart repository on
-# a loopback port serves one small chart to the real helm. The chart's schema wants a number for
-# .size, so a string fails the render if, and only if, helm checks the schema.
+# Offline tests for how helm-render-check.sh treats disableSchemaValidation and postRenderers. A
+# chart repository on a loopback port serves one small chart to the real helm. The chart's schema
+# wants a number for .size, so a string fails the render if, and only if, helm checks the schema.
 #
 # Usage: test-helm-render-check.sh [repo-root]
 set -euo pipefail
@@ -26,9 +26,27 @@ cat >"$work/src/demo/templates/configmap.yaml" <<'TPL'
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: demo
+  name: {{ .Release.Name }}-config
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    ci-probe: matched
 data:
   size: {{ required "size is required" .Values.size | quote }}
+TPL
+cat >"$work/src/demo/templates/pod.yaml" <<'TPL'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ .Release.Name }}-pod
+spec:
+  containers:
+    - name: main
+      image: example.com/demo:1.0.0
+  volumes:
+    - name: cache
+      emptyDir: {}
+    - name: data
+      emptyDir: {}
 TPL
 helm package "$work/src/demo" -d "$work/repo" >/dev/null
 helm repo index "$work/repo"
@@ -71,9 +89,10 @@ spec:
 YAML
 }
 
-# release <install flag> <upgrade flag> <values>: append a HelmRelease. "-" leaves the flag out.
+# release <install flag> <upgrade flag> <values> [postRenderers] [spec line]: append a HelmRelease.
+# "-" leaves the flag out.
 release() {
-  local install="{}" upgrade="{}"
+  local install="{}" upgrade="{}" post=${4:-[]} extra=${5:-}
   [ "$1" = - ] || install="{disableSchemaValidation: $1}"
   [ "$2" = - ] || upgrade="{disableSchemaValidation: $2}"
   cat >>"$case_dir/apps/release.yaml" <<YAML
@@ -93,6 +112,8 @@ spec:
   install: $install
   upgrade: $upgrade
   values: $3
+  postRenderers: $post
+  $extra
 YAML
 }
 
@@ -158,6 +179,68 @@ new_case
 release true true '{}'
 expect "both flags set: a template error still fails" 1 \
   "$bad"$'\n--- rendered 1 chart(s), exit 1' "size is required"
+
+# The inner quotes keep the JSON patch a YAML string. Without them, YAML reads it as a list.
+renderer() { printf '{kustomize: {patches: [{target: %s, patch: %s}]}}' "$1" "'$2'"; }
+pod='{kind: Pod, name: demo-pod}'
+data_is_second='[{"op":"test","path":"/spec/volumes/1/name","value":"data"}]'
+data_is_first='[{"op":"test","path":"/spec/volumes/0/name","value":"data"}]'
+failed=$bad$'\n--- rendered 1 chart(s), exit 1'
+applied() { printf '%s (%s postRenderer patch(es) applied)\n--- rendered 1 chart(s), exit 0' "$ok" "$1"; }
+
+new_case
+release - - "$good_values" "[$(renderer "$pod" "$data_is_second")]"
+expect "a postRenderer patch that applies passes" 0 "$(applied 1)"
+
+new_case
+release - - "$good_values" "[$(renderer "$pod" "$data_is_first")]"
+expect "a failed test op in a postRenderer fails" 1 "$failed" "testing value /spec/volumes/0/name failed"
+
+new_case
+release - - "$good_values" "[$(renderer '{kind: Pod, name: demo-gone}' "$data_is_second")]"
+expect "a patch target that matches no object fails" 1 "$failed" "no rendered object matches.*demo-gone"
+
+new_case
+release - - "$good_values" "[{kustomize: {patches: [{target: $pod, patch: '$data_is_second'}, {target: {kind: Job}, patch: '$data_is_second'}]}}]"
+expect "one matched target does not hide an unmatched one" 1 "$failed" 'no rendered object matches patch target {"kind":"Job"}$'
+
+add_label='[{"op":"add","path":"/metadata/labels","value":{"tier":"demo"}}]'
+drop_label='[{"op":"remove","path":"/metadata/labels"}]'
+by_label='{kind: Pod, labelSelector: tier=demo}'
+
+new_case
+release - - "$good_values" "[{kustomize: {patches: [{target: $pod, patch: '$add_label'}, {target: $by_label, patch: '$data_is_second'}]}}]"
+expect "a target can select what an earlier patch added" 0 "$(applied 2)"
+
+new_case
+release - - "$good_values" "[{kustomize: {patches: [{target: $pod, patch: '$add_label'}, {target: $pod, patch: '$drop_label'}, {target: $by_label, patch: '$data_is_second'}]}}]"
+expect "a target that an earlier patch stopped matching fails" 1 "$failed" "no rendered object matches.*tier=demo"
+
+new_case
+release - - "$good_values" "[{kustomize: {patches: [{patch: '{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"demo-gone\"}}'}]}}]"
+expect "a patch without a target fails if its object is missing" 1 "$failed" "demo-gone"
+
+new_case
+release - - "$good_values" "[{kustomize: {images: [{name: example.com/demo, newTag: 2.0.0}]}}, $(renderer "$pod" '[{"op":"test","path":"/spec/containers/0/image","value":"example.com/demo:2.0.0"}]')]"
+expect "images apply, and a renderer sees the output of the one before" 0 "$(applied 1)"
+
+new_case
+release - - "$good_values" "[$(renderer "$pod" "$data_is_second"), $(renderer "$pod" "$data_is_first")]"
+expect "a failure in the second renderer fails" 1 "$failed" "testing value /spec/volumes/0/name failed"
+
+new_case
+release - - "$good_values" "[$(renderer '{kind: Pod, name: other-pod}' "$data_is_second")]" "releaseName: other"
+expect "releaseName sets the release name" 0 "$(applied 1)"
+
+new_case
+release - - "$good_values" "[$(renderer '{kind: ConfigMap, name: far-demo-config, namespace: far}' '[{"op":"test","path":"/data/size","value":"3"}]')]" "targetNamespace: far"
+expect "targetNamespace prefixes the release name and sets the namespace" 0 "$(applied 1)"
+
+new_case
+release - - "$good_values" "[$(renderer '{kind: Pod, name: demo-gone}' "$data_is_second")]"
+release - - "$good_values"
+expect "one release's postRenderers do not reach the next release in the file" 1 \
+  "$bad"$'\n'"$ok"$'\n--- rendered 2 chart(s), exit 1'
 
 # These cases put a stand-in helm first in PATH, because a real OCI chart needs a registry. It
 # prints the lines that helm 4.3.1 printed for ghcr.io/immich-app/immich-charts/immich, then runs
