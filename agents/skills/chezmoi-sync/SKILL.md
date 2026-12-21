@@ -138,6 +138,7 @@ Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git sym
 - **Plugin marketplace timestamps**: `.claude/plugins/known_marketplaces.json` `lastUpdated` drifts every session. Skip unless plugins changed.
 - **`.chezmoiignore` linux-side**: excludes mac-only files (Library, Brewfile, ghostty, starship.toml, .ssh, source-code, macos-defaults.sh) — don't track those for linux nodes.
 - **Secret leak**: pre-commit chezmoi hook may scan with `--secrets`. For known-safe files (plugin caches), pass `--secrets ignore` if blocked.
+- **A new skill needs a homelab publish decision.** homelab's `scripts/sync-agents.sh` stops on a skill folder that neither homelab's `agents/sync/allowlist.txt` nor `~/.config/sync-agents/denylist.txt` names. If you add a skill folder under `~/.agents/skills`, ask the user which list it goes in. homelab is public, so read the skill before you add it to the allow list.
 - **A deleted skill file stays on Linux machines** unless a line of `.chezmoiremove` covers it. `commit-push.sh` runs `skill-removal-hint.sh`, which suggests Linux block lines for the operator. It never edits the block and never stops the push. Follow § "Skill-removal hint".
 - **A block line also deletes a later skill that reuses its path.** If the hint's report has status 1 and holds a `reuse:` line, the operator decides about it. Follow reference-edge-cases.md § "Skill-removal hint: reuse warnings".
 
