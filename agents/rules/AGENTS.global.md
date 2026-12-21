@@ -29,6 +29,7 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
   - List the requests that still need an answer. Do not imply that they are settled.
   - Verify first, then draft. A correction after sending costs the reader's trust in the rest of the text.
 - **Cost is never a factor.** Never report session spend. Never limit the scope of a task because of budget. Never add a remark afterwards that the work was expensive. Judge the work by its correctness; verification is the intended use of the budget.
+- **Give a time estimate before long work.** If the work will likely take more than 30 minutes, say how long before you start. If it will take much longer than you said, tell the user and say why. The estimate is a report, not a request to cut scope (Cost is never a factor).
 
 ### Standing permissions
 
@@ -81,6 +82,8 @@ The Verification rules still cover every failure outside the check's scope. If t
 
 **Write a measurement or experiment as its goal, the result that would refute the plan, and each condition needed to read the result**, such as the order of two pushes. Leave incidental commands to the run.
 
+**If a plan pins a comparison to a commit, the plan says when to rewrite or remove that comparison**, for example when the migration merges. Then rewrite the comparison as a rule that stays true, or delete it. A pinned comparison can fail if the files change for reasons that have nothing to do with the plan.
+
 ## Implementation
 
 These rules hold for non-trivial implementation work, whether or not a skill guides it:
@@ -115,6 +118,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 - **A pipeline's exit status can hide a failure.** If `pipefail` is off, the status is the last command's: `$?` after `make check | grep error` reports `grep`, not `make`. If the exit code of the first command is what you want, run it without a pipe or read `${PIPESTATUS[0]}`.
 - **If you edit a document with a script,** count its level-two headings (`~/.agents/skills/_shared/md-sections.sh count <file>`, which skips headings inside code fences) before the edit and again after it. If the counts differ and you did not intend it, find the section the edit removed or added.
 - **A mutant that dies against a fixture you wrote proves the fixture, not the system.** Build the fixture from bytes the real system produced, for example a captured page, a recorded response or a rendered file. Do not build it from your idea of the shape.
+- **A check must fail if its setup failed.** If a check reads what a setup step makes, first check that the step ran and succeeded. A stub that never ran leaves the same empty log as a clean run. A failed `sort` can leave the same empty output as no difference. Either way the check passes for the wrong reason.
 - **A grep hit does not prove which section it sits in.** Attribute the hit before you state it: `~/.agents/skills/_shared/md-sections.sh find <file> <needle>` prints each line that holds the needle, with the heading of its section.
 - **Inspect what a subagent wrote.** Its own self-check does not count. A check that searches only for the expected text can pass while the file ends in stray text, such as tool-call closing tags. Read the end of the file (`tail`) and search for stray tags before you trust or commit it.
 
