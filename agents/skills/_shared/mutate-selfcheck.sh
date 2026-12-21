@@ -113,8 +113,8 @@ done
 
 # The suite removes write permission from the file and from the folder: cp -f can
 # replace a read-only file by unlinking it, but not inside a read-only folder.
-# Each printed command must restore the file in bash and in zsh, where a bare
-# "=ls" operand expands to the path of ls.
+# Each printed command must restore the file in the bash that agents run and in
+# macOS /bin/bash 3.2.
 if [[ $(id -u) -eq 0 ]]; then
   echo "skip failed-restore cases: root ignores read-only modes"
 else
@@ -128,13 +128,13 @@ else
     chmod u+w lock "lock/$name"
     recover=$(sed -n 's/^  recover with:   //p' err)
     restored=1
-    for sh in bash zsh; do
+    for sh in bash /bin/bash; do
       printf 'ALPHA\ngamma\n' >"lock/$name"
       (cd lock && "$sh" -c "$recover") >/dev/null 2>&1 || restored=0
       cmp -s -- "lock/$name" original || restored=0
     done
     if [[ $rc -eq 2 && $restored -eq 1 ]] && grep -q '^VOID  restore failed' out; then
-      ok "a failed restore prints a command that works in bash and zsh: $name"
+      ok "a failed restore prints a command that works in both bash versions: $name"
     else
       bad "failed restore of $name: rc=$rc recover=[$recover]"
     fi

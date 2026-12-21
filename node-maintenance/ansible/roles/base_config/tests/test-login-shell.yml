@@ -70,7 +70,7 @@
     - name: Another shell is a change
       ansible.builtin.include_tasks: ../tasks/login-shell.yml
       vars:
-        admin_login_shell: "{{ '/bin/zsh' if _current.stdout == '/bin/sh' else '/bin/sh' }}"
+        admin_login_shell: "{{ '/bin/bash' if _current.stdout == '/bin/sh' else '/bin/sh' }}"
     - name: A change for admin_user, to that shell
       ansible.builtin.assert:
         that:

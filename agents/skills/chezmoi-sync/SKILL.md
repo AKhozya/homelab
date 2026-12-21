@@ -1,6 +1,6 @@
 ---
 name: chezmoi-sync
-description: "AUTO-FIRE, WITHOUT asking, if you have developed and tested an edit under a chezmoi-managed path (~/.claude, ~/.agents incl. skills, ~/.bashrc, ~/.bash_profile, ~/.inputrc, ~/.zshrc, ~/.local/bin, ~/.gitconfig, ~/.ssh/config, ~/.config, ~/.Brewfile): sync it to the chezmoi source, commit and push to dotfiles. If a test needs the user, ask once, then sync on yes. Covers re-add vs forget, templates and the secret scan."
+description: "AUTO-FIRE, WITHOUT asking, if you have developed and tested an edit under a chezmoi-managed path (~/.claude, ~/.agents incl. skills, ~/.bashrc, ~/.bash_profile, ~/.inputrc, ~/.local/bin, ~/.gitconfig, ~/.ssh/config, ~/.config, ~/.Brewfile): sync it to the chezmoi source, commit and push to dotfiles. If a test needs the user, ask once, then sync on yes. Covers re-add vs forget, templates and the secret scan."
 user-invocable: false
 ---
 
@@ -31,7 +31,7 @@ Fire this skill automatically when BOTH conditions hold:
 
 - `~/.claude/**` (settings, hooks, agents, projects/memory; `skills/` entries are symlinks)
 - `~/.agents/**` (canonical skill sources — `~/.claude/skills/` and `~/.codex/skills/` symlink here; skill edits land in this tree and MUST fire this sync)
-- `~/.bashrc`, `~/.bash_profile`, `~/.inputrc`, `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config`, `~/.hushlogin`
+- `~/.bashrc`, `~/.bash_profile`, `~/.inputrc`, `~/.gitconfig`, `~/.ssh/config`, `~/.hushlogin`
 - `~/.config/**` (nvim, gh, git, starship, ghostty)
 - `~/.Brewfile`, and the scripts in `~/.local/bin` that `dot_local/bin/` holds (`fr`, `sw_update`, `brewfile-sync` and others)
 - macOS-only: `~/Library/Application Support/k9s/**`, ghostty config
@@ -133,7 +133,7 @@ Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git sym
 - **A skill file can be under edit by another session right now.** If you need the incident, read reference-edge-cases.md § "Two sessions editing one skill file". Check `ls -l` mtime before editing, prefer small exact-match edits over a rewrite, and after editing grep for the other session's sections to prove you did not clobber them.
 - **`chezmoi apply <file>` does not create a missing parent folder**: it fails with `stat …: no such file or directory`. If the target's folder is new, apply the folder.
 - **Quote a path in a template with `shellQuote`, not `squote`**: `squote` wraps the text in `'…'` without escaping a `'` inside it. For a JSON value that holds a shell command, use `{{ … | shellQuote | toJson }}`.
-- **Templates**: `.bashrc`/`.bash_profile`/`.inputrc`/`.zshrc`/`.ssh/config`/`.claude/settings.json` are `.tmpl` files (OS-gated `{{ .chezmoi.os }}` etc.). Edit the `.tmpl` directly in source — `re-add` writes raw and breaks templating.
+- **Templates**: `.bashrc`/`.bash_profile`/`.inputrc`/`.ssh/config`/`.claude/settings.json` are `.tmpl` files (OS-gated `{{ .chezmoi.os }}` etc.). Edit the `.tmpl` directly in source — `re-add` writes raw and breaks templating.
 - **Live-ahead-of-template drift → NEVER `chezmoi apply`**: if an earlier session edited LIVE `settings.json` (model, enabled plugins) but never synced to the `.tmpl`, `chezmoi diff` shows the stale template as the "target" — `chezmoi apply`/`update` would REVERT live (disable a plugin, flip model). CHECK `chezmoi diff <file>` first; if live is truth, sync live→template by editing the `.tmpl` DIRECTLY (not `re-add` — breaks `{{ }}`; not `apply` — reverts live), then `chezmoi diff` empty = reconciled. If you need the incident, read reference-edge-cases.md § "Live-ahead-of-template drift incident".
 - **Plugin marketplace timestamps**: `.claude/plugins/known_marketplaces.json` `lastUpdated` drifts every session. Skip unless plugins changed.
 - **`.chezmoiignore` linux-side**: excludes mac-only files (Library, Brewfile, ghostty, starship.toml, .ssh, source-code, macos-defaults.sh) — don't track those for linux nodes.

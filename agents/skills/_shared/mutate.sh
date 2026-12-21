@@ -47,8 +47,8 @@ REPLACE_SET=0
 BACKUP=""
 
 # A relative path gets "./": mktemp, cp and cmp read a leading "-" as an option,
-# cmp reads "-" as stdin, and zsh expands a leading "=" in the printed recovery
-# command. A case, not $(...), because $(...) strips trailing newlines.
+# and cmp reads "-" as stdin. A case, not $(...), because $(...) strips trailing
+# newlines.
 TMP_BASE="${TMPDIR:-/tmp}"
 case "$TMP_BASE" in
 /*) ;;
