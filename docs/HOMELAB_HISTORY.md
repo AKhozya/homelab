@@ -18,6 +18,19 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-21 — Audiobookshelf 3.0.0 needs a writable client build and wasm
+
+Renovate's bump to 3.0.0 (#1837, `c85e6910`) crash-looped the new pod from 2026-12-20 22:28 UTC, and `PodCrashLooping` fired. The 2.39.0 pod kept serving, because a rolling update with one replica keeps the old pod until the new one is Ready.
+
+| Item | Detail |
+|---|---|
+| Cause | v3 serves a new Next.js web client. At each start it rewrites the base-path placeholder in `/app/client-react/.next`, and the image expects that folder to be writable. Kyverno requires a read-only root filesystem, so the rewrite failed with `ENOENT: mkdir '/app/client-react/.next/abs-base-path-snapshot'` |
+| Fix (#1838, `0082bd93`) | An init container from the same image copies `.next` into an emptyDir (1Gi) that the server mounts over `.next`. It empties the emptyDir first: a copy over a rewritten build restores the placeholder while `abs-base-path.json` still says the rewrite is done. Both image tags must stay equal |
+| CSP | The v3 comic reader compiles `unrar.wasm`. On the live page, `csp-inline-enforced` blocked `WebAssembly.compile()` with a `CompileError`. `csp-permissive-enforced` allows WebAssembly, so the ingress moves to that tier. Nobody has opened a real comic, EPUB or PDF yet: the library holds only mp3 files |
+| Strategy | `Recreate`: a rolling update ran the old and new pods against one SQLite file at once |
+| Other breaking change | v3 removes the legacy user API token. Clients that used one must log in again or use an API key. Nothing in this repo used one |
+| Checked | Startup log `Next client basePath is "/audiobookshelf"`; `.next` is 35 MB; memory about 85 MiB of 512 MiB; no database migration |
+
 ### 2026-12-19 — immich chart 0.14.0 moves the library volume, so the upgrade fails
 
 The chart 0.14.0 upgrade (#1833, `13d7dd22`) failed from 22:18 UTC, and `FluxResourceNotReady` fired. The failure came before Helm changed anything, so the 0.13.4 release kept running with server and machine learning v4.0.0.
