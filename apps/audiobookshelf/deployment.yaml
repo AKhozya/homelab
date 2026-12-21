@@ -2,11 +2,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: audiobookshelf
-  annotations:
-    # Temporary. Server-side apply cannot switch the live Deployment to Recreate: the defaulted
-    # rollingUpdate stays, and the API rejects the result as Invalid. With this annotation Flux
-    # deletes and recreates the Deployment once. Remove it after that reconcile.
-    kustomize.toolkit.fluxcd.io/force: enabled
 spec:
   replicas: 1
   revisionHistoryLimit: 2
