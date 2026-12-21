@@ -15,6 +15,9 @@ set -euo pipefail
   # Reviews ignore the model in config.toml, so the Mac and the claude-telegram pod
   # review with the same model.
   codex_model="gpt-6.3-astra"
+  # A full ID, because the `opus` alias resolves to different models across Claude Code
+  # versions (2.1.353: Opus 5.5). --model overrides ANTHROPIC_MODEL, which the pod sets.
+  claude_model="claude-opus-5-6"
 
   effort_for() {
     if [[ "$1" == codex ]]; then printf '%s\n' "$codex_effort"; else printf '%s\n' "$claude_effort"; fi
@@ -753,7 +756,7 @@ next part until the end."
       #   into one file.
       local claude_args=(-p --strict-mcp-config
         --settings '{"advisorModel":"","disableAllHooks":true}'
-        --no-session-persistence --effort "$effort" --output-format text)
+        --no-session-persistence --model "$claude_model" --effort "$effort" --output-format text)
       if [[ "$reads" == file ]]; then
         claude_args+=(--tools "")
       else
