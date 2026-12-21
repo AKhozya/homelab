@@ -42,7 +42,13 @@ Each app has one directory under `apps/<name>/`. Image versions: pinned in each 
   | `apps/authentik/ingress.yaml` | no rate-limit (see the authentik item below) |
   | `apps/authentik/homepage-outpost-ingress.yaml` | redirect-https and security-headers only |
   | `infrastructure/configs/databases/couchdb/ingress.yaml` | `csp-strict-enforced` in place of the inline or permissive tier |
-- CSP tiers (enforced): `csp-inline-enforced` (self + unsafe-inline, no eval) — audiobookshelf, executor, homehub, homepage, mealie, paperless-ngx; `csp-permissive-enforced` (+unsafe-eval, explicit opt-in for eval/wasm) — authentik, home-assistant, immich, linkwarden, n8n, pricebuddy, stirling-pdf, uptime-kuma; `csp-strict-enforced` (self only) — couchdb/Fauxton. Global `csp` default = inline tier so new apps can't silently inherit unsafe-eval. `report-uri` omitted everywhere (a cluster-internal report sink is browser-unreachable) — verify CSP via browser console, not Loki.
+- CSP tiers, all enforced. The global `csp` default equals the inline tier, so a new app cannot inherit `unsafe-eval` by accident. No tier sets `report-uri`, because a cluster-internal report sink is unreachable from the browser: check CSP in the browser console, not in Loki.
+
+  | Middleware | `script-src` | Apps |
+  |---|---|---|
+  | `csp-strict-enforced` | `'self'` | couchdb (Fauxton) |
+  | `csp-inline-enforced` | `'self' 'unsafe-inline'` | executor, homehub, homepage, mealie, paperless-ngx |
+  | `csp-permissive-enforced` | `'self' 'unsafe-inline' 'unsafe-eval'`; an app opts in if it needs eval or WebAssembly | audiobookshelf, authentik, home-assistant, immich, linkwarden, n8n, pricebuddy, stirling-pdf, uptime-kuma |
 - Rate limits. Both carry an explicit `period`; if `period` is missing, `average` counts per **second**:
 
   | Middleware | average | period | burst | Apps |
