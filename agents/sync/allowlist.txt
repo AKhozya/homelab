@@ -3,6 +3,7 @@ backup-nightly-verify
 backup-restore-drill
 bash-scripting
 brave-automation
+catch-up
 checkpoint
 chezmoi-sync
 claude-telegram-release
