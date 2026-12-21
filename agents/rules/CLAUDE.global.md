@@ -1,4 +1,4 @@
-<!-- Source-sha256: 11c07a02719593e42000fee066d963bbf0cf6c1aa1cf25e10cea28d3d18febf6 -->
+<!-- Source-sha256: 8c13573582672f96fd6bacf0807c40f48182d239627c7b38b55da969d9d41ce5 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.

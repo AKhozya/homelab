@@ -62,7 +62,7 @@ A script whose first line is `#!/bin/bash`, or a command that starts with `/bin/
 
 **Fix**: start each new script with `#!/usr/bin/env bash`. If a script must keep `#!/bin/bash`, write it for bash 3.2.
 
-`UID=$(...)` fails in bash 3.2 and bash 5.3, where `UID` is read-only, and in zsh, which tries to change the user ID. Use another name.
+`UID=$(...)` fails in bash 3.2 and bash 5.3, where `UID` is read-only. Use another name.
 
 ## 6. `git-commit-style.sh` blocks ANY newline in a `git commit` command
 

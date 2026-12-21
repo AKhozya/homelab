@@ -2,12 +2,12 @@
 # ssh-alias-resolve.sh — single source of truth for homelab node SSH identities.
 # Source this (do not execute); it defines:
 #   SSH_NODE_PORT      65300 (all nodes)
-#   resolve_alias X    print user@host for a zsh alias, plain hostname, or shorthand:
+#   resolve_alias X    print user@host for a shell alias, plain hostname, or shorthand:
 #                      ssh_master_node|gmk-k3s-control-plane|cp  → akhozya@gmk-k3s-control-plane
 #                      ssh_worker_node|worker-node|w1            → akhozya@worker-node
 #                      ssh_worker_node2|worker-node-2|w2         → z3us@worker-node-2
 #                      immich-vm|gpu                             → akhozya@immich-vm
-# Bash scripts cannot use the caller's zsh aliases (ssh_*), so they use this map. Change a host,
+# Scripts cannot use the caller's shell aliases (ssh_*), so they use this map. Change a host,
 # user or port here, not in the scripts that source this.
 # shellcheck disable=SC2034  # consumed by sourcing scripts, not here
 SSH_NODE_PORT=65300

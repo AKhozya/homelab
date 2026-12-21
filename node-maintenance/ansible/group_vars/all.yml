@@ -165,7 +165,7 @@ pacman_packages_base:
 # Mac-only via Homebrew. Nodes have ~no TOML files; cost > benefit to track GH releases.
 # Note: deliberately excluded from the 19 packages the 2026-07-18 fleet-parity audit found
 # hand-installed on W1/W2 (the repo-installable ones are listed above):
-#   flux-bin, viddy, zsh-you-should-use — AUR-only; this list is pacman-only by design.
+#   flux-bin, viddy                    — AUR-only; this list is pacman-only by design.
 #   packagekit, pkgstats, udisks2      — dependency leftovers, not deliberate installs.
 # Node-local extras beyond this list are tolerated drift; the list is a floor, not a whitelist.
 

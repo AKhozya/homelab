@@ -27,7 +27,7 @@ The `watch-reboot.sh` CP `clusterip WEDGED` line is printed **advisory** (host-n
 
 **exit-0 false-complete window.** The watcher's gate conditions are ALL true in the gap *after* `trigger-reboot.sh` fires but *before* phase1 reboots the CP (`phase2-pending` not set yet, CP still on old uptime). A watcher started too early can exit 0 with **no reboot having happened**. Don't treat exit-0 alone as "reboot done" — confirm the reboot actually occurred: CP `uptime -s` shows a fresh boot ts, the run was observed transitioning `phase run-state: running`→`idle`, and per-node `checkupdates`→0. Boot timestamps (CP→W1→W2 ~6 min apart) also prove the `serial:1` ordering held.
 
-**ssh names.** `watch-reboot.sh` uses **ssh_config Host names** (`gmk-k3s-control-plane`, `worker-node`, `worker-node-2`) — those carry user+port (worker-node-2 = z3us, others = akhozya). It does **not** use zsh aliases like `ssh_master_node` (invisible to bash).
+**ssh names.** `watch-reboot.sh` uses **ssh_config Host names** (`gmk-k3s-control-plane`, `worker-node`, `worker-node-2`) — those carry user+port (worker-node-2 = z3us, others = akhozya). It does **not** use shell aliases like `ssh_master_node` (a script cannot see them).
 
 ## Green on every surface but UNPATCHED — rescue-swallowed yay failure (2026-08-01)
 
