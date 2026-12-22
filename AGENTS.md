@@ -15,27 +15,18 @@ K3s **production** (single env — no staging; merge to `main` deploys straight 
 Kustomization deps (branching, not a chain): `flux-system` → { `coredns` | `infrastructure-controllers` → { `infrastructure-configs` → `apps` | `monitoring-controllers` → `monitoring-configs` } }. `coredns` has no `dependsOn`, so DNS never waits on cert-manager or Kyverno health.
 
 ## SSH / sudo
-Agents do not have sudo. Node-side debug + fix workflow: `homelab-node-fix` skill (SSH+TTY pattern). Persistent fixes via ansible roles at `node-maintenance/`. The playbook (`node-maintenance/ansible/node-config.yml`) configures the CP locally and the other three nodes over SSH. These timers run. `node-maintenance/install.sh` installs the first row; the playbook's roles install or enable the rest:
-
-| Timer | Runs on |
-|---|---|
-| `node-maintenance-sync`, `node-maintenance-config`, `node-maintenance`: pull `main` and run the playbook | the CP only |
-| `clusterip-heal-cp-watchdog`, `nas-hardening-probe`, `blocky-fallback-probe` | the CP only |
-| `node-maintenance-security-scan`, `ufw-heal-watchdog`, `ufw-state-metric`, `k3s-image-gc` | every node |
-| OS timers `fstrim`, `logrotate`, `paccache`, `reflector` | every node |
-| `clusterip-heal-watchdog` | W1, W2, immich-vm |
-| `node-isolation-heal-watchdog` | W1, W2. Not on immich-vm, on purpose: its last step is an in-guest reboot, which crashes the NAS host |
-| `immich-gpu-heal-watchdog` | immich-vm only |
+Agents do not have sudo. Node-side debug + fix workflow: `homelab-node-fix` skill (SSH+TTY pattern). Persistent fixes via ansible roles at `node-maintenance/`. The playbook (`node-maintenance/ansible/node-config.yml`) configures the CP locally and the other three nodes over SSH. [`node-maintenance/README.md`](node-maintenance/README.md#which-timers-run-where) lists the timers and the nodes they run on.
 
 To apply a fix now, run on the CP: `sudo systemctl start node-maintenance-sync.service`. It pulls main. If HEAD differs from the recorded applied SHA, it starts `node-maintenance-config.service` to apply the configuration. If the SHAs match, start `node-maintenance-config.service` on the CP instead.
 
-Read cluster state with `kubectl` (+ `jq`); the API is reachable directly from anywhere an agent runs. Never run a `kubectl proxy` on a node: it serves the API with the rights of the kubeconfig behind it to any local process, without a login. No playbook needs one. The claude-telegram pod has no `python3` — `jq`, `node` and `bun` are its JSON tools. The bot has no `pods/exec` in `monitoring`: exec into node-exporter, which runs in each node's host network, would reach the whole LAN. It reads vmsingle, vmalert and Alertmanager through the API server's service proxy (`kubectl get --raw /api/v1/namespaces/monitoring/services/<name>:<port>/proxy/<path>`). The proxy dials pods from the CP's flannel address, 10.42.0.0, so a target's NetworkPolicy must admit that address.
+Read cluster state with `kubectl` (+ `jq`); the API is reachable directly from anywhere an agent runs. Never run a `kubectl proxy` on a node: it serves the API with the rights of the kubeconfig behind it to any local process, without a login. No playbook needs one.
 
-**From the claude-telegram pod**, node SSH runs under the read-only `agent-diag` forced command, so `homelab-node-fix` does not apply there:
-- One command per call: no pipes, redirects, quotes or `&&`, and no space inside an argument.
-- Spell options in full. A short option takes its value as the next argument (`-u k3s-agent`, `-n 50`); a long option takes it after `=` (`--since=-10min`). Attach a value that starts with a dash (`-b-1`).
-- `cat` and `ls` take paths only under `/etc`, `/sys`, `/var/log`, `/usr/local/bin` and `/usr/local/sbin`, plus selected `/proc` files.
-- Read the usage guide [`docs/AGENT_DIAG.md`](docs/AGENT_DIAG.md) before you SSH to a node from the pod, and before you write a prompt, skill or script that the bot runs over node SSH.
+**From the claude-telegram pod**, node SSH runs under the read-only `agent-diag` forced command, so `homelab-node-fix` does not apply there. Send one command per call: no pipes, redirects, quotes or `&&`, and no space inside an argument. The pod has no `python3`: use `jq`, `node` or `bun` for JSON.
+
+| If you are about to | First read |
+|---|---|
+| run a command over node SSH from the pod, or write a prompt, skill or script that the bot runs over node SSH | [`docs/AGENT_DIAG.md`](docs/AGENT_DIAG.md) |
+| read vmsingle, vmalert or Alertmanager from the pod, which has no `pods/exec` in `monitoring`; write a prompt, skill or script that the bot uses to read them; or change a NetworkPolicy on one of them | [`docs/subsystems/monitoring.md`](docs/subsystems/monitoring.md#reads-from-the-claude-telegram-pod) |
 
 Operator sessions from the Mac use a different key and are unrestricted.
 
@@ -67,7 +58,7 @@ Operator sessions from the Mac use a different key and are unrestricted.
 - **SOPS = truth** for secrets + Cloudflare tunnel config.
 - **Kyverno enforces resource limits** all containers (init included), PSS, at least one NetworkPolicy in the namespace of a matched workload (not that it admits the Ingress), image-pin.
 - **`readOnlyRootFilesystem`** needs `/tmp` emptyDir volume.
-- **CI validation — two required checks: `gitleaks secret scan` and `ci-ok`.** [`.github/workflows/README.md`](.github/workflows/README.md) lists the workflows, the jobs that `ci-ok` covers and the `main` ruleset. Nobody, the owner included, can push to `main` directly. A PR needs no approval, so an agent merges its own PR once both checks succeed. `validate.yaml` has no path filter, because a required check must always report. Across the 35 successful runs measured 2026-10-02, it took p50 28s and max 69s. `/gitops-workflow` step 3c says when to watch the merge commit's own run on `main`.
+- **CI validation — two required checks: `gitleaks secret scan` and `ci-ok`.** [`.github/workflows/README.md`](.github/workflows/README.md) lists the workflows, the jobs that `ci-ok` covers and the `main` ruleset. Nobody, the owner included, can push to `main` directly. A PR needs no approval, so an agent merges its own PR once both checks succeed. `validate.yaml` has no path filter, because a required check must always report. `/gitops-workflow` step 3c says when to watch the merge commit's own run on `main`.
 
   | Case | Then |
   |---|---|
@@ -76,17 +67,11 @@ Operator sessions from the Mac use a different key and are unrestricted.
   | the in-cluster bot, which has no GitHub login, runs the script | the script pushes the branch, prints a compare URL for the owner and exits 4 |
   | the checks cannot succeed (an Actions outage or billing block) | nothing merges: stop and ask the owner. If there is an emergency, only the owner may edit the ruleset, under the repo's Settings → Rules → Rulesets, and must restore it afterwards |
 - **Pre-commit review loop.** If a diff is non-trivial, a docs-only one included, take these steps before you commit it:
-  1. Get a static review from the opposite-family peer with the form that [`reference-review-dispatch.md`](agents/skills/peer-reviewed-implementation/reference-review-dispatch.md) gives for your family, plus `--reads repo --cd <worktree>`. The table below gives each form for this repo. In the prompt, tell the reviewer to check the diff against `.claude/review-invariants.md`. `--reads repo --cd <worktree>` lets the reviewer read that file. Pass no `--effort`: the wrapper uses the effort that `reviewer-peer --format json` prints. The wrapper exits 0 only if the reply opens with a well-formed `VERDICT:` line. The reference file gives the other exit codes and how to build the review file.
+  1. Get a static review from the opposite-family peer with the form that [`reference-review-dispatch.md`](agents/skills/peer-reviewed-implementation/reference-review-dispatch.md) gives for your family, plus `--reads repo --cd <worktree>`. In the prompt, tell the reviewer to check the diff against `.claude/review-invariants.md`. `--reads repo --cd <worktree>` lets the reviewer read that file. Pass no `--effort`: the wrapper uses the effort that `reviewer-peer --format json` prints. The wrapper exits 0 only if the reply opens with a well-formed `VERDICT:` line. The reference file gives the other exit codes and how to build the review file.
   2. Process the findings.
   3. Follow the [**round table**](agents/rules/AGENTS.global.md#round-table) to decide whether another review is due. The linked file is this repo's copy of `~/.codex/AGENTS.md`. The table decides when you may commit and when to hand open findings to the user. The rules under it cover a dispatch that returns no verdict.
 
-  | Where you run | Author | Command | What limits the reviewer |
-  |---|---|---|---|
-  | the Mac | Claude | `/Users/akhozya/.agents/skills/peer-reviewed-implementation/scripts/reviewer-peer review --current claude --diff <file> --prompt <file> --out <file> --log <file> --reads repo --cd <worktree>` | by default, Codex runs in its read-only sandbox. The reference's override table gives the exception |
-  | the Mac | Codex | `/Users/akhozya/.agents/skills/peer-reviewed-implementation/scripts/reviewer-peer review --reviewer claude --outputs private --current codex --diff <file> --prompt <file> --reads repo --cd <worktree>`. Keep the prefix up to `--outputs private` exactly: the Codex rule that lets Claude log in outside the Codex sandbox matches only that prefix | Claude gets the `Read`, `Grep` and `Glob` tools only |
-  | the claude-telegram pod | Claude | `/home/akhozya/.agents/skills/peer-reviewed-implementation/scripts/reviewer-peer review --current claude --diff <file> --prompt <file> --out <file> --log <file> --reads repo --cd <worktree>` | the Codex sandbox cannot start under the pod's seccomp profile, so `apps/claude-telegram/deployment.yaml` sets `REVIEWER_PEER_CODEX_SANDBOX=danger-full-access`. Only the prompt's read contract and the pod's own limits bound Codex, and it can write to the pod's checkout |
-
-  The round table, not a fixed round cap, decides when you may commit. Commit `89c6ac0c` records the 2026-08-08 review in which rounds 4 and 5 each found a real defect that a 3-round cap would have shipped.
+  In the claude-telegram pod, the Codex sandbox cannot start under the pod's seccomp profile, so `apps/claude-telegram/deployment.yaml` sets `REVIEWER_PEER_CODEX_SANDBOX=danger-full-access`. There, only the prompt's read contract and the pod's own limits bound Codex. It can write to the pod's checkout.
 
 **No Gemini, no PR-babysitting.**
 - **Review rubric.** Any reviewer (Codex or another agent) MUST check the diff against `.claude/review-invariants.md` — semantic bug-classes CI misses (Flux healthCheck GVK, Kyverno CEL autogen and `orValue` defaults, NetworkPolicy AND/OR, PSS Baseline hostPath, external access = a hostname row in `cloudflared-config-secret.yaml`, not a 2nd Ingress, except a Workers VPC Service origin such as `executor`, etc.). Grep the target file to confirm name/GVK claims before flagging.
