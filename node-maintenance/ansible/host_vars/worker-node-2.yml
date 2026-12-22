@@ -40,10 +40,17 @@ ufw_route_rules_host:
   - { rule: allow, from_ip: 10.42.0.0/16 }
   - { rule: allow, to_ip: 10.42.0.0/16 }
 
-# Primary NIC .network filename — target for the DNS-decoupling drop-in.
-# Static link; its existing `DNS=192.168.1.129` is reset to public DNS via
-# the resolved global drop-in + networkd UseDNS reset.
+# Primary NIC .network filename: the hardening role writes it from `static_ipv4`, with the
+# DNS-decoupling drop-in beside it.
 primary_network_file: 20-wired-static.network
+
+# Static IPv4 (hardening role, tag networkd-static). The DNS drop-in clears per-link DNS, so
+# omit DNS= here.
+static_ipv4:
+  interface: enp2s0
+  address: 192.168.1.126/24
+  gateway: 192.168.1.1
+  required_for_online: routable
 
 # ---- node_isolation_heal (CP-isolation self-recovery watchdog) ----
 # Reboot stagger index 1 → self-reboots at 23min isolated (8min after W1's 15min), so the
