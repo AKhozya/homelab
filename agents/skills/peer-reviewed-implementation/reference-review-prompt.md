@@ -1,0 +1,21 @@
+# Writing and severity guidance for a review request
+
+`scripts/review-appendix` prints the block below, with the tag table from `~/.codex/AGENTS.md` (heading "Round table"). Edit the block here only.
+
+### Writing lens for reviews
+
+```text
+Flag each violation of these writing rules as a finding:
+- A comment earns its place only by naming a coupling, a constraint, a gotcha or a rejected alternative.
+- Length follows the constraint, not the change.
+- Active voice, present tense.
+- One idea per sentence; keep a condition with what it qualifies.
+- A condition starts with "if".
+- No idiom or figure of speech.
+- In Markdown, enumerable facts go in a table, not in prose. If each fact is a single item with nothing to put in a second column, a list is enough.
+
+## Severity
+
+For each CRITICAL, HIGH or MEDIUM finding, identify the affected user, supported caller or data. Describe what triggers the failure, its consequence and how the affected user or operator can recover. If recovery is unknown, say so. Use these facts to justify the grade.
+If you cannot establish that the failure is reachable, mark reachability unverified and name the missing evidence. If the evidence rules out the reported scenario on all supported paths, withdraw the finding.
+```

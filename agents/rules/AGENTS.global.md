@@ -52,37 +52,16 @@ Only the user decides what that file holds. If the user asks for a change to it 
 
 ## Plans
 
-If you prepare a plan, brainstorm the approach first, then write the plan down. Treat the plan as a deliverable and check it as you would check code. Before any implementation:
+If you are about to write or change a plan, first read `~/.agents/skills/peer-reviewed-implementation/reference-plan.md` and follow it. If that file is missing, tell the user and follow the steps below as they stand.
 
-1. **List assumptions, cut corners (shortcuts you chose) and open unknowns in a named section**, not inside the prose. Give each item a tier:
+Brainstorm the approach first, then write the plan down. Treat the plan as a deliverable and check it as you would check code. Before any implementation:
 
-   | Tier | Means |
-   | --- | --- |
-   | ✅ | verified: a probe against the real system, official docs for the version in use, or two independent sources that agree, at least one of them primary |
-   | 🟡 | one source that is not official docs |
-   | ⚠️ | an assumption, an open unknown or your own decision |
-
-   Put every item below ✅ on a "validate before build" list.
-2. **Test that list with a spike instead of reasoning about it.** A spike is a runnable probe against the real system, or a regex or query run over the real tree. Research means official documentation, not the highlights of a blog post. Versions, API signatures and platform limits change fastest, so verify those first.
-3. **Update the plan with the findings.** If a spike confirms an item, record it as ✅, even if the plan does not change. If the spike refutes the item, change the plan and record what the spike showed. If the spike is inconclusive, keep the item's tier and say what the spike showed.
-4. **Trace every change of meaning in a named section.** For each existing field, flag, message or setting whose meaning the plan changes, list every reader and what it does under the new meaning. Search the repo, the outside systems that read it (for example an agent platform's text search, or store and billing dashboards) and the docs.
-5. **Before the plan review, run one fresh reader.** Dispatch an agent with the spec, the plan and one question: "What existing behaviour, outside system or earlier promise does this change that the plan does not mention?" A reader without your framing finds what you cannot.
-6. **Then ask the peer reviewer for a static review of the plan** (Code review section). A plan review catches what a code review cannot: a wrong order of steps, a feature nobody needs, an assumption that nobody checked.
-
-**Inherited assumptions are the dangerous class.** If a plan says "do it the same way as the existing X", it copies X's constraints too, and they may not hold for the new case. Check each one.
-
-**If a plan adds a check that guards against a failure, state the check's scope in a named section.** The section lists the failures this check must catch:
-
-- each failure the change introduces that the check can observe
-- each older failure that the check can observe, and that the user asked the change to close or the plan commits to close
-
-If the user asked the change to close an older failure, or the plan commits to closing one, and this check cannot observe it, name the check or test that closes it.
-
-The Verification rules still cover every failure outside the check's scope. If the system before the change has the same exposure to another way around the check, and neither the user's request nor the plan commits to closing it, do not add it to the plan. Record it as a PRE-EXISTING finding (Code review → Round table).
-
-**Write a measurement or experiment as its goal, the result that would refute the plan, and each condition needed to read the result**, such as the order of two pushes. Leave incidental commands to the run.
-
-**If a plan pins a comparison to a commit, the plan says when to rewrite or remove that comparison**, for example when the migration merges. Then rewrite the comparison as a rule that stays true, or delete it. A pinned comparison can fail if the files change for reasons that have nothing to do with the plan.
+1. List assumptions, shortcuts you chose and open unknowns in a named section. Mark each one ✅ verified, 🟡 one source that is not official docs, or ⚠️ assumed, unknown or your own decision.
+2. Test every item below ✅ with a spike instead of reasoning about it: a runnable probe against the real system, or a regex or query run over the real tree.
+3. Update the plan with what each spike showed.
+4. Trace every change of meaning: list every reader of each field, flag, message or setting whose meaning changes, and what it does under the new meaning.
+5. Run one fresh reader, an agent that gets only the spec, the plan and this question: "What existing behaviour, outside system or earlier promise does this change that the plan does not mention?"
+6. Ask the peer reviewer for a static review of the plan (Code review section).
 
 ## Implementation
 
@@ -111,9 +90,9 @@ These rules apply to every change, however small. Most concern code; the rules o
   2. Confirm that the test passes.
   3. Break the code it checks with `~/.agents/skills/_shared/mutate.sh`, one mutant per call.
   4. Confirm that the same test now fails because of your edit.
-  5. Confirm that the code is restored. If the script reports a mutant left in the tree, run the recovery command it prints.
+  5. Confirm that the code is restored. If the script reports a mutant left in the tree, run the recovery command it prints before you do anything else.
 
-  If the run cannot show whether the test catches the change, the script reports VOID. VOID is not a verdict. Do not write a loop that edits, tests and restores the file itself: such a loop repeats the faults that the script reports as VOID.
+  VOID means that the run proved nothing: it is not a verdict. Do not write a loop that edits, tests and restores the file itself.
 - **A check can match itself.** If a search pattern can match the command, script or fixture that holds it, split the pattern. Put the data or the test cases in a file and search the file.
 - **A pipeline's exit status can hide a failure.** If `pipefail` is off, the status is the last command's: `$?` after `make check | grep error` reports `grep`, not `make`. If the exit code of the first command is what you want, run it without a pipe or read `${PIPESTATUS[0]}`.
 - **If you edit a document with a script,** count its level-two headings (`~/.agents/skills/_shared/md-sections.sh count <file>`, which skips headings inside code fences) before the edit and again after it. If the counts differ and you did not intend it, find the section the edit removed or added.
@@ -132,10 +111,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 ## Git and commits
 
 - Write each commit message on one line, with no mention of an AI tool.
-- **If a commit fails with `fatal: failed to write commit object` and its output also has an `error: 1Password:` line, the 1Password signer cannot sign**, for example because 1Password is locked. Two examples from transcripts:
-
-  - `error: 1Password: agent returned an error`
-  - `error: 1Password: Could not connect to socket. Is the agent running?`
+- **If a commit fails with `fatal: failed to write commit object` and its output also has an `error: 1Password:` line, the 1Password signer cannot sign**, for example because 1Password is locked.
 
   Git is not at fault. The failed commit leaves the staged changes in place. Retry the commit unsigned (`-c commit.gpgsign=false`) without asking for an unlock. If the output has `fatal: failed to write commit object` but no `error: 1Password:` line, do not retry unsigned: fix the cause the error names, or stop and ask.
 - **`git commit` commits the whole index**, not only the paths you passed to `git add`. A shared checkout often holds other work in progress.
@@ -147,7 +123,7 @@ These rules apply to every change, however small. Most concern code; the rules o
   - If you pulled already, run `git status --short` and `git stash list`.
   - If the re-apply conflicts, Git leaves the file unmerged (for example `UU`) and keeps the stash as `autostash`. Stop and ask the user. Do not edit the file or apply the stash until the user answers.
 - **The message comes before `--`.** Everything after `--` is a path, so `git commit -- <paths> -m '<msg>'` fails with `error: pathspec '-m' did not match any file(s)`.
-- **If `git push` hangs after it authenticated and uploaded the pack**, stop it. Check the destination branch, `<branch>`, at every push URL with one command. It prints one line per URL and never the URL itself, because a push URL can hold a token: `git remote get-url --push --all <remote> | while read -r u; do git ls-remote --exit-code "$u" refs/heads/<branch> 2>/dev/null || echo "missing or failed"; done`. If the push names a URL instead of a remote, check that URL. If every line holds the commit you pushed, the branch push succeeded. Otherwise stop and ask. An HTTP/2 stall can cause the hang. The user decides whether to repeat the same push as `git -c http.version=HTTP/1.1 push <same arguments>`.
+- **If `git push` hangs after it authenticated and uploaded the pack**, stop it and do not push again: the push may have succeeded. Read `~/.agents/skills/peer-reviewed-implementation/reference-git-push-hang.md`, which gives the check for each push URL. If that check does not show your commit at every URL, or the file is missing, stop and ask. The user decides whether to push again.
 - **If you push a PR branch from a worktree, use `git push origin HEAD:refs/heads/<pr-branch>`.** If the local branch name differs from the PR branch, `push.default=current` sends a plain `git push` to a remote branch of the local name, which misses the PR without an error. If the branch is a throwaway, make its first push with `branch-drop.sh create` instead (Cleaning up branches).
 
 ### Cleaning up branches
@@ -164,7 +140,7 @@ Before you delete any throwaway branch or its worktree, including one the user a
 
 Give each throwaway a unique name, for example `probe-<date>-<random>`. Make its first push only with `~/.agents/skills/_shared/branch-drop.sh create --repo <repo> --branch <name>`, because `drop` deletes a remote branch only if `create` made it.
 
-`~/.agents/skills/_shared/worktree-cleanup.sh --apply` without a worktree path removes every merged worktree and every orphan branch the scan lists, so run it only with the user's approval. If you pass the path of a worktree that you created, and its branch is a branch from the first row, it needs no approval. If you did not create the worktree, ask first.
+If `worktree-cleanup.sh --apply` has no worktree path, get the user's approval first. It removes every merged worktree and orphan branch in the scan.
 
 ## Code review
 
@@ -186,23 +162,12 @@ A static review means: the reviewer reads the files you give it, runs only the r
 
 ### Writing lens for reviews
 
-Include the writing and severity guidance below in each review request. If the `peer-reviewed-implementation` skill is installed, its `scripts/review-appendix` prints this block and the tag table under "Round table".
+Append the output of `~/.agents/skills/peer-reviewed-implementation/scripts/review-appendix` to each review request. It prints the writing rules, the severity guidance and the tag table under "Round table". If the script is missing or fails, ask the reviewer for these things instead:
 
-```text
-Flag each violation of these writing rules as a finding:
-- A comment earns its place only by naming a coupling, a constraint, a gotcha or a rejected alternative.
-- Length follows the constraint, not the change.
-- Active voice, present tense.
-- One idea per sentence; keep a condition with what it qualifies.
-- A condition starts with "if".
-- No idiom or figure of speech.
-- In Markdown, enumerable facts go in a table, not in prose. If each fact is a single item with nothing to put in a second column, a list is enough.
-
-## Severity
-
-For each CRITICAL, HIGH or MEDIUM finding, identify the affected user, supported caller or data. Describe what triggers the failure, its consequence and how the affected user or operator can recover. If recovery is unknown, say so. Use these facts to justify the grade.
-If you cannot establish that the failure is reachable, mark reachability unverified and name the missing evidence. If the evidence rules out the reported scenario on all supported paths, withdraw the finding.
-```
+- apply the Writing section of this file and the tag table under "Round table";
+- for each CRITICAL, HIGH or MEDIUM finding, give the affected user or data, the trigger, the consequence and the recovery;
+- if the evidence does not show that a failure is reachable, mark it unverified and name the missing evidence;
+- if the evidence rules out a finding on all supported paths, withdraw it.
 
 Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length).
 
@@ -232,24 +197,9 @@ Verify each tag as you verify the finding. If you dispute a tag, record your rea
 | CRITICAL or HIGH | tell the user in the same turn, and ask whether this change should fix it |
 | anything else | tell the user in your report on this round. If the user asks, fix it in this change |
 
-Record each PRE-EXISTING finding that this change does not fix. The user's standing permission, dated 2026-12-06, covers each GitHub issue that meets the conditions below. If you can confirm every condition below, file the issue without asking, and give its link to the user in your report. If you cannot confirm a condition, if one fails, or if GitHub does not create the issue, describe the finding to the user in chat instead.
-
-| Condition | How to check it |
-| --- | --- |
-| the repo is on GitHub | `gh repo view` succeeds |
-| the user owns the repo, or has authorized issue filing for this project | either `gh repo view --json isInOrganization,owner` shows `false` and the login that `gh api user -q .login` prints, and the user has named that login as their own; or a row in `~/.config/agents/standing-permissions.md` grants this task for this project, under the rules in Standing permissions |
-| the issue exposes nothing | no line of the issue shows a secret, personal data, an unfixed security weakness, or anything else that some reader of the repo's issues should not see |
+Record each PRE-EXISTING finding that this change does not fix. Before you record one, read "Filing a PRE-EXISTING finding" in `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`: it gives the form for an issue or a chat note, and how to check each condition below. The user's standing permission, dated 2026-12-06, covers a GitHub issue only if the repo is on GitHub, the user owns it or authorized filing there, and the issue exposes nothing. If you can confirm every condition, file the issue without asking and give its link to the user in your report. If you cannot confirm a condition, if one fails, or if that file is missing, describe the finding to the user in chat instead.
 
 In the next review request on this change, list each such finding with its `file:line`, a one-line description, and its issue link or the words "told the user". If the finding still qualifies as PRE-EXISTING, the reviewer skips it in that review.
-
-Write the issue or the chat note as a short brief, then these bullets:
-
-- what is wrong
-- where it is (`file:line`)
-- why it matters
-- how to see it
-
-Follow Plain English (Writing section) and the `avoid-ai-writing` skill.
 
 Read the round outcome row from the INTRODUCED findings still open after the round, disputed tags included: a finding the reviewer confirms as closed does not count, and a finding you dispute does. "Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
 

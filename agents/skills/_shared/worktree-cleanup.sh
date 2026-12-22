@@ -72,7 +72,9 @@ if [[ -n $TARGET ]]; then
   }
   TARGET="$RESOLVED"
 fi
-MAIN_WT=$(git -C "$REPO" worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
+# awk reads to the end: if it exits at the first match, git can receive SIGPIPE while it still
+# writes. pipefail then ends this script with status 141 and no message.
+MAIN_WT=$(git -C "$REPO" worktree list --porcelain | awk '/^worktree / && !n++ {print substr($0,10)}')
 REPO_ABS=$(cd "$REPO" && pwd)
 # full symbolic ref (refs/heads/…) so a same-named tag can never shadow it
 DEFAULT=$(git -C "$MAIN_WT" symbolic-ref HEAD 2>/dev/null || echo refs/heads/main)

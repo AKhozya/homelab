@@ -379,4 +379,26 @@ run_from "$C/primary" wt-a --teardown
 rm -f "$C/bin/git"
 check "M9 a failed lookup after the delete: exit 3" eval 'test "$RC" = 3 && grep -q "could not check whether branch '\''wt-a'\'' still exists" <<<"$OUT"'
 
+# M11: the stub adds more text than a pipe can hold, so git still writes when a reader stops early.
+# A short list fits in the pipe, and the fault then shows only on some runs.
+setup longlist
+add_branch wt-b
+cat >"$C/bin/git" <<EOF
+#!/usr/bin/env bash
+real=$(printf '%q' "$(command -v git)")
+if [[ " \$* " == *" worktree list --porcelain "* ]]; then
+  list=\$("\$real" "\$@") || exit
+  # worktree-cleanup.sh lists worktrees through this stub too, so log which script asked.
+  ps -o args= -p "\$PPID" >>$(printf '%q' "$C/padded.log")
+  printf '%s\npadding %200000s\n\n' "\$list" x
+  exit
+fi
+exec "\$real" "\$@"
+EOF
+chmod +x "$C/bin/git"
+run wt-a --teardown
+rm -f "$C/bin/git"
+check "M11 fixture: the stub sends the long list to both merge lookups" eval 'test "$(grep -c "merge-worktree\.sh" "$C/padded.log")" = 2'
+check "M11 a long worktree list does not end the script: exit 0, torn down" eval 'test "$RC" = 0 && test ! -d "$C/wt-a" && test -d "$C/wt-b"'
+
 exit "$fail"

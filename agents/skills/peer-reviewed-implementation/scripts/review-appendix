@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
 # Print the fixed part of a review prompt: the INTRODUCED/PRE-EXISTING tag table
-# and the writing lens, both read from the rules file at run time, so a prompt
-# never carries a stale copy.
+# from the rules file and the writing lens from reference-review-prompt.md, both
+# read at run time, so a prompt never carries a stale copy.
 #
 # Usage
-#   review-appendix [rules-file]      default: ~/.codex/AGENTS.md
+#   review-appendix [rules-file [lens-file]]
+#                                     default: ~/.codex/AGENTS.md and
+#                                     ../reference-review-prompt.md
 #   review-appendix >appendix.md && cat my-prompt.md appendix.md >prompt.md
 #
 # Exit 0 both blocks printed
-#      2 the rules file is unreadable, or a block is missing, empty or not
+#      2 a source file is unreadable, or a block is missing, empty or not
 #        closed; the script prints nothing on stdout
 #
-# If the rules file renames "### Writing lens for reviews" or the bold "**Ask
-# the reviewer to tag each finding" line, the script exits 2 instead of printing
-# an empty section.
+# If the lens file renames "### Writing lens for reviews" or the rules file
+# renames the bold "**Ask the reviewer to tag each finding" line, the script
+# exits 2 instead of printing an empty section.
 set -euo pipefail
 
 rules=${1:-$HOME/.codex/AGENTS.md}
+lens_file=${2:-$(dirname "${BASH_SOURCE[0]}")/../reference-review-prompt.md}
 die() {
   printf 'review-appendix: %s\n' "$1" >&2
   exit 2
 }
 [[ -r $rules ]] || die "cannot read $rules"
+[[ -r $lens_file ]] || die "cannot read $lens_file"
 
 # A heading line ends the search only outside the fence: a lens line may start with "#".
 # If the closing fence is missing, awk exits 3 at the next fence line that has a
@@ -36,8 +40,8 @@ lens=$(awk '
   fence && /^```/ { exit 3 }
   fence { print }
   END { if (!closed) exit 3 }
-' "$rules") || die "no closed writing-lens block under '### Writing lens for reviews' in $rules"
-[[ -n $lens ]] || die "the writing-lens block in $rules is empty"
+' "$lens_file") || die "no closed writing-lens block under '### Writing lens for reviews' in $lens_file"
+[[ -n $lens ]] || die "the writing-lens block in $lens_file is empty"
 
 # The table must start at the first non-blank line after the anchor. A second
 # table (the PRE-EXISTING routing table) follows a paragraph later; if the tag

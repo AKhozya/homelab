@@ -29,7 +29,7 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
    - Update the plan when research changes scope, risk, or file targets.
 
 4. **Pre-Implementation Review**
-   - Before dispatch, follow "Plans" in `~/.codex/AGENTS.md` for tracing changes of
+   - Before dispatch, follow [reference-plan.md](reference-plan.md) for tracing changes of
      meaning and sending the spec and plan to a fresh reader.
    - Run `scripts/reviewer-peer --current <current-family> --format json` from
      this skill.

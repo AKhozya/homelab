@@ -37,7 +37,8 @@ If you query vmalert or VMSingle by hand, read `reference-cases.md` § "Gotchas 
 bash ~/.agents/skills/monitoring-check/scripts/check-vm.sh   # memory + series + targets
 ```
 `check-vm.sh` and `check-loki.sh` use `kubectl port-forward`, which the claude-telegram bot's RBAC
-does not grant. From the bot, query vmsingle through the API service proxy instead (AGENTS.md).
+does not grant. From the bot, query vmsingle through the API service proxy instead (homelab
+`docs/subsystems/monitoring.md`, "Reads from the claude-telegram pod").
 
 ## Alert won't clear — triage decision tree
 
