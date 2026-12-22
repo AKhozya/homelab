@@ -11,6 +11,20 @@ scan timer:
 | Sync | every 10 minutes (`node-maintenance-sync.timer`) | Pulls `main` onto the CP and installs changed playbooks and units |
 | Security scan | the 1st of each month, 04:00 plus up to an hour's random delay | lynis and rkhunter on each node |
 
+### Which timers run where
+
+`install.sh` installs the first row; the playbook's roles install or enable the rest:
+
+| Timer | Runs on |
+|---|---|
+| `node-maintenance-sync`, `node-maintenance-config`, `node-maintenance`: pull `main` and run the playbook | the CP only |
+| `clusterip-heal-cp-watchdog`, `nas-hardening-probe`, `blocky-fallback-probe` | the CP only |
+| `node-maintenance-security-scan`, `ufw-heal-watchdog`, `ufw-state-metric`, `k3s-image-gc` | every node |
+| OS timers `fstrim`, `logrotate`, `paccache`, `reflector` | every node |
+| `clusterip-heal-watchdog` | W1, W2, immich-vm |
+| `node-isolation-heal-watchdog` | W1, W2. Not on immich-vm, on purpose: its last step is an in-guest reboot, which crashes the NAS host |
+| `immich-gpu-heal-watchdog` | immich-vm only |
+
 Telegram messages reuse the `backup-replication/backup-telegram` bot.
 
 ## Drift-heal (Ansible)

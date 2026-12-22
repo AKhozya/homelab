@@ -79,6 +79,10 @@ Alertmanager does not authenticate requests to port 9093. The `am.h0melab.work` 
 | pods labelled `app.kubernetes.io/name: prometheus` | 9093, 8080 | none: the stack runs no Prometheus pod, so no pod matches; 8080 is the config-reloader metrics port |
 | pods labelled `app.kubernetes.io/name: alertmanager` | 9094 TCP and UDP | the HA gossip mesh between Alertmanager pods |
 
+## Reads from the claude-telegram pod
+
+The claude-telegram bot has no `pods/exec` in `monitoring`: exec into node-exporter, which runs in each node's host network, would reach the whole LAN. It reads vmsingle, vmalert and Alertmanager through the API server's service proxy (`kubectl get --raw /api/v1/namespaces/monitoring/services/<name>:<port>/proxy/<path>`). The proxy dials pods from the CP's flannel address, 10.42.0.0, so a target's NetworkPolicy must admit that address.
+
 ## Dashboards
 - ConfigMaps labeled `grafana_dashboard: "1"` auto-loaded by the Grafana dashboard sidecar (chart defaults; `sidecar.dashboards.enabled` in `kube-prometheus-stack/release.yaml`)
 - `monitoring/configs/grafana-dashboards/`: cnpg, redis, traefik-k8s, loki-stack, cert-manager, backup-monitoring, node-maintenance
