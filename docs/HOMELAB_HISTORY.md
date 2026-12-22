@@ -53,7 +53,9 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 | Popeye | A (90) |
 | k3s | 1.38 has release candidates only, so the Dashboard-approval row stays |
 
-Three read-only passes over docs, comments and skills found stale statements; this change corrects them. HISTORY now starts at 2026-09-26; the Q3 2026 Milestones row covers the entries that went.
+Three read-only passes over docs, comments and skills found stale statements; this change corrects them. HISTORY now starts at 2026-09-26; the Q3 2026 Milestones row covers the entries that this review removes.
+
+Not done: the monthly restore drill and the secrets archive. `docs/BACKUP_STRATEGY.md` asks for both every month, and HISTORY records no monthly drill. The drill needs a dump from the NAS, and the Mac no longer holds the SSH key `~/.ssh/zl_nas_ed25519`. ANALYSIS now has a deadlines row for both.
 
 ### 2026-12-21 — Audiobookshelf 3.0.0 needs a writable client build and wasm
 

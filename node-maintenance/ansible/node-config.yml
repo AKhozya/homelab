@@ -154,8 +154,8 @@
 # The rolling restart installs k3s_version node by node; this play only decides whether to start
 # it. The start reports changed, so node-config-notify.sh reports the queued
 # upgrade. A refused version fails here, so its alert names the verdict.
-# If the version check fails, Ansible skips the remaining plays for the CP. So the firewall report
-# play runs first, or its alerts would be lost. The Blocky fallback play below is skipped.
+# The firewall report play runs first, so that it can still report alerts: if the version check
+# fails, Ansible skips the remaining plays for the CP, the Blocky fallback play included.
 - name: Node config drift-heal — queue a k3s upgrade if k3s_version moved
   hosts: control_plane
   become: true
