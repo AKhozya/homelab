@@ -108,6 +108,6 @@ GPG AES256 symmetric (passphrase prompt or `GPG_PASSPHRASE`); output `secrets-ba
 
 ## Verification
 - Manual run: `kubectl create job -n kube-system --from=cronjob/pvc-backup pvc-backup-manual-$(date +%s)`
-- Drill: [`backup-restore-drill`](../../agents/skills/backup-restore-drill/SKILL.md) covers the schedule that the BACKUP_STRATEGY.md checklist sets: a single-database test restore to a scratch namespace each month, and a full DR restore on spare hardware each quarter. The CouchDB restore steps are in `docs/disaster-recovery/README.md`.
+- Drill: [`backup-restore-drill`](../../agents/skills/backup-restore-drill/SKILL.md) covers the schedule that the BACKUP_STRATEGY.md checklist sets: a single-database test restore each month, to a scratch namespace or, for PostgreSQL, to a local container on the Mac, and a full DR restore on spare hardware each quarter. The CouchDB restore steps are in `docs/disaster-recovery/README.md`.
 - Replication validates each backup type daily (table above); failure → Telegram with the failed step
 - Grafana dashboard: `monitoring/configs/grafana-dashboards/backup-monitoring-dashboard.yaml`

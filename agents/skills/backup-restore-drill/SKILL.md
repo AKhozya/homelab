@@ -1,6 +1,6 @@
 ---
 name: backup-restore-drill
-description: Use for the MONTHLY single-DB test restore (to a scratch namespace) or the QUARTERLY full DR drill (to spare hardware) from the BACKUP_STRATEGY.md checklist, or when asked to "test restore", "verify backups actually restore" or "DR drill". The prod cluster is never a restore target. Captures evidence.
+description: Use for the MONTHLY single-DB test restore (to a scratch namespace, or for PostgreSQL to a local container on the Mac) or the QUARTERLY full DR drill (to spare hardware) from the BACKUP_STRATEGY.md checklist, or when asked to "test restore", "verify backups actually restore" or "DR drill". The prod cluster is never a restore target. Captures evidence.
 user-invocable: false
 ---
 
@@ -10,7 +10,7 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
 
 ## Hard rails
 
-- **Scratch namespace only** (`drill-<engine>-<date>`), delete after. NEVER restore over `databases`/app namespaces — single env = prod.
+- **Scratch namespace only** (`drill-<engine>-<date>`), delete after. One exception: PostgreSQL on the Mac restores into a local container (monthly step 2). NEVER restore over `databases`/app namespaces — single env = prod.
 - **No app cutover.** Drill validates data, not traffic. Don't repoint Services/apps at drill DBs.
 - Backups live on NAS `…/backups/homelab` (rsyncd, uid=akhozya, readable no-sudo); the worker-node → NAS replication has no second copy. Recency is by **NAME not mtime** (memory `[[reference_nas]]`).
 - Verify the dump BEFORE restoring: SHA-256 + tar-list (recipe in `[[reference_nas]]`); a partial dump restoring "successfully" = false confidence.
@@ -22,8 +22,19 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
    git log -p --format= -G '^### .*Monthly restore drill' -- docs/HOMELAB_HISTORY.md |
      grep '^+### .*Monthly restore drill' | sort -r | head -1
    ```
-   Take the engine after it in this order: PG → MySQL → CouchDB → PVC. If it prints nothing, start with PG (no monthly drill was recorded up to 2026-12-22).
+   Take the engine after it in this order: PG → MySQL → CouchDB → PVC. If it prints nothing, start with PG.
 2. Fetch latest dump from NAS, checksum-verify.
+   **From the Mac, restore PostgreSQL into a local container instead of steps 3 and 5.** The Claude Code rules deny
+   `kubectl delete namespace`, so an agent cannot remove a scratch namespace. On 2026-12-22 all seven databases took 29 s:
+
+   | Setting | Why |
+   |---|---|
+   | the image that `infrastructure/configs/databases/postgres/cluster.yaml` pins, started with `docker run --rm --network none` | same server version and extensions as production, and no way to reach it |
+   | `initdb -E UTF8 --locale=C.UTF-8` | if `initdb` selects `SQL_ASCII`, linkwarden's ICU collation fails |
+   | `--shm-size 1g` | if the container has Docker's default of 64 MB, immich's `clip_index` build fails |
+   | one `createdb` per dump, then `pg_restore --no-owner --no-privileges` | the scratch server has no app roles |
+
+   Run step 4 against it. Then `docker stop` the container, delete the dump and the extracted files, and record the evidence (§ Evidence).
 3. Scratch restore: spin minimal single-instance DB pod in the drill ns (plain container, NOT operator CR — no CNPG/Percona churn), load dump.
    Every Kyverno ValidatingPolicy in `infrastructure/configs/kyverno-policies/` runs in Deny.
    No policy excludes the scratch ns. If the ns or pod misses any row below, Kyverno rejects the pod:
