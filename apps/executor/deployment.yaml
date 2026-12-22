@@ -31,7 +31,7 @@ spec:
         # is missing and ALLOW_NO_OWNER is not true, the pod does not start. The owner writes
         # the marker after setup.
         - name: owner-guard
-          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.97
+          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.99
           command:
             - /bin/sh
             - -c
@@ -62,7 +62,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: executor
-          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.97
+          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.99
           ports:
             - name: http
               containerPort: 4400
