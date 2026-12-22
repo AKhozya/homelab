@@ -55,7 +55,7 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 | ISP router (ZTE) | off. The operator keeps it for rollback |
 | DHCP pool | .20 to .99; the eero's leases last 4 hours |
 | DNS the eero provides | .129 (cluster Blocky) and .127 (CP Blocky fallback), custom DNS in the eero app |
-| Node addresses | static on each node: CP .127, worker-node .129, worker-node-2 .126, immich-vm .231. Ansible writes the file from `static_ipv4` in host_vars (hardening role, tag `networkd-static`); W2's file is still hand-made. The eero also reserves each address by MAC |
+| Node addresses | static on each node: CP .127, worker-node .129, worker-node-2 .126, immich-vm .231. Ansible writes the file from `static_ipv4` in host_vars (hardening role, tag `networkd-static`). The eero also reserves each address by MAC |
 | NAS address | .136 by DHCP, a 4-hour lease from the eero |
 | NAS reservation | the eero reserves .136 for the NAS |
 | eero network | one network, `z3us`: Cupboard is the gateway (ONT on port 2, the MS308 switch on port 1); Office and Living Room connect to the gateway by cable through the MS308 |
