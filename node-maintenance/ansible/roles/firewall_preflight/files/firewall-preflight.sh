@@ -21,8 +21,8 @@
 # Exits 0: preflight is best-effort, and hard UFW failures surface in the
 # subsequent ufw tasks.
 # Exits 3 if recovery flushes all rules and the healer cannot verify the
-# portmap CNI entry rules. The role records that, and node-config.yml's last
-# play fails the node.
+# portmap CNI entry rules or kube-proxy's jumps. The role records that, and
+# node-config.yml's report play fails the node.
 # The script emits the settle outcome (ok/timeout) as a metric line for the
 # node-exporter textfile collector.
 

@@ -61,6 +61,10 @@ if [ ! -d "${BACKUP_DIR}/secrets" ]; then
     exit 1
 fi
 
+# Archives from before 2026-12-22 can hold an empty file for a Secret that did not exist
+# (blocky-config.json). `kubectl apply` fails on it, and set -e then stops the restore.
+find "${BACKUP_DIR}/secrets" -name '*.json' -empty -delete
+
 # =============================================================================
 # CRITICAL - SOPS Age Key (must be first, needed for Flux to decrypt secrets)
 # =============================================================================
@@ -213,10 +217,10 @@ kubectl create namespace homehub --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f "${BACKUP_DIR}/secrets/homehub-password.json"
 echo "   ✅ HomeHub"
 
-# Blocky DNS
-if [ -f "${BACKUP_DIR}/secrets/blocky-config.json" ]; then
-    kubectl create namespace blocky --dry-run=client -o yaml | kubectl apply -f -
-    kubectl apply -f "${BACKUP_DIR}/secrets/blocky-config.json"
+# Blocky DNS. The namespace does not depend on the file: infrastructure-configs needs it.
+kubectl create namespace blocky --dry-run=client -o yaml | kubectl apply -f -
+if [ -f "${BACKUP_DIR}/secrets/blocky-credentials.json" ]; then
+    kubectl apply -f "${BACKUP_DIR}/secrets/blocky-credentials.json"
     echo "   ✅ Blocky"
 fi
 

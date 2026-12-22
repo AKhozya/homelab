@@ -89,7 +89,7 @@ The scripts are tracked in Git; `.gitignore` excludes only their output (`.backu
 - **Cloudflare:** API token (cert-manager), tunnel credentials + config, mgmt API token
 - **Monitoring:** Grafana admin, Alertmanager Telegram, VMAgent couchdb auth mirror
 - **DB:** `redis-passwords` + `redis-acl-secret`; `postgres-admin-user` + PG app users (authentik, immich, linkwarden, mealie, n8n, paperless, blocky); `mysql-cluster-secrets` + uptime-kuma, pricebuddy
-- **App secrets:** all apps with secrets (homepage = none by design, config in git ConfigMap)
+- **App secrets:** the app Secrets that the script lists. The others, for example `executor-env` and `warp-beacon-key`, exist only as SOPS files in Git and come back with Flux. homepage has none
 - **Backup replication:** NAS rsync creds + Telegram
 - **OIDC:** only `grafana-oidc` standalone; rest embedded in app secrets; immich/audiobookshelf store OIDC in their internal DB via web UI
 

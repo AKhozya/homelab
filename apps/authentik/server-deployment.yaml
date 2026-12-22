@@ -70,7 +70,7 @@ spec:
           # Postgres-backed channel layer (django_channels_postgres), which holds a
           # LISTEN/NOTIFY connection. PgBouncer transaction pooling drops the LISTEN context
           # when it recycles the connection, so flow WebSocket events stop and login hangs at
-          # "Authenticating...". The worker does the same for server-side cursors (8c58c6af).
+          # "Authenticating...". The worker does the same for server-side cursors.
           env:
             - name: AUTHENTIK_POSTGRESQL__HOST
               value: main-postgres-rw.databases.svc.cluster.local

@@ -11,7 +11,6 @@ node_ip: 192.168.1.126
 nic_tuning_iface: enp2s0
 
 # Swap config — 16G LVM logical volume, mounted via LV path in fstab.
-swap_kind: lvm
 swap_path: /dev/ArchinstallVg/swap
 swap_fstab_entry: "/dev/ArchinstallVg/swap none swap sw 0 0"
 

@@ -130,7 +130,7 @@ kubectl get secret stirling-pdf-custom-settings -n stirling-pdf -o json > "${BAC
 kubectl get secret homehub-password -n homehub -o json > "${BACKUP_DIR}/secrets/homehub-password.json"
 
 # Blocky DNS
-kubectl get secret blocky-config -n blocky -o json > "${BACKUP_DIR}/secrets/blocky-config.json" 2>/dev/null || echo "   ⚠️  No blocky/blocky-config"
+kubectl get secret blocky-credentials -n blocky -o json > "${BACKUP_DIR}/secrets/blocky-credentials.json" 2>/dev/null || echo "   ⚠️  No blocky/blocky-credentials"
 
 # Claude Telegram bot
 kubectl get secret claude-telegram-env -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-env.json" 2>/dev/null || echo "   ⚠️  No claude-telegram/claude-telegram-env"
@@ -194,6 +194,9 @@ kubectl get secret redis-passwords -n databases -o jsonpath='{.data.blocky-passw
 # main-postgres-* Secrets). On a rebuilt cluster no object has those UIDs, so the
 # garbage collector would delete each restored Secret.
 echo "🧹 Cleaning up JSON exports..."
+# The redirect leaves an empty file behind each optional Secret that does not exist, and
+# `kubectl apply` fails on one, which stops the restore.
+find "${BACKUP_DIR}/secrets" -name '*.json' -empty -delete
 # Two plain statements, not `jq ... && mv`: set -e ignores a failure left of `&&`, so a
 # bad export would reach encryption and the plaintext delete.
 for f in "${BACKUP_DIR}/secrets/"*.json; do
@@ -288,7 +291,7 @@ echo "      - Authentik, Immich (incl. REDIS_URL), Home Assistant"
 echo "      - N8N, Mealie, Paperless-NGX"
 echo "      - Audiobookshelf, Uptime Kuma, Stirling PDF"
 echo "      - HomeHub, LinkWarden, PriceBuddy, CouchDB (Obsidian)"
-echo "      - Blocky (config + DB user)"
+echo "      - Blocky (credentials + DB user)"
 echo "      - Claude Telegram (env + ssh + chezmoi)"
 echo "   💾 Backup replication (NAS creds, Telegram)"
 echo "   ☁️  Cloudflare tunnel config"

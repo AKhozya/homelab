@@ -37,13 +37,13 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 - **Container port (NOT service port)** in NP `ports:`
 - Dual access (internal + Cloudflare Tunnel) = 1 Traefik Ingress + 1 hostname row in `cloudflared-config-secret.yaml`, and 2 `from` rules in the app's NP (`traefik` ns, `cloudflare-tunnel` ns)
 - **allow-dns-egress** = Kustomize Component (`apps/components/allow-dns-egress/`); pod-selector excludes Jobs (`batch.kubernetes.io/job-name DoesNotExist`) so Jobs don't silently inherit DNS egress
-- Per-Job egress NPs (selector `batch.kubernetes.io/job-name=<job>`): `audiobookshelf-init-egress`, `home-assistant-admin-setup-egress`, `immich-admin-setup-egress`, `n8n-user-provision-egress`. The `immich-vm-heal` CronJob's pods get `immich-vm-heal-egress`, selected by `app.kubernetes.io/name: immich-vm-heal`
+- Per-Job egress NPs (selector `batch.kubernetes.io/job-name=<job>`): `audiobookshelf-init-egress`, `home-assistant-admin-setup-egress`, `immich-admin-setup-egress`, `n8n-user-provision-egress`. The `immich-vm-heal` CronJob's pods get `immich-vm-heal-egress`, selected by `app.kubernetes.io/name: immich-vm-heal`. The `cloudflared-route-sync` CronJob's pods get `cloudflared-route-sync-egress`, selected by `app.kubernetes.io/name: cloudflared-route-sync`
 - The mealie and uptime-kuma Jobs have no NP of their own, by design: their labels (`app: mealie-user-provision`, `app: uptime-kuma-setup`) match no policy, so their egress is open
 
 ## Cloudflare Tunnel
 - Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = entry here, NOT a 2nd Ingress.**
 - Externally exposed (verified 2026-09-27 from SOPS; re-derive: `sops -d infrastructure/configs/cloudflare/cloudflared-config-secret.yaml | grep hostname`): authentik, couchdb, audiobooks, linkwarden, stirling, mealie, paperless, immich, n8n
-- Config sync via `PUT /accounts/{acct}/cfd_tunnel/{tunnel}/configurations` from the SOPS Secret; account + tunnel IDs inside it
+- Config sync via `PUT /accounts/{acct}/cfd_tunnel/{tunnel}/configurations` from the SOPS Secret; account + tunnel IDs inside it. The hourly `cloudflared-route-sync` CronJob (`infrastructure/configs/cloudflare/route-sync/`) compares the stored routes with Git. It writes only if `SYNC_WRITE` is `"true"`, and the manifest does not set it
 - Mgmt token in `cloudflare-tunnel-mgmt-token` Secret: API token `homelab-tunnel-routes`, Cloudflare Tunnel Edit on one account only. Expiry tracked in [SECRETS_ROTATION.md](../SECRETS_ROTATION.md)
 - Traffic path gotcha: tunnel hops `cloudflared → Service` directly — Traefik middlewares (CSP/headers/rate-limit) apply to the **internal path only**; external visitors get Cloudflare WAF + whatever the app itself sets (see ARCHITECTURE.md traffic flow)
 
@@ -151,7 +151,6 @@ At boot, kube-proxy, flannel and fail2ban write netfilter rules while UFW's `ipt
 | every port | node IPs, pod and service networks | all |
 | 65300 (SSH) | LAN | all |
 | 8472/UDP (flannel) | LAN | worker-node-2 |
-
 | 53, UDP and TCP | `fc00::/7` (private IPv6) | control plane |
 
 No node holds a public IPv6 address. Every incoming rule names an IPv4 source, except the CP's DNS rule from `fc00::/7`. The firewall role refuses a rule with no source, because it would open its port over IPv6. `ufw_rules_absent` in `group_vars/all.yml` deletes the old no-source rules.
