@@ -44,8 +44,8 @@ ufw_route_rules_host:
 # DNS-decoupling drop-in beside it.
 primary_network_file: 20-wired-static.network
 
-# Static IPv4 (hardening role, tag networkd-static). Copies the hand-made file that this replaces,
-# except its `DNS=` lines, which the DNS-decoupling drop-in already reset.
+# Static IPv4 (hardening role, tag networkd-static). The DNS drop-in clears per-link DNS, so
+# omit DNS= here.
 static_ipv4:
   interface: enp2s0
   address: 192.168.1.126/24
