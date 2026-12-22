@@ -21,7 +21,7 @@ DNS egress lives in ONE place: `apps/components/allow-dns-egress/` (egress-only 
 components:
   - ../components/allow-dns-egress
 ```
-Then OMIT the per-app DNS egress block (re-adding it = duplication, the thing R5 removed). 14 standard apps use this. **Exceptions, NOT wired** (keep their own DNS, don't touch): `blocky` (kube-dns podSelector + DoT 853 + public resolvers) and `obsidian` (ns-wide `podSelector:{}` NP that also feeds its `couchdb-init` Job's DNS).
+Then OMIT the per-app DNS egress block (re-adding it = duplication, the thing R5 removed). Every standard app uses this. **Exceptions, NOT wired** (keep their own DNS, don't touch): `blocky` (kube-dns podSelector + DoT 853 + public resolvers) and `obsidian` (ns-wide `podSelector:{}` NP that also feeds its `couchdb-init` Job's DNS). `rustdesk` is not wired either: its two policies deny all egress.
 
 Two traps when reasoning about it:
 - **An egress NP isolates Job pods.** Any NP with `policyTypes:[Egress]` selecting a pod flips it unrestricted→deny-except-listed. The component EXCLUDES Jobs via `podSelector.matchExpressions:[{key: batch.kubernetes.io/job-name, operator: DoesNotExist}]` (canonical label on K3s ≥1.27) so egress-naked provisioning Jobs aren't clamped DNS-only and broken on next run. A `podSelector:{}` egress NP without this exclusion silently breaks Jobs.
@@ -51,7 +51,7 @@ kubectl get deploy <name> -n <ns> -o jsonpath='{.spec.template.spec.containers[0
 
 Apps reached via both Traefik AND CF Tunnel need BOTH ingress rules — a `traefik` namespaceSelector block AND a `cloudflare-tunnel` namespaceSelector block, each on `{container-port}` (both in the `reference-template.md` per-app template).
 
-**Tunnel apps (need both)** — source of truth is the cloudflared NP's egress list (`infrastructure/configs/cloudflare/networkpolicy.yaml`), by target namespace: monitoring (grafana), uptime-kuma, audiobookshelf, authentik, databases (couchdb), immich, linkwarden, mealie, n8n, paperless-ngx, stirling-pdf. Derive from that file, don't trust this snapshot.
+**Tunnel apps (need both)** — source of truth is the cloudflared NP's egress list (`infrastructure/configs/cloudflare/networkpolicy.yaml`), by target namespace: audiobookshelf, authentik, databases (couchdb), immich, linkwarden, mealie, n8n, paperless-ngx, stirling-pdf, executor. `rustdesk` is also a target, but only for WARP: it has no Traefik ingress and needs only its `cloudflare-tunnel` rule. Derive from that file, don't trust this snapshot.
 
 ### 3: Missing K8s API Egress
 

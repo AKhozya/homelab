@@ -63,9 +63,9 @@ Gotcha: the loki chart's k8s-sidecar probes.
 Memory: `gotchas.md` § "k8s-sidecar healthz dies on IPv4-only kernels".
 
 ## Baselines (per-line dates carry recency)
-- VMSingle memory: ~735Mi
-- Series: ~109k active (`vm_cache_entries{type="storage/hour_metric_ids"}`; prior ~204k baseline used a different gauge — compare like-for-like)
-- Firing alerts: 0 (VMAlert + AM both clean)
+- VMSingle memory: ~889 MiB working set (2026-10-02). Daily RSS peak: 662–844 MiB (30 days to 2026-12-02). Alerts use RSS.
+- Series: ~162k active (2026-10-02; `vm_cache_entries{type="storage/hour_metric_ids"}`; prior ~204k baseline used a different gauge — compare like-for-like)
+- Firing alerts: only `Watchdog`, which always fires (VMAlert and Alertmanager)
 - Popeye: A (90) — NOT the 06-05 "100/100": Job-NPs match no pods between runs + Percona svc lints (POP-1100/1106, deferred 07-04) dilute the score by design. Compare trend, not absolute. POP-1503 reads PolicyViolation EVENTS (~1h TTL) — popeye can false-dirty right after a Kyverno fix while polr is clean; purge events or wait TTL.
 - Kyverno violations: 0 (13 CEL ValidatingPolicies, `validationActions: [Deny]`, `.status.conditionStatus.ready=true` — sole engine since 2026-07-12; ClusterPolicies + parity tooling retired; reports-controller limit 800m since 2026-07-13)
 

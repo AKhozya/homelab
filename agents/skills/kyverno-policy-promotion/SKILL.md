@@ -9,7 +9,7 @@ user-invocable: false
 
 # Kyverno Policy Promotion
 
-> **CP→VP migration COMPLETE 2026-07-12.** The cluster runs 12 CEL `ValidatingPolicy`
+> **CP→VP migration COMPLETE 2026-07-12.** The cluster runs 13 CEL `ValidatingPolicy`
 > resources (`policies.kyverno.io/v1`, short name `vpol`) as the sole policy engine —
 > zero `kyverno.io/v1` ClusterPolicies remain and none may be authored (kind removed
 > in Kyverno 1.20). Authoring rules: `.claude/review-invariants.md` § Kyverno

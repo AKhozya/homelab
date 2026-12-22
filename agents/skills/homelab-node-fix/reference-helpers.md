@@ -57,8 +57,8 @@ ssh -p 65300 akhozya@gmk-k3s-control-plane "df -h | jc --df"   # JSON via jc
 ssh -p 65300 akhozya@gmk-k3s-control-plane "free -h"
 
 # NIC / link / drops (igc gotcha — see memory)
-ssh -p 65300 akhozya@gmk-k3s-control-plane "ip -s link show enp89s0"
-ssh -p 65300 akhozya@gmk-k3s-control-plane "ethtool -S enp89s0 | grep -iE 'drop|err'"
+ssh -p 65300 akhozya@gmk-k3s-control-plane "ip -s link show enp3s0"
+ssh -p 65300 akhozya@gmk-k3s-control-plane "ethtool -S enp3s0 | grep -iE 'drop|err'"
 
 # Pacman lock / mirror state
 ssh -p 65300 akhozya@gmk-k3s-control-plane "ls -la /var/lib/pacman/db.lck 2>/dev/null"

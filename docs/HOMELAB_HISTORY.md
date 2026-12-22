@@ -40,6 +40,8 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 | static IPv4 at boot | closed: after the 2026-12-19 reboot all four nodes had `proto static` default routes |
 | dual-stack rebuild | the CP link met the 14-day requirement. The rebuild stays deferred until the owner decides |
 | CI | `test-notify.sh` existed but no job ran it; `node-script-tests` runs it now |
+| monthly restore drill | not done: the Mac no longer holds the NAS SSH key `~/.ssh/zl_nas_ed25519`. HISTORY has never had a "Monthly restore drill" heading. ANALYSIS has a deadlines row |
+| monthly secrets archive | not done: the operator runs that script by hand. ANALYSIS has a deadlines row |
 
 | Sweep | Result |
 |---|---|
@@ -54,8 +56,6 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 | k3s | 1.38 has release candidates only, so the Dashboard-approval row stays |
 
 Three read-only passes over docs, comments and skills found stale statements; this change corrects them. HISTORY now starts at 2026-09-26; the Q3 2026 Milestones row covers the entries that this review removes.
-
-Not done: the monthly restore drill and the secrets archive. `docs/BACKUP_STRATEGY.md` asks for both every month, and HISTORY records no monthly drill. The drill needs a dump from the NAS, and the Mac no longer holds the SSH key `~/.ssh/zl_nas_ed25519`. ANALYSIS now has a deadlines row for both.
 
 ### 2026-12-21 — Audiobookshelf 3.0.0 needs a writable client build and wasm
 

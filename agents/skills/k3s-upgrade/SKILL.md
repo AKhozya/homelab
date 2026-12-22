@@ -68,6 +68,10 @@ the homelab repo is the reference for the mechanism.
    `kubeletVersion`; then
    `bash ~/.agents/skills/cluster-reboot/scripts/watch-reboot.sh --once` and
    `/checkpoint verify pre-k3s-<ver>`.
+6. **Move the CI schema version.** Renovate changes only `k3s_version`. In a worktree, set
+   `KUBERNETES_VERSION` in `.github/workflows/validate.yaml` and its default in
+   `scripts/ci/helm-render-check.sh` to the new version (no `v`, no `+k3sN`), then merge it with
+   `merge-worktree.sh`.
 
 ## Failure and rollback
 
@@ -77,7 +81,7 @@ the homelab repo is the reference for the mechanism.
 | the drift-heal fails with `refused (invalid)` | the message lists the running versions. If `k3s_version` does not match `vX.Y.Z+k3sN`, fix it in git. If a node shows `""`, find out why it reports no version (`kubectl get node <name> -o yaml`). If the node names differ from `node-maintenance/ansible/inventory.yml`, fix the cluster membership or the inventory |
 | the rolling restart fails while some node still runs the old version | Telegram reports it; read the log above. The next drift-heal (03:00, 15:00 or a new SHA) starts it again |
 | the rolling restart fails after every node reports `k3s_version` (a Ready, heartbeat or `configz` check on the last node) | the next drift-heal sees `same` and does not retry. Fix the cause. Start the unit by hand (`sudo systemctl start --no-block node-maintenance-rolling-restart.service` on the CP). If `ActiveState` is `activating`, run the watch loop from step 4 until it prints `DONE inactive success`. If you start the loop before the unit enters `activating`, it reads the previous run's result. Then repeat step 5 |
-| patch rollback | revert the PR and merge the revert. Wait until the CP holds the old pin: `ssh -p 65300 akhozya@gmk-k3s-control-plane "grep '^k3s_version:' /etc/node-maintenance/ansible/group_vars/all.yml"` prints the target. Every drift-heal then fails with `downgrade`. Run on the CP: `sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook /etc/node-maintenance/ansible/rolling-restart-k3s.yml -i /etc/node-maintenance/ansible/inventory.yml -e k3s_allow_downgrade=true` |
+| patch rollback | revert the PR and merge the revert. If step 6 is done, revert its PR too. Wait until the CP holds the old pin: `ssh -p 65300 akhozya@gmk-k3s-control-plane "grep '^k3s_version:' /etc/node-maintenance/ansible/group_vars/all.yml"` prints the target. Every drift-heal then fails with `downgrade`. Run on the CP: `sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook /etc/node-maintenance/ansible/rolling-restart-k3s.yml -i /etc/node-maintenance/ansible/inventory.yml -e k3s_allow_downgrade=true` |
 | minor rollback | not supported: Kubernetes does not support a control-plane downgrade. Restore from backup (`docs/disaster-recovery/README.md`) |
 
 The override allows only a patch or `+k3sN` downgrade, and only if every node shares the target's

@@ -20,9 +20,9 @@ cms="$(kubectl get cm -A -l grafana_datasource -o json)" || {
 }
 ds="$(jq -r '.items[].data // {} | to_entries[] | "---\n" + .value' <<<"$cms" |
   yq -r '.datasources[]? | .name + "  " + .type + "  " + (.url // "" | sub("//[^@/]*@", "//") | sub("[?#].*$", ""))')" || {
-  echo "(cannot parse datasource ConfigMaps)"
-  exit 1
-}
+    echo "(cannot parse datasource ConfigMaps)"
+    exit 1
+  }
 if [ -z "$ds" ]; then
   echo "(no datasource found in ConfigMaps labelled grafana_datasource)"
   exit 1
