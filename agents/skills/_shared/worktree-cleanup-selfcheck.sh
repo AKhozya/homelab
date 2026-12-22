@@ -483,6 +483,28 @@ check "T19 fixture: the pre-pass listing failed" grep -q "^NOTE: git worktree li
 check "T19 a failed pre-pass listing keeps every branch" at "$r" wt-t19 "$(git -C "$r" rev-parse main)"
 check "T19 the output says why" grep -q "^KEPT .*branch wt-t19 .*: git worktree list failed" <<<"$out"
 
+# T20: the stub adds more text than a pipe can hold, so git still writes when a reader stops early.
+# A short list fits in the pipe, and the fault then shows only on some runs.
+r=$(mk t20)
+git -C "$r" worktree add -q -b wt-t20 "$tmp/t20-wt" main
+mkdir -p "$tmp/t20bin"
+cat >"$tmp/t20bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" worktree list --porcelain "* ]]; then
+  list=$("$REAL_GIT" "$@") || exit
+  echo padded >>"$PAD_LOG"
+  printf '%s\npadding %200000s\n\n' "$list" x
+  exit
+fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod 755 "$tmp/t20bin/git"
+rc=0
+out=$(PAD_LOG="$tmp/t20.log" REAL_GIT="$realgit" PATH="$tmp/t20bin:$PATH" "$cleanup" --repo "$r" 2>&1) || rc=$?
+check "T20 fixture: the stub sends the long list" test -s "$tmp/t20.log"
+check "T20 a long worktree list does not end the script: exit 0" test "$rc" = 0
+check "T20 the scan reaches the second worktree" grep -q "t20-wt" <<<"$out"
+
 # The --gh cases need a gh stub, a trunk default branch and a github.com origin URL, so they build
 # their own fixture.
 bash "$here/worktree-cleanup-gh-selfcheck.sh" || fail=1

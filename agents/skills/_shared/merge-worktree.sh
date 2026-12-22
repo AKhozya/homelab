@@ -94,7 +94,9 @@ on_exit() {
 trap on_exit EXIT
 
 # git always lists the main worktree first; substr keeps paths that contain spaces.
-PRIMARY="$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')"
+# awk reads to the end: if it exits at the first match, git can receive SIGPIPE while it still
+# writes. pipefail then ends this script.
+PRIMARY="$(git worktree list --porcelain | awk '/^worktree / && !n++ {print substr($0, 10)}')"
 [ -n "${PRIMARY:-}" ] || stop 1 "not inside a git repo"
 g() { git -C "$PRIMARY" "$@"; }
 
@@ -195,7 +197,7 @@ sync_primary() { # pr-number
     # If teardown removes the current directory, child shells report getcwd errors at startup.
     cd "$PRIMARY" || stop 3 "MERGED at $mc; cannot enter the primary worktree $PRIMARY, so no teardown"
     wt="$(g worktree list --porcelain |
-      awk -v b="refs/heads/$BRANCH" '/^worktree /{p=substr($0,10)} $0=="branch "b{print p; exit}')"
+      awk -v b="refs/heads/$BRANCH" '/^worktree /{p=substr($0,10)} $0=="branch "b && !n++ {print p}')"
     if [ -n "${wt:-}" ] && [ "$wt" != "$PRIMARY" ]; then
       echo "==> teardown worktree $wt (+ branch)"
       "$HERE/worktree-cleanup.sh" --repo "$PRIMARY" --apply "$wt" || stop 3 "MERGED at $mc; teardown of $wt failed"
