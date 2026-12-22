@@ -130,5 +130,5 @@ it, because re-running either one is destructive.
 | How often | Check |
 |---|---|
 | Daily, automatic | each backup Job and the copy to the NAS succeed (the alerts above) |
-| Monthly, by hand | run the secret backup script and store the archive safely; restore one database into a scratch namespace ([`backup-restore-drill`](../agents/skills/backup-restore-drill/SKILL.md)); read the backup logs; check NAS use |
+| Monthly, by hand | run the secret backup script and store the archive safely; restore one database into a scratch namespace, or for PostgreSQL into a local container on the Mac ([`backup-restore-drill`](../agents/skills/backup-restore-drill/SKILL.md)); read the backup logs; check NAS use |
 | Quarterly | a full DR drill on spare hardware; there is no staging cluster, so never on the live one |

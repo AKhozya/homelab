@@ -18,6 +18,43 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-22 — Monthly restore drill: PostgreSQL
+
+The first recorded monthly drill. All seven databases of `postgres_20261222_030001.tar.gz` restored with no `pg_restore` error.
+
+| Item | Result |
+|---|---|
+| Dump | read from the NAS over SSH, 82 MB. SHA-256 `0b0ef437e8fa75aab5bffa8aacfa5677932a029db1042b76cf228c8d27ce2235` matches the file beside it |
+| Where | a throwaway container on the Mac with no network, image `ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie`, not a scratch namespace: the Claude Code rules deny `kubectl delete namespace`, so an agent could not remove one |
+| Time | 29 s, with all seven restores running at once |
+| Freshness | the newest rows of blocky, n8n and authentik are from 02:59 to 03:00 UTC, the start of the dump |
+
+| Database | Rows restored | Rows live, about 20 h later | Difference |
+|---|---|---|---|
+| authentik | 409111 | 407403 | task log, tasks and sessions |
+| blocky | 585150 | 554957 | the query log |
+| immich | 296572 | 296581 | the memories tables |
+| linkwarden | 112 | 115 | 3 migrations. The Linkwarden 2.18.0 deployment followed the dump. The live database has 2 more tables |
+| mealie | 31 | 31 | none |
+| n8n | 26678 | 33938 | mostly scheduled tasks. The n8n 3.7.4 deployment followed the dump. The live database has 5 more tables |
+| paperless | 29110 | 29268 | the task table |
+
+Two settings of the scratch server matter. The first try lacked them and failed:
+
+| Missing setting | Failure |
+|---|---|
+| `initdb -E UTF8` | linkwarden: `collation "pg_catalog.und-x-icu" for encoding "SQL_ASCII" does not exist` |
+| `docker run --shm-size 1g` | immich: the build of `clip_index` ran out of shared memory |
+
+The drill restored without owners and grants, so it does not test the roles.
+
+**NAS access from the Mac:** 1Password holds the login key, but `~/.ssh/config` still pointed at a file. The config now uses the 1Password agent.
+
+| NAS array | Members | Activity | Mismatches |
+|---|---|---|---|
+| `md127` (RAID 6, the disks) | 6 of 6 up | idle | 0 |
+| `md126` (RAID 1, the SSD cache) | 2 of 2 up | idle | 0 |
+
 ### 2026-12-22 — Monthly review: the secrets restore would have stopped at Blocky, the last overdue password rotates, trivy retries each image
 
 **The secrets restore was broken since 2026-11-09.** `cc95b610` renamed Blocky's Secret from `blocky-config` to `blocky-credentials`, and the scripts in `.backup/` kept the old name.
@@ -40,7 +77,7 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 | static IPv4 at boot | closed: after the 2026-12-19 reboot all four nodes had `proto static` default routes |
 | dual-stack rebuild | the CP link met the 14-day requirement. The rebuild stays deferred until the owner decides |
 | CI | `test-notify.sh` existed but no job ran it; `node-script-tests` runs it now |
-| monthly restore drill | not done: the Mac no longer holds the NAS SSH key `~/.ssh/zl_nas_ed25519`. HISTORY has never had a "Monthly restore drill" heading. ANALYSIS has a deadlines row |
+| monthly restore drill | done the same evening: see the PostgreSQL drill entry above |
 | monthly secrets archive | not done: the operator runs that script by hand. ANALYSIS has a deadlines row |
 
 | Sweep | Result |
