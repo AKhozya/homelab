@@ -78,7 +78,7 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 | dual-stack rebuild | the CP link met the 14-day requirement. The rebuild stays deferred until the owner decides |
 | CI | `test-notify.sh` existed but no job ran it; `node-script-tests` runs it now |
 | monthly restore drill | done the same evening: see the PostgreSQL drill entry above |
-| monthly secrets archive | not done: the operator runs that script by hand. ANALYSIS has a deadlines row |
+| monthly secrets archive | done the same evening. 1Password holds the archive. The agent confirmed that both SHA-256 hashes matched, then deleted the local file. The script no longer asks for `main-postgres-superuser`, a Secret that `enableSuperuserAccess: false` rules out |
 
 | Sweep | Result |
 |---|---|
