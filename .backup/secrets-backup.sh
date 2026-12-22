@@ -50,12 +50,12 @@ kubectl get secret redis-passwords -n databases -o json > "${BACKUP_DIR}/secrets
 kubectl get secret redis-acl-secret -n databases -o json > "${BACKUP_DIR}/secrets/redis-acl-secret.json" 2>/dev/null || echo "   ⚠️  No databases/redis-acl-secret (Phase 1 redis HA)"
 kubectl get secret postgres-admin-user -n databases -o json > "${BACKUP_DIR}/secrets/postgres-admin-user.json"
 
-# CNPG cluster-managed credentials (app/superuser/replication/pooler/CA/server).
+# CNPG cluster-managed credentials (app/replication/pooler/CA/server). There is no
+# main-postgres-superuser Secret, because cluster.yaml sets enableSuperuserAccess: false.
 # The nightly backups are per-database pg_dump files, which carry no roles, so CNPG
 # sets role passwords from these Secrets at bootstrap. Restoring the originals keeps
 # the old passwords and CA, so no copy of them held elsewhere needs updating.
 kubectl get secret main-postgres-app -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-app.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-app"
-kubectl get secret main-postgres-superuser -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-superuser.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-superuser"
 kubectl get secret main-postgres-replication -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-replication.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-replication"
 kubectl get secret main-postgres-pooler -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-pooler.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-pooler"
 kubectl get secret main-postgres-ca -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-ca.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-ca"
@@ -283,7 +283,7 @@ echo "   📊 Grafana & Telegram (monitoring)"
 echo "   🗄️  Databases:"
 echo "      - Redis passwords (admin/immich/paperless/blocky) + ACL secret (HA)"
 echo "      - PostgreSQL admin & app users (7 apps incl. blocky)"
-echo "      - PostgreSQL CNPG cluster-managed (main-postgres-app/-superuser/-replication/-pooler/-ca/-server)"
+echo "      - PostgreSQL CNPG cluster-managed (main-postgres-app/-replication/-pooler/-ca/-server)"
 echo "      - MySQL root & app credentials (3 apps)"
 echo "      - MySQL Percona internal (internal-main-mysql)"
 echo "   📱 All application secrets:"
