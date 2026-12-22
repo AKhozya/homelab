@@ -1,6 +1,6 @@
 # Secrets Rotation Playbook
 
-**Cluster**: K3s Homelab (k3s v1.37.4+k3s1, 4 nodes) | **Last Updated**: 2026-10-04
+**Cluster**: K3s Homelab (k3s v1.37.4+k3s1, 4 nodes) | **Last Updated**: 2026-12-22
 **Audit Trail**: rotation dates in git commit history
 
 Every Kubernetes Secret this repo deploys lives in Git, encrypted with SOPS and an age key, next to
@@ -25,7 +25,7 @@ dates and procedures for each class of secret.
 | `n8n-db-user` | N8N | 2026-10-02 | 2027-03-31 | High |
 | `paperless-db-user` | Paperless-NGX | 2026-10-02 | 2027-03-31 | Medium |
 | `authentik-db-user` | Authentik | 2026-10-02 | 2027-03-31 | Critical |
-| `blocky-db-user` | Blocky (queryLog) | 2026-06-05 | 2026-12-05 | Low |
+| `blocky-db-user` | Blocky (queryLog) | 2026-12-22 | 2027-06-20 | Low |
 
 Grafana and Audiobookshelf use SQLite, so they have no database Secret.
 
@@ -74,7 +74,7 @@ requests return 401 (see the Standard section).
 
 `BETTER_AUTH_SECRET` is Better Auth's signing secret. What a change does to sessions and OAuth grants has not been tested: plan for the owner and every client to sign in again.
 
-Executor client grants: Percy has no production grant yet (Percy's own plan). To replace a grant, revoke it in the dashboard (Connections → Connected agents → Revoke) and sign the client in again.
+Executor client grants: the owner's Mac clients and Percy (since 2026-12-13) each hold one. To replace a grant, revoke it in the dashboard (Connections → Connected agents → Revoke) and sign the client in again.
 
 Since authentik 2023.6, `AUTHENTIK_SECRET_KEY` signs cookies and no longer feeds user IDs, and the docs say a change invalidates active sessions ([configuration docs](https://docs.goauthentik.io/install-config/configuration/)). So after a rotation each user logs in to Authentik again. The docs say nothing about app sessions or OIDC refresh tokens; on 2026-10-02 no app reported a login problem afterwards.
 
@@ -845,10 +845,14 @@ If compromised:
   | OIDC: Immich (`system_metadata` row) and Audiobookshelf (SQLite settings row) | no commit; live database update + Authentik PATCH |
 - [x] Cloudflare Access OIDC client secret: operator pasted it in the Zero Trust dashboard, agent PATCHed Authentik provider 50 (2026-10-02)
 - [x] 2026-11-19: `cloudflare-tunnel-mgmt-token` replaced by API token `homelab-tunnel-routes` (Cloudflare Tunnel: Edit, one account, expires 2027-11-19)
+- [x] 2026-12-22: `blocky-db-user`, 17 days after its due date (`b0c92de3`)
 
 ### 2027 Q1 (Jan-Mar)
 - [ ] 2027-03-30: `FLUX_UPDATE_TOKEN` (180 days from creation)
 - [ ] 2027-03-31: 180-day rotation — every row above that shows 2027-03-31
+
+### 2027 Q2 (Apr-Jun)
+- [ ] 2027-06-20: `blocky-db-user`
 
 ---
 

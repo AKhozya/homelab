@@ -29,7 +29,7 @@ bash ~/.agents/skills/cnpg-full-roll/scripts/roll.sh databases main-postgres
 
 ## Why this exists
 
-CNPG v1.29.x (seen on 1.29.1; not re-tested on the live 1.30.1) does **not** consider `Cluster.spec.priorityClassName` (and certain other soft spec fields) a rolling-update trigger. A spec edit lands in the CR but instance pods stay on the old spec until a manual restart. Both `cnpg restart` (replica-only) and a promote+restart (primary) are needed for a full roll. This script wraps the 4-step dance into one call.
+CNPG v1.29.x (seen on 1.29.1; not re-tested on later versions) does **not** consider `Cluster.spec.priorityClassName` (and certain other soft spec fields) a rolling-update trigger. A spec edit lands in the CR but instance pods stay on the old spec until a manual restart. Both `cnpg restart` (replica-only) and a promote+restart (primary) are needed for a full roll. This script runs both.
 
 See `[[gotchas]]` "CNPG v1.29.x: priorityClassName change is NOT a rolling-update trigger" for context.
 

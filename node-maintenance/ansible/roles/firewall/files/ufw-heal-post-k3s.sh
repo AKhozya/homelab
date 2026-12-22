@@ -20,12 +20,13 @@
 #   E. Final reload (skipped if phase-b recovered — avoids re-race)
 #   D. Verify probe set — v4 + v6 canary chains
 #   G. portmap CNI rule restore — only after a disabled-recovery (see phase_g_cni_heal)
+#   H. kube-proxy jump resync — only after a disabled-recovery (see phase_h_kube_proxy_resync)
 #   F. Status check (authoritative). FAIL if recovery was attempted but
 #      UFW is inactive.
 #
 # Never exits non-zero from Phase A timeout — boot must proceed.
-# Exits non-zero from Phase F if UFW should be active but isn't → systemd
-# marks service failed → alerts fire.
+# Exits non-zero if UFW should be active but isn't (Phase F), or if phase G or H
+# did not complete → systemd marks service failed → alerts fire.
 
 set -uo pipefail
 

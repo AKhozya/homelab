@@ -56,7 +56,7 @@ spec:
               # never touches .git/config, .git/hooks or .git/info, and chezmoi does not manage them
               # on Linux. Every key below names a program git runs, or a config that can name one.
               # .git/info/attributes arms a filter driver, and a hook may be a symlink, hence
-              # `! -type d`. The sync sidecar runs `git status` in both checkouts every 30 min, so
+              # `! -type d`. The sync sidecar runs git in both checkouts every 30 min, so
               # a planted value runs on a timer.
               # Run this before any other git command. `git config` does not refresh the index, so
               # it cannot fire fsmonitor itself.

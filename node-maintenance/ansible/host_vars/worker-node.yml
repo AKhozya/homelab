@@ -12,10 +12,8 @@ nic_tuning_iface: enp4s0
 # Swap config — 32G partition, UUID-mounted in fstab.
 # swap_path MUST be the stable /dev/disk/by-uuid symlink, NOT a raw /dev/nvmeXn1p3
 # name: NVMe controller enumeration (nvme0 vs nvme1) is non-deterministic across
-# reboots, so a raw device name silently breaks the verify task after any reboot
-# (history: flip-flopped nvme0↔nvme1 in c836a618/68bbf6fe). by-uuid resolves via
-# readlink -f to whatever the current device is. UUID matches swap_fstab_entry below.
-swap_kind: partition
+# reboots, so a raw device name silently breaks the verify task after any reboot.
+# by-uuid resolves via readlink -f to whatever the current device is. UUID matches swap_fstab_entry below.
 swap_path: /dev/disk/by-uuid/a6b9e0ba-53f4-4335-8d9f-4d4a4e04306b
 swap_fstab_entry: "UUID=a6b9e0ba-53f4-4335-8d9f-4d4a4e04306b\tnone\tswap\tdefaults\t0 0"
 
@@ -44,8 +42,8 @@ ufw_route_rules_host:
   - { comment: "K3s node-to-pod traffic", rule: allow, from_ip: 192.168.1.0/24, to_ip: 10.42.0.0/16 }
 
 # Primary NIC .network filename — target for the DNS-decoupling drop-in.
-# DHCP link → blocky
-# DNS dropped via UseDNS=no; resolved global drop-in supplies public DNS.
+# Static link. The drop-in drops the router-advertised DNS; resolved's global drop-in supplies
+# public DNS.
 primary_network_file: 20-ethernet.network
 
 # ---- node_isolation_heal (CP-isolation self-recovery watchdog) ----

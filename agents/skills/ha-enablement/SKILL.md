@@ -143,9 +143,9 @@ kubectl uncordon <node>
 | PostgreSQL (CNPG) | 2 | Hard | Streaming replication |
 | MySQL (Percona) | 2 | Hard | Async replication |
 | HAProxy (MySQL) | 2 | Hard | Connection routing |
-| CouchDB | 2 | Soft | StatefulSet |
-| Authentik server | 2 | Soft | Stateless |
-| Authentik worker | 2 | Soft | Stateless |
+| CouchDB | 2 | Hard | StatefulSet |
+| Authentik server | 2 | Hard | Stateless |
+| Authentik worker | 2 | Hard | Stateless |
 
 ## Post-HA Checklist
 - [ ] Both pods on different nodes

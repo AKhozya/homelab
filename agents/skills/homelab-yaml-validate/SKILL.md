@@ -149,4 +149,4 @@ Commit, merge through a PR with `merge-worktree.sh`, then `fr` (the Flux reconci
 
 `.github/workflows/validate.yaml` re-runs these gates repo-wide.
 
-CI is a post-push signal, not a gate. If CI is red, do not run `fr`. Read the fetched revision with `flux get source git flux-system`. If you need what withholding `fr` does not stop, read `reference-edge-cases.md` § "CI backstop — limits".
+CI gates the merge: the `main` ruleset requires `ci-ok` and `gitleaks secret scan` on the PR. The merge commit's own run on `main` is only a signal. If it is red, do not run `fr`. Read the fetched revision with `flux get source git flux-system`. If you need what withholding `fr` does not stop, read `reference-edge-cases.md` § "CI backstop — limits".

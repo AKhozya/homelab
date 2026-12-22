@@ -195,7 +195,7 @@
       "groupName": "Percona MySQL"
     },
     {
-      "description": "Server + router stay on 8.4 LTS: ps-operator 1.2.0 supports 8.0/8.4 only, and a 9.x pod cannot clone from an 8.4 donor (2026-08-05 crashloop)",
+      "description": "Server + router stay on 8.4 LTS: a 9.x pod cannot clone from an 8.4 donor (2026-08-05 crashloop)",
       "matchPackageNames": [
         "percona/percona-server",
         "percona/percona-mysql-router",
@@ -246,10 +246,11 @@
       "allowedVersions": "/^v0\\./"
     },
     {
-      "description": "k3s: one PR per minor plus a separate patch PR. Without these Renovate offers only the newest release, which can skip a minor; the rolling restart refuses that",
+      "description": "k3s: one PR per minor plus a separate patch PR. Without these Renovate offers only the newest release, which can skip a minor; the rolling restart refuses that. The 3-day wait gives upstream time to pull a bad release: merging a patch upgrades every node",
       "matchDepNames": ["k3s-io/k3s"],
       "separateMinorPatch": true,
-      "separateMultipleMinor": true
+      "separateMultipleMinor": true,
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "k3s minor: Renovate opens the PR only after the owner ticks it on the Dependency Dashboard. Merging it upgrades every node; read the release notes first",

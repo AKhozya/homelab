@@ -14,7 +14,7 @@ For multi-init deployments (home-assistant: `config-setup` + `hacs-install`), th
 
 ## Image pin audit — rules and allowlist
 
-Major-only (`:8`) or major.minor (`:1.0`, `:1.24`) tags float silently — the gap that hid `seleniumbase-scrapper:v1.0` + `claude-telegram-bot:1.24` (F-23, closed 2026-05-29). The `image-pin` job in `validate.yaml` runs it too, but CI is a signal, not a merge gate (AGENTS.md).
+Major-only (`:8`) or major.minor (`:1.0`, `:1.24`) tags float silently — the gap that hid `seleniumbase-scrapper:v1.0` + `claude-telegram-bot:1.24` (F-23, closed 2026-05-29). The `image-pin` job in `validate.yaml` runs it too, and `ci-ok`, which covers it, is a required check on every PR (AGENTS.md).
 
 PASS = `major.minor.patch[-variant]` or `@sha256:` digest. HelmRelease docs skipped (chart-version pinning), SOPS skipped, yq `---` doc-separators filtered. Allowlist (accept 2-component) for native-2-component upstreams: postgres/postgresql (`18.4`). seleniumbase-scrapper left the allowlist on 2026-10-02, when upstream published `v1.0.1`. To add an upstream that legitimately lacks 3-component tags, extend `twocomp_ok_re` in the script.
 

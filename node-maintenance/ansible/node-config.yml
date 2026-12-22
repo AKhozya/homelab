@@ -2,7 +2,7 @@
 # node-config.yml — idempotent node config drift-heal.
 # Invoke from CP: ansible-playbook -D /etc/node-maintenance/ansible/node-config.yml -i /etc/node-maintenance/ansible/inventory.yml
 # Role order: `packages` first so pkgs (ufw, logrotate, etc.) exist before config
-# roles reference them. `ad_hoc` tasks tagged `never` — skipped by default daily
+# roles reference them. `ad_hoc` tasks tagged `never` — skipped by the twice-daily
 # timer, invoked explicitly via `-t <tag>`.
 #
 # Plays, in order:
@@ -127,7 +127,7 @@
         daemon_reload: true
 
 # The firewall role's rescue and firewall_preflight both record a problem and let the run go
-# on. This play fails each such node after every other play has run, so the recap counts it
+# on. This play fails each such node after the node-config plays above, so the recap counts it
 # and node-config-notify.sh alerts.
 - name: Node config drift-heal — report a firewall rescue or an unverified CNI heal
   hosts: all
@@ -154,8 +154,8 @@
 # The rolling restart installs k3s_version node by node; this play only decides whether to start
 # it. The start reports changed, so node-config-notify.sh reports the queued
 # upgrade. A refused version fails here, so its alert names the verdict.
-# Last play: a host failed here drops out of later plays, and placed before the report play a
-# refused version would hide the CP's firewall alerts for the run.
+# The firewall report play runs first, so that it can still report alerts: if the version check
+# fails, Ansible skips the remaining plays for the CP, the Blocky fallback play included.
 - name: Node config drift-heal — queue a k3s upgrade if k3s_version moved
   hosts: control_plane
   become: true

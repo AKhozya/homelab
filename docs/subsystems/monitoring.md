@@ -61,7 +61,7 @@ Alert classes worth knowing:
 - Loop-device fs metrics: `(container_fs_.+|node_filesystem_.+);loop\d+`
 
 ## Scrapes (VMServiceScrape / VMPodScrape)
-- Scrape files: `monitoring/configs/victoria-metrics/scrape-*.yaml` — apiserver, apps, cnpg-operator, coredns, databases, kube-state-metrics, kubelet, kubelet-cadvisor, kubelet-probes, kyverno, monitoring-stack, node-exporter, vmoperator
+- Scrape files: `monitoring/configs/victoria-metrics/scrape-*.yaml` — apiserver, apps, cnpg-operator, coredns, databases, kube-state-metrics, kubelet, kubelet-cadvisor, kubelet-probes, kyverno, monitoring-stack, node-exporter, percona-operator, vmoperator
 - App-specific scrapes also live alongside app configs (e.g. `monitoring/configs/blocky/servicemonitor.yaml` — kind VMServiceScrape despite filename)
 
 ## NetworkPolicies

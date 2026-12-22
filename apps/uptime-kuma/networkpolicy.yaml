@@ -105,9 +105,9 @@ spec:
         - protocol: TCP
           port: 10250       # Kubelet API
         - protocol: TCP
-          port: 53          # Blocky DNS LB (TCP) on node IPs .129/.126
+          port: 53          # Blocky DNS hostPort (TCP) on node IPs .129/.126
         - protocol: UDP
-          port: 53          # Blocky DNS LB (UDP) on node IPs .129/.126
+          port: 53          # Blocky DNS hostPort (UDP) on node IPs .129/.126
     # NAS rsyncd health probe (only non-node LAN monitor as of 2026-07-03).
     - to:
         - ipBlock:

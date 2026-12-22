@@ -184,7 +184,7 @@ extract() {
   done | yq 'select(.kind == "Namespace" or .kind == "NetworkPolicy")'
 }
 
-extract | kubectl apply --dry-run=server -f -    # expect 23 namespaces + 58 policies (2026-08-06)
+extract | kubectl apply --dry-run=server -f -    # expect 24 namespaces + 61 policies (2026-12-22)
 extract | kubectl apply -f -
 ```
 
@@ -251,7 +251,7 @@ spec:
             type: Directory
       containers:
         - name: nas-fetch
-          image: alpine:3.24.3
+          image: alpine:3.25.1
           volumeMounts:
             - name: source-backups
               mountPath: /source-backups
@@ -473,7 +473,7 @@ spec:
           emptyDir: {}
       containers:
         - name: couchrestore
-          image: node:26.13.0-alpine
+          image: node:26.15.1-alpine
           volumeMounts:
             - name: backup-storage
               mountPath: /backup

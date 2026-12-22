@@ -52,8 +52,7 @@ CURL_TIMEOUT="${NIH_CURL_TIMEOUT:-5}"
 PEER_HOSTS="${NIH_PEER_HOSTS:-}"
 # sshd first: in the 2026-11-08 CP outage every worker's kubelet (10250) went down, so a
 # kubelet-only probe let both workers count down to L2. Any port that answers vetoes.
-# NIH_PEER_PORT is the pre-2026-11-09 env name, for a run before ansible rewrites the env file.
-PEER_PORTS="${NIH_PEER_PORTS:-${NIH_PEER_PORT:-65300 10250}}"
+PEER_PORTS="${NIH_PEER_PORTS:-65300 10250}"
 MAINT_HOLD_MAX_AGE_S="${NIH_MAINT_HOLD_MAX_AGE_S:-3600}" # ignore a stuck hold older than 1h
 
 TUNNEL_URL="https://127.0.0.1:6444/cacerts"

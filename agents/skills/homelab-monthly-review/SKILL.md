@@ -21,8 +21,8 @@ description: 'Use for the monthly homelab review ("monthly review", "homelab rev
 | Surface | How | Record (diff vs prior month) |
 |---|---|---|
 | Node security scans | compact grep below — NO sudo (logs `root:adm` 640, both users in adm) | suspect files / rootkits / warning count per node |
-| Kyverno | `kubectl get vpol` (13 CEL ValidatingPolicies, all READY true + `validationActions: [Deny]` — sole engine since 2026-07-12, CPs/parity retired) + polr summary jq below | fail must = 0 |
-| Image CVEs — trivy-scan (monthly CronJob in `trivy-scan` ns since 2026-07-14; replaced trivy-operator) | **Run it on review night**: `kubectl create job trivy-scan-manual-<date> --from=cronjob/trivy-scan -n trivy-scan` → ~15-30min for ~80 images (11min measured 2026-07-14 authenticated) → `kubectl logs job/... -c trivy` (per-image CRITICAL/HIGH tables; job FAILS on any image error — rerun after checking FATAL lines). Scheduled run (1st 08:00 UTC) output lands in Loki if pod already TTL-reaped (24h). **Saturday caveat**: weekly upgrade+rolling-reboot window = Sat 04:30 UTC + cascade — a reboot mid-scan kills the job; review night on a Saturday → launch well clear of the window (late evening UTC or Sunday) | per-image CRITICAL/HIGH tally trend; fixable = Renovate bump or upstream issue (see 3 filed 2026-07-05) |
+| Kyverno | `kubectl get vpol` (CEL ValidatingPolicies, all READY true + `validationActions: [Deny]` — sole engine since 2026-07-12, CPs/parity retired) + polr summary jq below | fail must = 0 |
+| Image CVEs — trivy-scan (monthly CronJob in `trivy-scan` ns since 2026-07-14; replaced trivy-operator) | **Run it on review night**: `kubectl create job trivy-scan-manual-<date> --from=cronjob/trivy-scan -n trivy-scan` → ~15-30min for ~80 images (11min measured 2026-07-14 authenticated) → `kubectl logs job/... -c trivy` (per-image CRITICAL/HIGH tables; the job makes up to 3 attempts per image; if all fail, it prints `FAILED after`, scans the remaining images, then exits 1). Scheduled run (1st 08:00 UTC) output lands in Loki if pod already TTL-reaped (24h). **Saturday caveat**: weekly upgrade+rolling-reboot window = Sat 04:30 UTC + cascade — a reboot mid-scan kills the job; review night on a Saturday → launch well clear of the window (late evening UTC or Sunday) | per-image CRITICAL/HIGH tally trend; fixable = Renovate bump or upstream issue (see 3 filed 2026-07-05) |
 | Popeye | `kubectl create job --from=cronjob/popeye popeye-manual-<date> -n popeye` → wait → logs | score + section deltas. Resource warns (POP-109/110/505) = right-sizing class, load-dependent — don't panic-tune. Operator-owned Service lints in `databases/` (POP-1106/1100/1102 on Percona/Redis svcs) = known cosmetic |
 | Alerts | `bash ~/.agents/skills/_shared/check-alerts.sh` (VMAlert and Alertmanager; reports a failed fetch instead of an empty list) | only Watchdog |
 | Flux | `flux get kustomizations` — READY is column 4, not 3 | all True |
@@ -45,7 +45,7 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
 ```
 
 ## Phase 2 — checklist core
-1. **Skill stocktake + skill review/actualization pass** — `/skill-stocktake full` (background agent OK; read-only verdicts; apply factual fixes + `/chezmoi-sync` after). Then over `~/.agents/skills/` (method validated by the 2026-07-16 full skills review — read-only finder agents per axis, verify STALE against repo before editing, lossless-verify on relocations):
+1. **Skill stocktake + skill review/actualization pass** — over `~/.agents/skills/`; apply factual fixes, then `/chezmoi-sync` (method validated by the 2026-07-16 full skills review — read-only finder agents per axis, verify STALE against repo before editing, lossless-verify on relocations):
    - **Mechanical**: `bash ~/.agents/skills/kb-hygiene/scripts/lint-skill-scripts.sh` (shellcheck + shfmt + rg-as-command) + `bash ~/.agents/skills/kb-hygiene/scripts/skill-sizes.sh` (FAT >1000w → relocate situational detail to `reference-*.md`, keep routing pointer in SKILL.md).
    - **Test suites**: run every skill test and require each to pass:
      `for t in $(find ~/.agents/skills -path '*/tests/test-*.sh' -not -path '*/node_modules/*'); do bash "$t" >/dev/null 2>&1 </dev/null && echo "PASS $t" || echo "FAIL $t"; done`
@@ -136,7 +136,7 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
    Replace each with a commit: the commit that made the change or, if the change had no commit (a live fix), the commit that added the entry's heading line. Several entries can share a date, so search for the full heading line: `git log --format=%h -S '<heading line>' -- docs/HOMELAB_HISTORY.md | tail -1`. If the 2026-09-28 rewrite introduced the heading, this returns the rewrite commit. That commit's diff also holds the whole entry. Check each SHA with `git merge-base --is-ancestor <sha> origin/main`.
 3. Memory: update files whose claims changed (e.g. auth flow shape); MEMORY.md index hooks.
 4. `/chezmoi-sync` any `~/.claude/**` edits.
-5. Teardown worktree. Quarterly, in the January, April, July and October reviews: add `/automation-audit-ops`.
+5. Teardown worktree.
 
 ## Known gap-classes (keep honest)
 If you mark a Popeye score, a DB primary pin or an event-gated item clean, first read reference-gap-classes.md § Gap classes.

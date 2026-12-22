@@ -70,8 +70,8 @@ bash ~/.agents/skills/_shared/audit-priority-class.sh --missing    # MUST be emp
 
 ## Pre-existing patterns in repo
 
-- `apps/immich/release.yaml:31` — full postRenderers example (serviceAccount + securityContext + GPU + priorityClassName).
-- `infrastructure/controllers/databases/mysql/helmrelease.yaml:13` — minimal postRenderers (just priorityClassName).
+- `apps/immich/release.yaml` — full postRenderers example (serviceAccount, token automount, Recreate strategy, priorityClassName).
+- `infrastructure/controllers/databases/mysql/helmrelease.yaml` — minimal postRenderers (just priorityClassName).
 - `clusters/flux-system/kustomization.yaml` (a patch, not an inline line in gotk-components) — system-cluster-critical parity for Flux notification-controller (upstream gotk omits it from notification-controller only; other 3 have it). Path flattened from `clusters/staging/` 2026-06-12.
 
 ## Cross-refs

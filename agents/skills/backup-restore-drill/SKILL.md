@@ -17,7 +17,12 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
 
 ## Monthly — one-DB test restore
 
-1. Pick engine round-robin (PG → MySQL → CouchDB → PVC across months; note last-drilled in ANALYSIS pending table).
+1. Find the last monthly restore. This prints its heading, even if the 3-month trim deleted the entry:
+   ```bash
+   git log -p --format= -G '^### .*Monthly restore drill' -- docs/HOMELAB_HISTORY.md |
+     grep '^+### .*Monthly restore drill' | sort -r | head -1
+   ```
+   Take the engine after it in this order: PG → MySQL → CouchDB → PVC. If it prints nothing, start with PG (no monthly drill was recorded up to 2026-12-22).
 2. Fetch latest dump from NAS, checksum-verify.
 3. Scratch restore: spin minimal single-instance DB pod in the drill ns (plain container, NOT operator CR — no CNPG/Percona churn), load dump.
    Every Kyverno ValidatingPolicy in `infrastructure/configs/kyverno-policies/` runs in Deny.
@@ -67,4 +72,16 @@ Executor's volume has no backup: the recovery is a rebuild from Git, `apps/execu
 
 ## Evidence (mandatory — a drill without a record didn't happen)
 
-Append to `docs/HOMELAB_HISTORY.md`: date, engine(s), dump filename + SHA, validation counts, wall time, anything broken. A failed drill = incident: root-cause via `/k8s-diagnostics`, fix the backup chain, re-drill.
+Add an entry at the top of the changelog in `docs/HOMELAB_HISTORY.md`. Head a monthly drill `### <date> — Monthly restore drill: <engine>`, because step 1 searches for that heading. Record:
+
+- date and engine(s)
+- dump filename + SHA
+- validation counts
+- wall time
+- anything broken
+
+A failed drill = incident:
+
+1. Root-cause via `/k8s-diagnostics`.
+2. Fix the backup chain.
+3. Re-drill.

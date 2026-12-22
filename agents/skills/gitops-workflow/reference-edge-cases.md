@@ -53,7 +53,7 @@ Never treat CONTENT-RED as anything but a real failure. Caveat on the fail-to-st
 
 ## Flux cascade timing (don't tight-loop poll)
 
-All six `fr`-reconciled kustomizations settle in **~5 minutes** after the merge (the graph branches — see SKILL.md § 4). Don't tight-loop poll `flux get kustomization`:
+All seven `fr`-reconciled kustomizations settle in **~5 minutes** after the merge (the graph branches — see SKILL.md § 4). Don't tight-loop poll `flux get kustomization`:
 
 ```bash
 sleep 75            # GitRepository fetch + first Kustomization Ready
@@ -135,7 +135,7 @@ flux reconcile kustomization <name> --timeout=60s
 
 ## validate.yaml jobs
 
-On every PR to `main` and every push to `main` (a merge commit included), `.github/workflows/validate.yaml` runs 14 parallel jobs, ~45s p95. gitleaks is not one of them. It runs in its own `gitleaks.yaml`.
+On every PR to `main` and every push to `main` (a merge commit included), `.github/workflows/validate.yaml` runs the jobs below. All but `ci-ok` run in parallel. `ci-ok` waits for the others, except `homelab-analysis-drift`, which only warns. gitleaks is not one of them. It runs in its own `gitleaks.yaml`.
 
 | Job | Legs |
 |---|---|
@@ -147,6 +147,10 @@ On every PR to `main` and every push to `main` (a merge commit included), `.gith
 | HOMELAB_ANALYSIS drift, warn-only | 1 |
 | kubeconform, one per kustomize root incl. `infrastructure/coredns` | 7 |
 | helm-render, every HelmRelease chart at its pinned version | 1 |
+| node-script-tests | 1 |
+| alert-rule-tests | 1 |
+| manifest-conventions | 1 |
+| ci-ok, the required check, runs after the jobs it waits for | 1 |
 
 ## Actions billing block
 

@@ -125,6 +125,7 @@ TIER_APPS=(
   "home-assistant:deploy/home-assistant"
   "rustdesk:deploy/rustdesk"
   "rustdesk:deploy/warp-beacon"
+  "executor:deploy/executor"
 )
 
 # SKIP — never blanket-roll. Data-bearing STS recycle via operator/CRD; DaemonSets are node infra.

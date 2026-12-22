@@ -90,9 +90,20 @@ spec:
                   while IFS= read -r img; do
                     n=$((n + 1))
                     echo "=== [${n}/${total}] ${img} ==="
-                    trivy image --scanners vuln --severity CRITICAL,HIGH \
+                    # Retry the image, not the Job: on 2026-12-22 one ghcr.io TOOMANYREQUESTS
+                    # reply failed the pod after 85 images, and backoffLimit repeated them all.
+                    try=1
+                    until trivy image --scanners vuln --severity CRITICAL,HIGH \
                       --ignore-unfixed --format table --quiet \
-                      --timeout 15m "${img}" || rc=1
+                      --timeout 15m "${img}"; do
+                      if [ "${try}" -ge 3 ]; then
+                        echo "FAILED after ${try} tries: ${img}"
+                        rc=1
+                        break
+                      fi
+                      try=$((try + 1))
+                      sleep 20
+                    done
                   done < /work/images.txt
                   exit "${rc}"
               env:

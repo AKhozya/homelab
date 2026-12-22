@@ -129,6 +129,7 @@ jobs:
           set -euo pipefail
           bash node-maintenance/lib/tests/test-node-script-lib.sh
           bash node-maintenance/lib/tests/test-telegram-notify.sh
+          bash node-maintenance/lib/tests/test-notify.sh
           bash node-maintenance/ansible/roles/node_isolation_heal/tests/test-ladder.sh
           bash node-maintenance/ansible/roles/k3s_config/tests/test-wait-ready.sh
           bash node-maintenance/ansible/roles/nas_watch/tests/test-probe.sh
