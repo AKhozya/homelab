@@ -76,6 +76,8 @@ echo "   ✅ SOPS age key restored"
 # =============================================================================
 # Infrastructure Secrets
 # =============================================================================
+# Here and below, create each namespace even if its Secret file is missing: resource-governance
+# in infrastructure-configs applies objects into them, and apps waits for infrastructure-configs.
 echo "📦 Restoring infrastructure secrets..."
 
 # Cloudflare (cert-manager DNS-01 challenge)
@@ -84,8 +86,8 @@ kubectl apply -f "${BACKUP_DIR}/secrets/cloudflare-api-token.json"
 echo "   ✅ Cloudflare API token restored"
 
 # Cloudflare Tunnel
+kubectl create namespace cloudflare-tunnel --dry-run=client -o yaml | kubectl apply -f -
 if [ -f "${BACKUP_DIR}/secrets/cloudflare-tunnel-credentials.json" ]; then
-    kubectl create namespace cloudflare-tunnel --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -f "${BACKUP_DIR}/secrets/cloudflare-tunnel-credentials.json"
     echo "   ✅ Cloudflare tunnel credentials restored"
 fi
@@ -217,7 +219,7 @@ kubectl create namespace homehub --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f "${BACKUP_DIR}/secrets/homehub-password.json"
 echo "   ✅ HomeHub"
 
-# Blocky DNS. The namespace does not depend on the file: infrastructure-configs needs it.
+# Blocky DNS
 kubectl create namespace blocky --dry-run=client -o yaml | kubectl apply -f -
 if [ -f "${BACKUP_DIR}/secrets/blocky-credentials.json" ]; then
     kubectl apply -f "${BACKUP_DIR}/secrets/blocky-credentials.json"
@@ -225,8 +227,8 @@ if [ -f "${BACKUP_DIR}/secrets/blocky-credentials.json" ]; then
 fi
 
 # Claude Telegram bot
+kubectl create namespace claude-telegram --dry-run=client -o yaml | kubectl apply -f -
 if [ -f "${BACKUP_DIR}/secrets/claude-telegram-env.json" ]; then
-    kubectl create namespace claude-telegram --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -f "${BACKUP_DIR}/secrets/claude-telegram-env.json"
     [ -f "${BACKUP_DIR}/secrets/claude-telegram-ssh.json" ] && kubectl apply -f "${BACKUP_DIR}/secrets/claude-telegram-ssh.json"
     [ -f "${BACKUP_DIR}/secrets/claude-telegram-chezmoi.json" ] && kubectl apply -f "${BACKUP_DIR}/secrets/claude-telegram-chezmoi.json"
@@ -241,8 +243,8 @@ kubectl apply -f "${BACKUP_DIR}/secrets/pricebuddy-telegram.json"
 echo "   ✅ PriceBuddy"
 
 # Obsidian CouchDB
+kubectl create namespace obsidian --dry-run=client -o yaml | kubectl apply -f -
 if [ -f "${BACKUP_DIR}/secrets/couchdb-admin-credentials.json" ]; then
-    kubectl create namespace obsidian --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -f "${BACKUP_DIR}/secrets/couchdb-admin-credentials.json"
     kubectl apply -f "${BACKUP_DIR}/secrets/couchdb-credentials.json" 2>/dev/null || true
     echo "   ✅ Obsidian CouchDB"
@@ -255,8 +257,8 @@ if [ -f "${BACKUP_DIR}/secrets/couchdb-couchdb.json" ]; then
 fi
 
 # Backup Replication (NAS rsync credentials + Telegram)
+kubectl create namespace backup-replication --dry-run=client -o yaml | kubectl apply -f -
 if [ -f "${BACKUP_DIR}/secrets/nas-rsync-credentials.json" ]; then
-    kubectl create namespace backup-replication --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -f "${BACKUP_DIR}/secrets/nas-rsync-credentials.json"
     if [ -f "${BACKUP_DIR}/secrets/backup-telegram.json" ]; then
         kubectl apply -f "${BACKUP_DIR}/secrets/backup-telegram.json"

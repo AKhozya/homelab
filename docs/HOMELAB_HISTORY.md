@@ -34,7 +34,7 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 |---|---|
 | `blocky-db-user` password | rotated 17 days late (`b0c92de3`, PR #1861). Both Blocky pods logged in to PostgreSQL after their restart |
 | worker-node-2's network file | ansible now writes it from `static_ipv4` (PR #1862), so no node has a hand-made one |
-| trivy scan | the first pod failed after 85 images, because ghcr.io answered `TOOMANYREQUESTS` for one of them, and the Job repeated the whole scan. The CronJob now tries each image 3 times |
+| trivy scan | the first pod failed after 85 images, because ghcr.io answered `TOOMANYREQUESTS` for one of them, and the Job repeated the whole scan. The CronJob now makes up to three attempts per image |
 | k3s Renovate rule | the docs promised a 3-day wait for a patch, but no rule set it: PRs #1414, #1664 and #1807 opened within about a day. `renovate.json` now sets the wait |
 | n8n without the statement-timeout workaround | closed: 30 days of logs hold no statement timeout, and no container restarted |
 | static IPv4 at boot | closed: after the 2026-12-19 reboot all four nodes had `proto static` default routes |
@@ -53,7 +53,7 @@ An archive made between 2026-11-09 and this fix lacks Blocky's credentials. Flux
 | Popeye | A (90) |
 | k3s | 1.38 has release candidates only, so the Dashboard-approval row stays |
 
-Three read-only passes over docs, comments and skills found stale statements. Each was checked against the repo or the cluster before a fix. HISTORY is trimmed to entries from 2026-09-26 on; the Q3 2026 Milestones row covers the entries that went.
+Three read-only passes over docs, comments and skills found stale statements; this change corrects them. HISTORY now starts at 2026-09-26; the Q3 2026 Milestones row covers the entries that went.
 
 ### 2026-12-21 — Audiobookshelf 3.0.0 needs a writable client build and wasm
 

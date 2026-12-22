@@ -37,8 +37,14 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 - **Container port (NOT service port)** in NP `ports:`
 - Dual access (internal + Cloudflare Tunnel) = 1 Traefik Ingress + 1 hostname row in `cloudflared-config-secret.yaml`, and 2 `from` rules in the app's NP (`traefik` ns, `cloudflare-tunnel` ns)
 - **allow-dns-egress** = Kustomize Component (`apps/components/allow-dns-egress/`); pod-selector excludes Jobs (`batch.kubernetes.io/job-name DoesNotExist`) so Jobs don't silently inherit DNS egress
-- Per-Job egress NPs (selector `batch.kubernetes.io/job-name=<job>`): `audiobookshelf-init-egress`, `home-assistant-admin-setup-egress`, `immich-admin-setup-egress`, `n8n-user-provision-egress`. The `immich-vm-heal` CronJob's pods get `immich-vm-heal-egress`, selected by `app.kubernetes.io/name: immich-vm-heal`. The `cloudflared-route-sync` CronJob's pods get `cloudflared-route-sync-egress`, selected by `app.kubernetes.io/name: cloudflared-route-sync`
 - The mealie and uptime-kuma Jobs have no NP of their own, by design: their labels (`app: mealie-user-provision`, `app: uptime-kuma-setup`) match no policy, so their egress is open
+- These Jobs and CronJobs have an egress NP of their own:
+
+  | NP | Pod selector |
+  |---|---|
+  | `audiobookshelf-init-egress`, `home-assistant-admin-setup-egress`, `immich-admin-setup-egress`, `n8n-user-provision-egress` | `batch.kubernetes.io/job-name=<job>` |
+  | `immich-vm-heal-egress` | `app.kubernetes.io/name: immich-vm-heal` |
+  | `cloudflared-route-sync-egress` | `app.kubernetes.io/name: cloudflared-route-sync` |
 
 ## Cloudflare Tunnel
 - Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = entry here, NOT a 2nd Ingress.**
