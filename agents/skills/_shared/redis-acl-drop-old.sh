@@ -7,7 +7,7 @@
 # were restarted. `ACL SETUSER <user> !<hash>` changes the running server only; the committed
 # one-token ACL covers the next start.
 # Commands reach redis-cli on stdin, so no hash appears in argv. Prints counts only. Stops before any
-# change if a pod lacks a user's NEW hash. ACL changes do not replicate, so it runs on every pod.
+# change if a Redis pod lacks a user's NEW hash, or if a Redis pod or a sentinel runs with OLD. ACL changes do not replicate, so it runs on every pod.
 #
 # Usage (repo root, AFTER the pass-3 commit is applied): redis-acl-drop-old.sh
 set -euo pipefail
@@ -36,27 +36,34 @@ mapfile -t pods < <(kubectl get pod -n databases -l app=redis-replication -o jso
   echo "expected 2 redis-replication pods, found ${#pods[@]}" >&2
   exit 1
 }
-# If a pod still runs with REDIS_PASSWORD = OLD admin password (its pass2 restart was skipped),
-# dropping OLD from `default` breaks its probe, exporter and operator login on every pod at once.
-# shellcheck disable=SC2016  # expands inside the pod
-for p in "${pods[@]}"; do
-  envhash="$(kubectl exec -n databases "$p" -c redis-replication -- sh -c 'printf %s "${REDIS_PASSWORD:-}" | sha256sum | cut -c1-64' </dev/null)"
-  if [ "$envhash" != "$(cat "$tmp/keep.default")" ]; then
-    echo "$p: REDIS_PASSWORD is not the NEW admin password; restart the Redis pods (pass2) first" >&2
-    exit 1
-  fi
-done
 # Check every pod first, then change any.
 for p in "${pods[@]}"; do
   echo "ACL LIST" | rcli "$p" >"$tmp/acl.$p"
   for u in $USERS; do
     grep "^user $u " "$tmp/acl.$p" | grep -o -E '#[0-9a-f]{64}' | cut -c2- >"$tmp/h.$p.$u" || true
     grep -q -x -F -f "$tmp/keep.$u" "$tmp/h.$p.$u" || {
-      echo "$p $u: running ACL lacks the NEW hash; stopping before any change" >&2
+      echo "$p $u: could not find the NEW hash in the running ACL; nothing changed. Restart nothing until you know why" >&2
       exit 1
     }
   done
 done
+# If a Redis pod still runs with the OLD admin password, dropping OLD from `default` breaks the
+# logins that use that pod's REDIS_PASSWORD, its probe among them. If a sentinel still runs with OLD,
+# it can no longer log in to Redis. If two of the three cannot, automatic failover stops.
+# For a Redis pod, the recovery starts with the sentinels: the applied ACL holds only NEW, so a Redis
+# pod that restarts refuses a sentinel that holds OLD. The running pods accept NEW (checked above).
+new_admin_pw() { # pod, container, variable, redis-restart.sh runs that repair it
+  local h
+  # shellcheck disable=SC2016  # expands inside the pod
+  h="$(kubectl exec -n databases "$1" -c "$2" -- sh -c 'printenv "$1" | tr -d "\n" | sha256sum | cut -c1-64' sh "$3" </dev/null)" || exit 1
+  [ "$h" = "$(cat "$tmp/keep.default")" ] || {
+    echo "$1: $3 is not the NEW admin password; nothing changed." >&2
+    echo "If a pass2 restart did not run, run redis-restart.sh with the applied SHA: $4. Go on only after each run prints settled:" >&2
+    exit 1
+  }
+}
+for p in "${pods[@]}"; do new_admin_pw "$p" redis-replication REDIS_PASSWORD "sentinel, then replication, then sentinel again"; done
+for i in 0 1 2; do new_admin_pw "redis-sentinel-sentinel-$i" redis-sentinel-sentinel MASTER_PASSWORD "sentinel only"; done
 for p in "${pods[@]}"; do
   : >"$tmp/cmds"
   for u in $USERS; do

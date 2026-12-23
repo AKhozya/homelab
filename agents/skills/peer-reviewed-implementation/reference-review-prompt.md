@@ -19,6 +19,20 @@ Flag each violation of these writing rules as a finding:
 For each CRITICAL, HIGH or MEDIUM finding, identify the affected user, supported caller or data. Describe what triggers the failure, its consequence and how the affected user or operator can recover. If recovery is unknown, say so. Use these facts to justify the grade.
 If you cannot establish that the failure is reachable, mark reachability unverified and name the missing evidence. If the evidence rules out the reported scenario on all supported paths, withdraw the finding.
 
+## Planted bugs
+
+If the review file changes code that a test suite covers, propose up to 8 planted bugs: small wrong versions of the changed product code that a user would notice and the tests should catch. Pick the ones you doubt the tests catch. Do not apply or run them.
+Give them as one JSON array in a code block, just before the coverage table. The author runs it with a script, so every item needs these fields:
+
+| Field | Value |
+| --- | --- |
+| `file` | the path of the changed product file, never a test |
+| `anchor` | text copied exactly from the new version of the file, where it occurs once |
+| `replace` | the wrong text. The result must still compile |
+| `label` | what a user would notice |
+
+Every line that the review file adds or edits counts as changed, also if you have reviewed the code before. If the review file changes no tested code, or you cannot identify a bug that the tests might miss, write "No planted bugs" and the reason.
+
 ## Coverage
 
 End the reply with this table, one row per area. The author arranges a separate check of each area you did not check.

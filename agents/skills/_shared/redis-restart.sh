@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Restart the opstree redis-ha pods one at a time:
-#   replication  the replica, then the master (re-read by role before each delete), then check
+#   replication  the replica, then wait until it is in sync, then the master (re-read by role
+#                before each delete), then check
 #   sentinel     redis-sentinel-sentinel-0, -1, -2, then check
 # Never `kubectl rollout restart` these StatefulSets: the operator loops on the restartedAt
 # annotation (bf7bf65d). Each delete carries the pod's recorded UID as a precondition, so a pod
@@ -11,11 +12,17 @@
 # A new UID does not prove a new ACL: a pod restarted before Flux applied the commit reads the old
 # Secret. So the script refuses to start until infrastructure-configs (the Kustomization that owns
 # both Redis Secrets) reports the expected commit as applied.
-# Ready does not prove the replica finished syncing before the master goes; the dataset is small.
+# SETTLE_SECS (default 180) sets the deadline of each wait for a settled state. The loop compares the
+# time with the deadline after each failed check.
 #
 # Usage: redis-restart.sh replication|sentinel <commit SHA that must be applied>
 set -euo pipefail
 NS=databases
+SETTLE_SECS="${SETTLE_SECS:-180}"
+if ! [[ "$SETTLE_SECS" =~ ^[1-9][0-9]{0,3}$ ]]; then
+  echo "SETTLE_SECS must be a whole number from 1 to 9999" >&2
+  exit 2
+fi
 sha="${2:-}"
 if [ -z "$sha" ]; then
   echo "usage: $0 replication|sentinel <commit SHA that must be applied>" >&2
@@ -77,6 +84,52 @@ restart_old() {
   kubectl -n "$NS" wait --for=condition=Ready "pod/$p" --timeout=180s >/dev/null
   echo "$p Ready"
 }
+
+# Ready is not settled. After a replication restart both pods can report role:master until the
+# operator re-attaches the replica (~50s on 2026-10-02), and the sentinels keep the old master IP
+# until they restart. Wait for the state the next step depends on. After each failed pass the
+# loop stops if SETTLE_SECS have passed; one more pass can therefore start up to 5s later, and each
+# probe in a pass can take up to 15s. `set -e` is off inside these checks, because `until` calls
+# them, so each one returns on a failed kubectl itself.
+# Each probe is bounded (`timeout`, coreutils): a stalled kubectl must not outlast the deadline.
+command -v timeout >/dev/null || {
+  echo "needs coreutils timeout for the settle check" >&2
+  exit 1
+}
+k() { timeout 15 kubectl --request-timeout=10s "$@"; }
+# The ACL `default` user has a password (REDIS_PASSWORD in the pod); read it inside the pod.
+# shellcheck disable=SC2016  # expands inside the pod
+info() { k exec -n "$NS" "$1" -c redis-replication -- sh -c '[ -z "${REDIS_PASSWORD:-}" ] || export REDISCLI_AUTH="$REDIS_PASSWORD"; exec redis-cli INFO replication' </dev/null 2>/dev/null | tr -d '\r'; }
+settled_replication() {
+  local masters=0 links=0 p i
+  for p in redis-replication-0 redis-replication-1; do
+    i="$(info "$p")" || return 1
+    if grep -q '^role:master' <<<"$i" && grep -q '^connected_slaves:1' <<<"$i"; then masters=$((masters + 1)); fi
+    if grep -q '^role:slave' <<<"$i" && grep -q '^master_link_status:up' <<<"$i"; then links=$((links + 1)); fi
+  done
+  [ "$masters" = 1 ] && [ "$links" = 1 ]
+}
+settled_sentinel() {
+  local mip addr s
+  mip="$(k -n "$NS" get pod -l app=redis-replication,redis-role=master -o jsonpath='{.items[0].status.podIP}')" || return 1
+  [ -n "$mip" ] || return 1
+  for s in 0 1 2; do
+    addr="$(k exec -n "$NS" "redis-sentinel-sentinel-$s" -- redis-cli -p 26379 sentinel get-master-addr-by-name myMaster </dev/null 2>/dev/null)" || return 1
+    [ "${addr%%$'\n'*}" = "$mip" ] || return 1
+  done
+  k exec -n "$NS" redis-sentinel-sentinel-0 -- redis-cli -p 26379 sentinel ckquorum myMaster </dev/null 2>/dev/null | grep '^OK' >/dev/null
+}
+wait_settled() {
+  local deadline=$((SECONDS + SETTLE_SECS))
+  until "settled_$1"; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "NOT settled after ${SETTLE_SECS}s ($1): check roles, replica link and sentinels before the next step" >&2
+      return 1
+    fi
+    sleep 5
+  done
+}
+
 role_pod() { kubectl -n "$NS" get pod -l "app=redis-replication,redis-role=$1" -o jsonpath='{.items[0].metadata.name}'; }
 
 if [ "$1" = replication ]; then
@@ -89,6 +142,14 @@ if [ "$1" = replication ]; then
       exit 1
     fi
     restart_old "$p"
+    # Ready does not prove that replication has resumed.
+    if [ "$role" = slave ]; then
+      wait_settled replication || {
+        echo "the master was not restarted" >&2
+        exit 1
+      }
+      echo "the replica is in sync"
+    fi
   done
 else
   for i in 0 1 2; do restart_old "redis-sentinel-sentinel-$i"; done
@@ -114,46 +175,7 @@ done <<<"$names"
 if [ "$bad" = 1 ]; then exit 1; fi
 echo "every pod of $sel restarted and Ready"
 
-# Ready is not settled. After a replication restart both pods can report role:master until the
-# operator re-attaches the replica (~50s on 2026-10-02), and the sentinels keep the old master IP
-# until they restart. Wait for the state the next step depends on. After each failed pass the
-# loop stops if 180s have passed; one more pass can therefore start up to 5s later, and each probe
-# in a pass can take up to 15s.
-# Each probe is bounded (`timeout`, coreutils): a stalled kubectl must not outlast the deadline.
-command -v timeout >/dev/null || {
-  echo "needs coreutils timeout for the settle check" >&2
-  exit 1
-}
-k() { timeout 15 kubectl --request-timeout=10s "$@"; }
-# The ACL `default` user has a password (REDIS_PASSWORD in the pod); read it inside the pod.
-# shellcheck disable=SC2016  # expands inside the pod
-info() { k exec -n "$NS" "$1" -c redis-replication -- sh -c '[ -z "${REDIS_PASSWORD:-}" ] || export REDISCLI_AUTH="$REDIS_PASSWORD"; exec redis-cli INFO replication' </dev/null 2>/dev/null | tr -d '\r'; }
-settled_replication() {
-  local masters=0 links=0 p i
-  for p in redis-replication-0 redis-replication-1; do
-    i="$(info "$p")"
-    if grep -q '^role:master' <<<"$i" && grep -q '^connected_slaves:1' <<<"$i"; then masters=$((masters + 1)); fi
-    if grep -q '^role:slave' <<<"$i" && grep -q '^master_link_status:up' <<<"$i"; then links=$((links + 1)); fi
-  done
-  [ "$masters" = 1 ] && [ "$links" = 1 ]
-}
-settled_sentinel() {
-  local mip s
-  mip="$(k -n "$NS" get pod -l app=redis-replication,redis-role=master -o jsonpath='{.items[0].status.podIP}')"
-  [ -n "$mip" ] || return 1
-  for s in 0 1 2; do
-    [ "$(k exec -n "$NS" "redis-sentinel-sentinel-$s" -- redis-cli -p 26379 sentinel get-master-addr-by-name myMaster </dev/null 2>/dev/null | head -1)" = "$mip" ] || return 1
-  done
-  k exec -n "$NS" redis-sentinel-sentinel-0 -- redis-cli -p 26379 sentinel ckquorum myMaster </dev/null 2>/dev/null | grep '^OK' >/dev/null
-}
-deadline=$((SECONDS + 180))
-until "settled_$1"; do
-  if [ "$SECONDS" -ge "$deadline" ]; then
-    echo "NOT settled after 3 min ($1): check roles, replica link and sentinels before the next step" >&2
-    exit 1
-  fi
-  sleep 5
-done
+wait_settled "$1"
 if [ "$1" = replication ]; then
   echo "settled: one master with one replica, link up"
 else

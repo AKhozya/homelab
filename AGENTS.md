@@ -50,7 +50,7 @@ Operator sessions from the Mac use a different key and are unrestricted.
 
   | Workload | Restart by | Why not `rollout restart` |
   |---|---|---|
-  | opstree Redis pods | deleting one pod at a time, replicas before the master | it re-arms the operator's annotation loop (`bf7bf65d`) |
+  | opstree Redis pods | deleting one pod at a time: the replica, then the master once the replica is in sync, then the sentinels. If the sentinels do not restart, automatic failover may not work. Steps: `~/.agents/skills/db-operations/reference-ops.md` § Redis restart | it re-arms the operator's annotation loop (`bf7bf65d`) |
   | a Flux-managed Deployment | `~/.agents/skills/_shared/restart-workload.sh` | Flux strips the `restartedAt` annotation, so it silently does nothing (`d6d67c20`) |
 
 - **Every ingress = NetworkPolicy.** Dual access (internal + Cloudflare Tunnel) = 2 ingress rules.
