@@ -448,22 +448,60 @@ flux reconcile kustomization apps --timeout 60s
 
 #### Rotating admin-password
 
-The sentinels log in to Redis with `admin-password`, and they read it only when they start. If a
-Redis pod accepts only the new password, the sentinels that still hold the old one cannot log in
-to it. They then cannot promote it after a failover. Redis accepts several passwords for one ACL
-user, so rotate in three passes that overlap the old and the new password. In each pass, make the
-change, then commit, merge and reconcile as in step 4, then record the UIDs and restart as in step 5:
+Two ACL users hold `admin-password`. If you edit the ACL, change both lines together:
 
-| Pass | Change | Restart |
-|---|---|---|
-| 1 | In `acl-secret.yaml`, give the admin line both passwords: `>OLD >NEW`. Leave `passwords-secret.yaml` unchanged. | replica, then master (step 5) |
-| 2 | In `passwords-secret.yaml`, set `admin-password` to NEW | each sentinel (below) |
-| 3 | In `acl-secret.yaml`, remove `>OLD` from the admin line | replica, then master (step 5) |
+| ACL user | Who logs in with it |
+|---|---|
+| `default` | the sentinels, the operator, the probes in the Redis pods and the exporter |
+| `admin` | the replica, when it connects to the master |
+
+The Redis pods and the sentinels read `admin-password` only when they start. If a Redis pod accepts
+only the new password, the sentinels that still hold the old one cannot log in to it. They then
+cannot promote it after a failover. Redis accepts several passwords for one ACL user, so rotate in
+three passes that overlap the old and the new password:
+
+| Pass | Change |
+|---|---|
+| 1 | In `acl-secret.yaml`, give both lines both passwords: `>OLD >NEW`. Leave `passwords-secret.yaml` unchanged. |
+| 2 | In `passwords-secret.yaml`, set `admin-password` to NEW |
+| 3 | In `acl-secret.yaml`, remove `>OLD` from both lines |
+
+In each pass:
+
+1. Make the change from the table.
+2. Commit, merge and reconcile as in step 4 of the Redis procedure above.
+3. Restart the Redis pods, and after them the sentinels:
 
 ```bash
-restart_old redis-sentinel-sentinel-0 && restart_old redis-sentinel-sentinel-1 &&
-  restart_old redis-sentinel-sentinel-2 && all_restarted app=redis-sentinel-sentinel
+command -v timeout && git fetch -q origin main && SHA=$(git rev-parse origin/main) &&
+  agents/skills/_shared/redis-restart.sh replication "$SHA" &&
+  agents/skills/_shared/redis-restart.sh sentinel "$SHA"
 ```
+
+Every pass needs both restarts. The Redis pods get new IPs when they restart, and the sentinels keep
+the old master IP until they restart too. If both scripts print `settled:`, go on with the next
+pass. If one of them stops, automatic failover may not work until the sentinels have restarted. Do
+not simply rerun the block: `redis-restart.sh replication` deletes both Redis pods again, the master
+included. First look at the replication state:
+
+```bash
+for p in redis-replication-0 redis-replication-1; do
+  kubectl -n databases exec "$p" -c redis-replication -- \
+    sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli INFO replication' |
+    grep -E '^(role|connected_slaves|master_link_status):'
+done
+```
+
+Healthy means: one pod is `role:master` with `connected_slaves:1`, and the other is `role:slave` with
+`master_link_status:up`. If it is not healthy, wait for the operator to repair it or find the cause
+before you restart anything.
+
+| Where it stopped | Once replication is healthy |
+|---|---|
+| a script says that `infrastructure-configs` has not applied the commit | that script restarted nothing. Reconcile again as in step 4, set `SHA` again and rerun that script. After `replication`, also run `sentinel` |
+| `replication`, before it printed `every pod of app=redis-replication restarted and Ready` | run the `sentinel` command until it prints `settled:`, so that failover works. Then rerun the whole block |
+| `replication`, after it printed that line | run only the `sentinel` command |
+| `sentinel` | rerun only the `sentinel` command |
 
 ---
 
