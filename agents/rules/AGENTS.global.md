@@ -174,7 +174,9 @@ Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length
 
 ### Round table
 
-**If you are the author and a verdict arrives, first read the round outcome from this table.** The severity decides whether you may commit, and the round count decides when to stop and ask the user:
+**If you are the author and a verdict arrives, first cover what the reviewer did not check.** If the prompt holds the coverage table, `reviewer-peer` names each such area on stderr. If the change can affect the area, start a fresh agent of your own family on it, as step 1 of "What the wrapper cannot decide" in `~/.agents/skills/peer-reviewed-implementation/reference-review-dispatch.md` says. If you cannot start one, check the area yourself. Add the findings to the round.
+
+**Then read the round outcome from this table.** The severity decides whether you may commit, and the round count decides when to stop and ask the user:
 
 | Highest severity still open | Rounds 1-5 | Round 6 |
 | --- | --- | --- |

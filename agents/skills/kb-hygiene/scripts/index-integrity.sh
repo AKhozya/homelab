@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Check MEMORY.md index integrity: orphan files, dangling index links, broken wiki-links.
 # grep, not rg: rg is a Homebrew binary, and a script run with a minimal PATH does not find it.
-# Usage: index-integrity.sh [MEMORY_DIR]
+# Usage: index-integrity.sh <MEMORY_DIR>
 # Exit: 0 clean | 1 orphans/dangling found | 2 bad args / missing index
 set -euo pipefail
 
-DIR="${1:-$HOME/.claude/projects/-Users-akhozya-source-code-homelab/memory}"
+[[ $# -eq 1 ]] || {
+  echo "usage: index-integrity.sh <MEMORY_DIR>" >&2
+  exit 2
+}
+DIR="$1"
 INDEX="$DIR/MEMORY.md"
 
 [[ -d "$DIR" ]] || {

@@ -5,7 +5,8 @@
 | Placeholder | Value |
 |---|---|
 | `{REPO_ROOT}` | the repo's absolute path, e.g. `$HOME/source-code/homelab` |
-| `{MEMORY_DIR}` | the repo's Claude Code memory dir, `$HOME/.claude/projects/<key>/memory`, where `<key>` is `{REPO_ROOT}` with every character other than a letter or digit replaced by `-`. Check that the directory exists before dispatch |
+| `{MEMORY_DIR}` | the repo's Claude Code memory dir, `$HOME/.claude/projects/<key>/memory`, where `<key>` is `{REPO_ROOT}` with every character other than a letter or digit replaced by `-`. Check that the directory exists before dispatch. |
+| `{MEMORIES}` | memory files: `{MEMORY_DIR}/*.md`. Memory tools: `every memory that memory_list returns` |
 | `{PLANS_DIR}` | the repo's plan/spec dir: `{REPO_ROOT}/docs/plans` in homelab; the superpowers default is `docs/superpowers/` |
 | `{SKILLS_ROOT}` | `$HOME/.agents/skills` |
 | `{GLOBAL_CLAUDE_MD}` | `$HOME/.claude/CLAUDE.md`, the `$HOME/.codex/AGENTS.md` it imports, and `$HOME/.claude/reference/*.md` if that folder exists |
@@ -35,12 +36,30 @@ Rules:
 
 ---
 
-## Axis 1 — within-memory dup + MEMORY.md index integrity
-
-FIRST run `scripts/index-integrity.sh {MEMORY_DIR}` — it deterministically reports orphans, dangling index links, and broken `[[wiki-links]]`. Hand its output to the agent; do NOT redo those mechanical checks by hand.
+## Memory tools (paste after the preamble if `mcp__memory__*` holds the memories)
 
 ```
-Scope: every file in {MEMORY_DIR}/ plus {MEMORY_DIR}/MEMORY.md, PLUS the index-integrity.sh output.
+The memories are not files. Read them with memory_list and memory_read, whose full names begin
+mcp__memory__. If a tool is not loaded, load it with ToolSearch. Call no other memory tool.
+- Call memory_list again with each cursor it returns, until it returns none.
+- Read each memory in your scope with memory_read, at most 20 paths a call.
+- In the file:line column, give the memory's path. Quote the exact line in the finding.
+- After your table, add one line: "Memories: <n> listed, <n> in scope, <n> read", and the path of
+  each one you could not read. This line is allowed although the preamble asks for a table only.
+```
+
+If the numbers in scope and read differ, have the missing memories read before you use the table.
+
+---
+
+## Axis 1 — within-memory dup + MEMORY.md index integrity
+
+Use the first block for memory files and the second for memory tools.
+
+**Memory files.** FIRST run `scripts/index-integrity.sh {MEMORY_DIR}` — it deterministically reports orphans, dangling index links, and broken `[[wiki-links]]`. Hand its output to the agent; do NOT redo those mechanical checks by hand.
+
+```
+Scope: {MEMORIES}, MEMORY.md included, PLUS the index-integrity.sh output.
 Find (the SEMANTIC work the script can't do):
 - Two memory files (or two sections) stating the same fact — flag the weaker copy KEEP-BOTH or
   DUP-COLLAPSE per the rules. Same topic split across files that should cross-link = note it.
@@ -49,10 +68,23 @@ Find (the SEMANTIC work the script can't do):
   not a bug; a slug that SHOULD resolve to an existing file (e.g. dash-vs-underscore drift) IS a fix.
 ```
 
+**Memory tools.** The server keeps the index, so there is no script output and no MEMORY.md.
+
+```
+Scope: {MEMORIES}.
+Find:
+- Two memories (or two sections) stating the same fact: flag the weaker copy KEEP-BOTH or
+  DUP-COLLAPSE per the rules. If one topic is split across memories that should link, note it.
+- A count that no longer matches ("14 apps", "N agents"): verify it against {REPO_ROOT}.
+- A [[link]] that matches no memory's file name (without .md) and no memory's `name:` line. A link that
+  misspells an existing name is a fix. If you cannot tell what a link should point at, mark it
+  UNVERIFIED: the memory may be planned or deleted.
+```
+
 ## Axis 2 — memory/gotchas stale (claim vs live truth)
 
 ```
-Scope: {MEMORY_DIR}/*.md (especially gotchas.md and project_* files with version/SHA/count claims).
+Scope: {MEMORIES} (especially gotchas.md and project_* files with version/SHA/count claims).
 Find: each concrete claim — version pins, commit SHAs, "N apps / N policies / N NetworkPolicies",
 "X is deployed / disabled / superseded" — checked against the live repo ({REPO_ROOT}) and, where you
 can read it, the cluster.
@@ -65,7 +97,7 @@ manifest before calling a feature-claim stale in EITHER direction.
 ## Axis 3 — memory ↔ skills (.md / .sh)
 
 ```
-Scope: {MEMORY_DIR}/*.md  ×  {SKILLS_ROOT}/**/ (SKILL.md and scripts/*.sh).
+Scope: {MEMORIES}  ×  {SKILLS_ROOT}/**/ (SKILL.md and scripts/*.sh).
 Find: a skill's SKILL.md and a memory file carrying the same operational detail. Decide which is
 canonical (skill = the how-to you execute; memory = why + history). KEEP-BOTH the default; flag a
 missing cross-pointer (skill should `[[link]]` the memory's why; memory should name the skill).
@@ -89,7 +121,7 @@ invoked from SKILL.md as `bash _shared/x.sh`, not sourced. Grep SKILL.md before 
 ## Axis 5 — memory/gotchas ↔ repo truth
 
 ```
-Scope: {MEMORY_DIR}/*.md  ×  repo authoritative docs: {REPO_ROOT}/docs/, both CLAUDE.md
+Scope: {MEMORIES}  ×  repo authoritative docs: {REPO_ROOT}/docs/, both CLAUDE.md
 (global {GLOBAL_CLAUDE_MD} and {REPO_ROOT}/CLAUDE.md), {REPO_ROOT}/.claude/review-invariants.md.
 Find: a fact maintained in BOTH a memory file and an authoritative repo doc. Repo doc wins (it is the
 source of truth, version-controlled with the code); the memory copy is drift-risk. Prefer shrink the
@@ -115,7 +147,7 @@ to archive/ together (it is not a ../ relative). Flag the link to fix in the mov
 ## Axis 7 — gotchas ↔ skills
 
 ```
-Scope: {MEMORY_DIR}/gotchas.md and gotcha_*.md  ×  {SKILLS_ROOT}/**/ (SKILL.md + scripts).
+Scope: {MEMORIES}, only those whose file name starts with "gotcha"  ×  {SKILLS_ROOT}/**/ (SKILL.md + scripts).
 This is the most operational memory and the most echoed into skills — the user flagged it explicitly,
 do NOT skip it.
 Find: an operational gotcha living in both a gotcha file and a skill. Canonical = the skill if it is the
@@ -129,7 +161,7 @@ where the gotcha adds no why/SHA/date the skill lacks.
 ```
 OVERRIDES the shared preamble output contract. Output TWO tables: A (per-file): | file | bytes | prose-density verdict | est. safe savings | dominant problem |
 B (findings): | file:line | finding | verdict | note | — verdict ∈ { TIGHTEN, CUT, RELOCATE, OK }
-Scope: ALL of {MEMORY_DIR}/*.md; read the largest files IN FULL.
+Scope: {MEMORIES}; read the largest files IN FULL.
 - Savings come ONLY from: session-journal narrative ("then I tried X..."), restated context, duplicated
   in-file summaries, discarded-plan detail, verbose-compressible-to-telegraphic. NEVER count a why, date,
   SHA, repro, gotcha, or decision-rationale as "prose".
