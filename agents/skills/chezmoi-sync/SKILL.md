@@ -140,11 +140,22 @@ Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git sym
 - **Secret leak**: pre-commit chezmoi hook may scan with `--secrets`. For known-safe files (plugin caches), pass `--secrets ignore` if blocked.
 - **A new skill needs a homelab publish decision.** homelab's `scripts/sync-agents.sh` stops on a skill folder that neither homelab's `agents/sync/allowlist.txt` nor `~/.config/sync-agents/denylist.txt` names. If you add a skill folder under `~/.agents/skills`, ask the user which list it goes in. homelab is public, so read the skill before you add it to the allow list.
 - **A deleted skill file stays on Linux machines** unless a line of `.chezmoiremove` covers it. `commit-push.sh` runs `skill-removal-hint.sh`, which suggests Linux block lines for the operator. It never edits the block and never stops the push. Follow § "Skill-removal hint".
+- **A deleted memory file stays on Linux machines too**, the Telegram bot included. Follow § "Deleted memory files".
 - **A block line also deletes a later skill that reuses its path.** If the hint's report has status 1 and holds a `reuse:` line, the operator decides about it. Follow reference-edge-cases.md § "Skill-removal hint: reuse warnings".
 
 If the change must reach the K3s nodes, read reference-edge-cases.md § "After dotfile sync to nodes".
 
 If you want the whole sync as one block, read reference-edge-cases.md § "End-to-end fast path (after verified done)".
+
+## Deleted memory files
+
+The skill-removal hint does not cover files under `~/.claude/projects/*/memory/`, so edit the Linux block of `.chezmoiremove` yourself. Write each path relative to the home folder, for example `.claude/projects/-Users-akhozya/memory/ecc_tooling.md`.
+
+| If you | Then |
+| --- | --- |
+| delete, merge or rename a memory and run `chezmoi forget` on its old path | add the old path to the block. Commit the `.chezmoiremove` change and the file deletion together |
+| create a memory at a path that the block lists | delete that line in the same commit. If the line stays, the first `chezmoi apply` on Linux installs the file. Every later one stops with `inconsistent state`, so the bot gets no more dotfiles updates |
+| want a memory folder to match dotfiles exactly | do not mark it `exact_`: `chezmoi apply` would delete each memory that is not in dotfiles yet |
 
 ## Skill-removal hint
 
