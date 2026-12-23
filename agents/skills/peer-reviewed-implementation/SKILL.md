@@ -89,6 +89,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      `--effort`.
    - If the picker cannot find a peer, the user waives review or the dispatch
      fails, follow the [fallback rules](reference-review-dispatch.md#what-the-exit-code-means).
+   - If the reply proposes planted bugs, run them: step 8 of "What the wrapper
+     cannot decide" in `reference-review-dispatch.md`.
    - Process findings through `receiving-code-review`.
    - If a peer reviews the code, follow [Receiving findings](#receiving-findings).
    - A finding in this round and a finding in the last round are the same class
@@ -110,6 +112,22 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
 8. **Commit and Push**
    - Commit only after verification and review findings are addressed.
    - Push only when the user asked for push or the repo workflow requires it.
+   - If you open a pull request, write its body with the `pr` skill and put this
+     section first:
+
+     ```markdown
+     ## Verdict: <OK to merge | Look first | Don't merge yet>
+
+     **Still open:** <each open item in plain words, or "nothing">
+     ```
+
+     | Verdict | First row that fits |
+     | --- | --- |
+     | Don't merge yet | a check fails, the tests miss a planted bug that a user would notice, or an INTRODUCED finding is open |
+     | Look first | a check did not run or its result is unclear, no peer reviewed the change, the author disputed a finding, a PRE-EXISTING finding that this change does not fix is open, or the user must decide something |
+     | OK to merge | everything else |
+
+     If a later push changes the answer, update the section.
 
 ## Receiving findings
 

@@ -40,7 +40,7 @@ The next table applies to `reviewer-peer review`, after the picker has selected 
 
 | Exit | Means | Then |
 | --- | --- | --- |
-| 0 | the reply opens with a known `VERDICT:` line | if stderr names areas that the reviewer did not cover, follow the `not checked` row in step 1 of "What the wrapper cannot decide" first. Then read the verdict and apply the round table |
+| 0 | the reply opens with a known `VERDICT:` line | if stderr names areas that the reviewer did not cover, follow the `not checked` row in step 1 of "What the wrapper cannot decide" first. If the reply proposes planted bugs, follow step 8 there. Then read the verdict and apply the round table |
 | 2 | usage or environment error; the wrapper stops before dispatch | fix the call. If the message says no peer is on PATH, follow "No peer available" in `~/.codex/AGENTS.md` |
 | 3 | the reviewer failed, refused or replied off-format, for example `Not logged in` | apply the no-verdict rules that follow the round table: dispatch again; if three dispatches in a row return no verdict, stop and tell the user |
 | 124 | `timeout` returns 124 or 137 | as for exit 3 |
@@ -145,3 +145,25 @@ The wrapper appends the read contract to your prompt: the commands the reviewer 
 
 6. **Ask the reviewer to tag each finding INTRODUCED or PRE-EXISTING**, with the tag table from `~/.codex/AGENTS.md` (heading "Round table"). If the review file does not hold the plan's scope section, the user's requirement or the code before the change, inline the relevant text, so the reviewer can tell whether the system before the change has the same exposure.
 7. **Check what the peer will receive** before every dispatch. For either peer family, read the final prompt and review file, including deleted lines and pasted test output. Omit unrelated chat history. Redact credentials, secrets and unnecessary personal identifiers from the copies you send. In the prompt, tell the peer which evidence you redacted without revealing the value. If the change is uncommitted, retain the original patch and its `.tree` file locally for the next round. If repository reads would expose material beyond what the user's request or the applicable standing permissions authorize, use file mode with the relevant redacted excerpts. See "Standing permissions" in `~/.codex/AGENTS.md`.
+8. **Run the reviewer's planted bugs.** The reviewer may suggest bugs that the author overlooked. If the reply holds a JSON array of planted bugs, do this before you read the round outcome:
+
+   1. Read each item. If the replacement does more than change behaviour in that file, for example if it starts a command or sends data, discard the item.
+   2. Save the other items as `mutants.json`.
+   3. Run the list as the `mutation-testing` skill says.
+   4. Act on each result:
+
+      | Result | Then |
+      | --- | --- |
+      | KILLED | nothing: the tests notice this bug |
+      | SURVIVED, and a user would notice the bug | count it as an open MEDIUM INTRODUCED finding. Add a test that kills it |
+      | SURVIVED, and no user would notice | record the reason, and send it to the reviewer if a re-review follows |
+      | VOID | the item proved nothing. Correct its `anchor` or `replace`, keep the bug the same, and run it again. If you cannot, count it as not run. In the next review request, name each item you corrected |
+
+   5. Give the user these four counts. They add up to the number of proposals:
+
+      | Count | Items |
+      | --- | --- |
+      | caught | KILLED |
+      | missed | SURVIVED, and a user would notice the bug |
+      | no effect | SURVIVED, and no user would notice |
+      | not run | discarded, or still VOID. Give the reason for each |

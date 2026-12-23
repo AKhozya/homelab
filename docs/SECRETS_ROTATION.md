@@ -326,8 +326,9 @@ agents/skills/_shared/restart-workload.sh <namespace> <selector>
 
 **Preferred since 2026-10-02: three passes that overlap the old and new password**, run with the
 helpers in `agents/skills/_shared/` (`rotate-redis-users.sh`, `redis-restart.sh`,
-`redis-acl-drop-old.sh`). Redis accepts both passwords until every client holds the new one, so it
-never rejects a client's password. Blocky sets redis `required: false`, so a blocky pod that
+`redis-acl-drop-old.sh`). Redis accepts both passwords from the Redis restart in pass 1 until pass 3
+removes the old one. If an app pod restarts after Flux applies the pass 1 commit but before the Redis
+pods restart, Redis rejects its new password until they do. Blocky sets redis `required: false`, so a blocky pod that
 cannot log in still serves DNS. But it runs without the shared cache, and only a WARN log line
 shows it. Restarts and failovers can still interrupt clients briefly. The single-password steps
 below lock out each consumer from the Redis restart until its own restart. What the 2026-10-02 run
@@ -378,68 +379,23 @@ flux reconcile kustomization infrastructure-configs --timeout 60s
 flux reconcile kustomization apps --timeout 60s
 ```
 
-5. Restart the Redis pods, one at a time: the replica, then the master. The helpers below behave
-   as follows:
+5. Restart the Redis pods: the replica, then the master.
+
+   ```bash
+   command -v timeout && git fetch -q origin main && SHA=$(git rev-parse origin/main) &&
+     agents/skills/_shared/redis-restart.sh replication "$SHA"
+   ```
 
    | Behaviour | Consequence |
    |---|---|
-   | Redis reads `user.acl` only when it starts | The kubelet updates the mounted file, but a running Redis keeps the old passwords until it restarts. |
-   | The opstree operator loops on the `restartedAt` annotation that `kubectl rollout restart` adds (`bf7bf65d`) | Never run `rollout restart` on these StatefulSets. The helpers delete one pod at a time. |
-   | The StatefulSet gives a recreated pod the same name but a new UID | You record every Redis pod's UID in `OLD_UIDS` after step 4. If a pod's UID is not in that list, the helpers treat the pod as restarted. |
-   | `restart_old` sends the recorded UID as a delete precondition | If the StatefulSet replaced the pod after the helper read its UID, the API server refuses the delete, so no pod restarts twice. |
-   | A pod whose UID cannot be read | `restart_old` stops rather than delete it. |
-   | Roles swap on failover | The chain reads the `redis-role` label again before each restart. `all_restarted` checks at the end that every pod has a new UID and is Ready. |
+   | A running Redis pod never sees the new `user.acl` (`subPath` mount) | It accepts only the old password until it restarts. |
+   | The script checks for about 3 minutes whether the restarted replica is in sync | If the replica does not get in sync, the script stops and leaves the master running. |
    | Deleting the master makes the sentinels promote the restarted replica | Writes fail for a few seconds. |
-   | Each helper returns non-zero on a failure | The `&&` chain stops at the first failure. |
+   | The opstree operator loops on the `restartedAt` annotation that `kubectl rollout restart` adds (`bf7bf65d`) | Never run `rollout restart` on these StatefulSets. |
 
-   ```bash
-   # Record the UIDs once per restart pass, after step 4. If you lose this shell, record again:
-   # the pods already restarted then restart once more, which is safe.
-   OLD_UIDS=$(kubectl -n databases get pod -l 'app in (redis-replication,redis-sentinel-sentinel)' \
-     -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}') && [ -n "$OLD_UIDS" ] && echo "UIDs recorded" ||
-     { OLD_UIDS=""; echo "UID capture FAILED: do not go on"; }
-   pod_uid() { kubectl -n databases get pod "$1" -o jsonpath='{.metadata.uid}'; }
-   # An empty OLD_UIDS would make every pod look already restarted, so both helpers refuse it.
-   have_uids() { [ -n "$OLD_UIDS" ] || { echo "OLD_UIDS is empty: record the UIDs first"; return 1; }; }
-   is_old() { case "$OLD_UIDS" in *"$1"*) true ;; *) false ;; esac; }
-   restart_old() {  # $1 = pod; restarts it if its UID is still an old one, then waits for Ready
-     have_uids || return 1
-     uid=$(pod_uid "$1") && [ -n "$uid" ] || { echo "cannot read the UID of $1"; return 1; }
-     if is_old "$uid"; then
-       printf '{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"%s"}}' "$uid" |
-         kubectl delete --raw "/api/v1/namespaces/databases/pods/$1" -f - >/dev/null || return 1
-       n=0
-       until new=$(pod_uid "$1" 2>/dev/null) && [ -n "$new" ] && [ "$new" != "$uid" ]; do
-         n=$((n + 1)); [ "$n" -le 90 ] || { echo "$1 was not recreated within 3 min"; return 1; }
-         sleep 2
-       done
-       echo "$1 restarted"
-     else
-       echo "$1 already restarted"
-     fi
-     kubectl -n databases wait --for=condition=Ready pod/"$1" --timeout=180s
-   }
-   role_pod() { kubectl -n databases get pod -l "app=redis-replication,redis-role=$1" -o jsonpath='{.items[0].metadata.name}'; }
-   all_restarted() {  # $1 = label selector; every matching pod must have a new UID and be Ready
-     have_uids || return 1
-     names=$(kubectl -n databases get pod -l "$1" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}') &&
-       [ -n "$names" ] || return 1
-     printf '%s\n' "$names" | while IFS= read -r p; do
-       uid=$(pod_uid "$p") && [ -n "$uid" ] && ! is_old "$uid" || { echo "NOT restarted: $p"; return 1; }
-       [ "$(kubectl -n databases get pod "$p" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] ||
-         { echo "NOT Ready: $p"; return 1; }
-     done || return 1
-     echo "every pod of $1 has restarted and is Ready"
-   }
-
-   R=$(role_pod slave) && restart_old "$R" &&
-     M=$(role_pod master) && restart_old "$M" &&
-     all_restarted app=redis-replication
-   ```
-
-   If `all_restarted` prints `NOT restarted`, a failover moved a role mid-way. If the chain stops for
-   this or any other reason, follow the row for step 5 in the table under step 7. When you run the
-   last three lines again, `restart_old` skips the pods that are already done.
+   If the script says that `infrastructure-configs` has not applied the commit, it restarted nothing.
+   Reconcile again as in step 4, then rerun this block. If it stops for another reason, follow the
+   rows for step 5 in the table under step 7.
 6. Restart each consumer (selector table under ROTATION PROCEDURES), then check its log:
 
    ```bash
@@ -461,7 +417,8 @@ flux reconcile kustomization apps --timeout 60s
    | the script prints `settled:` | the sentinels follow the current master. This says nothing about which password each Redis pod accepts, or about the apps |
    | the script says that `infrastructure-configs` has not applied the commit | reconcile again as in step 4, then rerun this block |
    | the script stops for another reason | rerun only this block |
-   | step 5 stopped before it printed `every pod of app=redis-replication has restarted and is Ready` | one Redis pod may still accept only the old password. Run this step first, so that failover works. Then run the last three lines of step 5 again in the same shell. Complete step 6. Then repeat this step |
+   | step 5 stopped before it printed `every pod of app=redis-replication restarted and Ready` | one Redis pod may still accept only the old password. Run this step first, so that failover works. Then run step 5 again. It restarts both Redis pods. Complete step 6. Then repeat this step |
+   | step 5 stopped after it printed that line | both Redis pods accept the new password. Run the replication check until it shows a healthy state. Then complete step 6, and after that run this step |
    | step 6 stopped | run this step, then finish step 6 |
 
 #### Rotating admin-password
