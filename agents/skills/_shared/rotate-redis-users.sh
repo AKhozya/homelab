@@ -9,13 +9,16 @@
 #   pass1  ACL line of each user gets `>OLD >NEW`; redis-passwords app keys and every consumer
 #          (immich redis-url, paperless PAPERLESS_REDIS, blocky redis-password) get NEW.
 #          admin-password stays OLD: the sentinels log in with it.
-#          Then: restart Redis replica + master (Redis reads the ACL at startup), then cycle the
-#          consumers.
+#          Then: restart the Redis replica, then the master (Redis reads the ACL at startup),
+#          then each sentinel. Then cycle the consumers.
 #   pass2  admin-password <- admin's second ACL token (NEW). A rerun is a no-op. Then: restart
-#          the Redis pods (REDIS_PASSWORD comes from admin-password) and each sentinel.
+#          the Redis pods (REDIS_PASSWORD comes from admin-password), then each sentinel.
 #   pass3  each ACL line keeps only the token equal to its redis-passwords key.
-#          Then: restart Redis replica + master.
+#          Then: run redis-acl-drop-old.sh, which needs no restart. Or restart the
+#          Redis replica, then the master, then each sentinel.
 #
+# After every Redis restart, restart the sentinels too. The Redis pods get new IPs, and the sentinels
+# keep the old master IP until they restart. Until then, automatic failover may not work.
 # Each pass derives its input from the files, so a lost shell between passes loses nothing.
 # Pass 1 must restart Redis before cycling consumers: until then Redis refuses NEW.
 # Blocky sets redis `required: false`. If a blocky pod cannot log in, it still serves LAN DNS,
