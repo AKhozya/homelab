@@ -13,7 +13,7 @@ description: 'Use for the monthly homelab review ("monthly review", "homelab rev
 3. Ledger: `~/homelab-monthly-review-<YYYY-MM>.md`, outside the worktree, because a cleanup run can
    delete a worktree that still holds uncommitted files (memory `gotcha_fresh_worktree_reaped_by_cleanup`).
    Record each finished item as one row with its evidence (commit, PR, command output).
-4. Check that you can reach the homelab memories. They are in the user's Claude account, so read and change them only with the memory tools (`mcp__memory__*`), under the rules those tools and the session give. If the session has no memory tools or `memory_list` shows no homelab memories, skip the memory work in steps 5 and 6, in Phase 2 item 6 and in Phase 5. Tell the user which checks you skipped, the rotation deadlines included.
+4. Check that the homelab memory folder exists. `<memory-dir>` below means `~/.claude/projects/-Users-akhozya-source-code-homelab/memory`. If it is missing or holds no `MEMORY.md`, skip the memory work in steps 5 and 6, in Phase 2 item 6 and in Phase 5. Tell the user which checks you skipped, the rotation deadlines included.
 5. Gather: ANALYSIS `Upcoming deadlines` table, `docs/SECRETS_ROTATION.md` due dates, memory `project_maintenance_schedules` rotation deadlines, HOMELAB_HISTORY last-month entries.
 6. List overdue + due-this-month + event-gated items whose event fired (check evidence, e.g. kernel upgrade for UFW-class validations).
 
@@ -108,14 +108,10 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
    - *AI-slop*: captain-obvious comments (restating the next line), over-verbose multi-paragraph prose where one line carries the constraint. Keep only comments stating what the code can't show (why, gotcha, external coupling); delete the rest.
 5. **Over-engineering sweep** — read the script/tooling surface (`node-maintenance/**`, `scripts/**`, `.claude/hooks/`) for code that does more than its job needs: options nobody passes, wrappers around one call, hand-rolled logic an installed tool already does. Triage findings against GitOps conventions; drop nits that fit homelab patterns. See gap-note on scope before acting.
 6. **Memory/KB health (light — full pass = `/kb-hygiene`)** — dominant rot class is staleness, esp. RETIREMENTS NOT PROPAGATED (2026-07-13: 6 files still gave one retired gate as current advice):
-   - **One subagent reads every memory once**, because the tools have no search. Give a `general-purpose` subagent the "Memory tools" block from `kb-hygiene/prompts/axis-prompts.md` and this list to look for:
-     - each thing retired or replaced THIS month (gate, procedure, workload, role)
-     - each HISTORY date that Phase 5 will delete
-     - 3-5 version or count pins to compare with the repo
-
-     Ask for the path and the exact line of each match.
-   - Retirement sweep: take the subagent's matches for the memories, and run `grep -ril "<name>" ~/.agents/skills` for the skills. Mark each obsolete instruction as superseded.
-   - Compare the pins the subagent found with the repo (`installed_plugins.json`, role count, image tags) — pins ALWAYS drift; point at authoritative file instead of re-pinning.
+   - `bash ~/.agents/skills/kb-hygiene/scripts/index-integrity.sh <memory-dir>` — 0 orphans/dangling expected.
+   - `wc -c <memory-dir>/MEMORY.md` — the read limit is 24.4KB. If the index is over 17.1KB, trim it line by line with the fact-coverage method in `~/.agents/skills/kb-hygiene/reference/authoring-guidance.md`.
+   - Retirement sweep: for anything retired/replaced THIS month (gate, procedure, workload, role), `grep -ril "<name>" <memory-dir> ~/.agents/skills`. Mark each obsolete instruction as superseded.
+   - Compare 3-5 versions or counts in the memories with the repo (`installed_plugins.json`, role count, image tags). Replace each with a pointer to the authoritative file, even if it still matches.
    - Corpus feels prose-heavy or >6 months since full pass → run `/kb-hygiene` (last full: 2026-07-13 run 6).
 7. **Worktree-guard marker** — `ls -la <repo>/.claude/.allow-main-edits 2>/dev/null`; older than a day → delete (stale marker = guard silently down; 3-week guard-down incident 2026-07-04, memory `reference_worktree_isolation`).
 
@@ -136,10 +132,10 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
 
    - repo, outside HISTORY: `git grep -n -E -e 'HISTORY.{0,40}<date>' -e '<date>.{0,40}HISTORY' -- . ':!docs/HOMELAB_HISTORY.md' ':!agents/'`
    - inside HISTORY: `grep -n -E -e '\(#<date>' -e '<date> entry' docs/HOMELAB_HISTORY.md`
-   - memory: the matches for that date from the Phase 2 subagent. If the date was not on its list, send the subagent the date.
+   - memory: `rg -n -F -e '<date>' <memory-dir>`, then read each match and keep those that send the reader to HISTORY
 
    Replace each with a commit: the commit that made the change or, if the change had no commit (a live fix), the commit that added the entry's heading line. Several entries can share a date, so search for the full heading line: `git log --format=%h -S '<heading line>' -- docs/HOMELAB_HISTORY.md | tail -1`. If the 2026-09-28 rewrite introduced the heading, this returns the rewrite commit. That commit's diff also holds the whole entry. Check each SHA with `git merge-base --is-ancestor <sha> origin/main`.
-3. Memory: correct each memory whose claims changed (e.g. auth flow shape) with `memory_str_replace`, and update its `description:` line if its point changed.
+3. Memory: update each file whose claims changed (e.g. auth flow shape). If its point changed, also update its `description:` line and its `MEMORY.md` line.
 4. `/chezmoi-sync` any `~/.claude/**` edits.
 5. Teardown worktree.
 
