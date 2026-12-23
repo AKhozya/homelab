@@ -50,7 +50,7 @@ Plaintext that already landed in git needs **rotation**, not just redaction — 
 
 1. `~/.claude/hooks/gitleaks-precommit.sh` — PreToolUse hook, blocks `git commit` (incl. `--no-verify`) on a staged-diff leak. Degrades to allow if gitleaks is missing.
 2. `.pre-commit-config.yaml` gitleaks hook — blocks the commit for anyone with pre-commit installed.
-3. `gitleaks.yaml` — a separate workflow, because `validate.yaml` skips markdown-only pushes. It runs two server-side scans.
+3. `gitleaks.yaml` — a separate workflow with its own required check, `gitleaks secret scan`. A new push cancels a `validate.yaml` run that is still going. It never cancels a push scan, because that push's commits would then stay unscanned. The workflow runs two server-side scans.
 
    | Scan | Covers |
    |---|---|

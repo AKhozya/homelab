@@ -19,12 +19,21 @@ Categories surfaced:
 |---|---|---|
 | Failed/evicted pods | any | root cause first (see "Evicted = node pressure" below); delete corpses only AFTER pressure clears, else they re-evict |
 | Controller-owned terminal pods | any | reboot leftovers — see "Reboot leftovers" below |
-| Jobs without TTL | non-CronJob standalone | patch `ttlSecondsAfterFinished: 86400` in manifest → /gitops-workflow |
-| Zero-replica RS | count > 5 per Deployment | patch `revisionHistoryLimit: 2` in Deployment spec (the repo convention, `.claude/review-invariants.md`) |
+| Jobs without TTL | non-CronJob standalone | set `ttlSecondsAfterFinished: 86400` where the Job is defined (see "What CI already requires" below) → /gitops-workflow |
+| Zero-replica RS | count > 5 per Deployment | set `revisionHistoryLimit: 2` where the Deployment is defined (see "What CI already requires" below) → /gitops-workflow |
 | Unbound PVCs | any | check StorageClass, PV provisioning errors |
 | Released/Failed PVs | any | out-of-band `kubectl delete pv` after backup verify |
 | Stuck Helm | failed / pending-upgrade | read `helm history` and `flux get hr -A` for the cause, then fix the values or chart version in Git → /gitops-workflow. The HelmRelease's own `remediation` settings handle rollback; never run `helm rollback` by hand (an out-of-band prod change Flux does not know about) |
 | Orphan ConfigMaps | not owned (top-5 oldest shown, any age) | manual audit, often residue from renamed deploys |
+
+After a fix, run the scan again and check that the count for that category fell. If the fix went through Git, wait until Flux has applied it.
+
+## What CI already requires
+
+`scripts/ci/check-manifest-conventions.sh` in the homelab repo fails a PR if a Deployment manifest
+lacks `revisionHistoryLimit: 2` or a Job manifest lacks `ttlSecondsAfterFinished`. It skips objects
+that a Helm chart renders. So a hit in either category most likely comes from a Helm chart or from an
+object that a pod created. For a chart, set the field in its HelmRelease.
 
 ## Reboot leftovers = terminal pods no controller reaps
 
@@ -32,11 +41,6 @@ A graceful node shutdown puts every evicted pod into a terminal phase. The Repli
 controller ignores terminal pods it owns. The pod-GC controller acts only past
 `--terminated-pod-gc-threshold`, default **12500**, which a homelab never reaches. They keep
 `DeploymentReplicasMismatch` / `PodRunningNotReady` / `PodPhaseNotRunning` firing.
-
-| Reboot | Leftover pods | Alerts |
-|---|---|---|
-| 2026-08-01 | 14 | 4 (2 critical) |
-| 2026-08-08 | 11 (10 `Succeeded`, 1 `Failed`) | 1 |
 
 **Most are `Succeeded`, not `Failed`** — a container that handles SIGTERM exits 0. The
 `Failed/evicted pods` row above uses `--field-selector=status.phase=Failed` and sees almost
@@ -66,16 +70,7 @@ investigating those.
 3. Free space at the source (node-side, sudo). DiskPressure flips False only after kubelet's `eviction-pressure-transition-period` (~5min) above threshold.
 4. THEN delete the Failed corpses (one-time, won't recur). Failed-phase pods are runtime artifacts, not declarative state → `kubectl delete pod` is GitOps-safe (controllers already rescheduled).
 
-Homelab case: worker-node-2 nodefs = `/mnt/extra-storage` (NOT the k3s data-dir) — historically pressured by the rebuilderd build cache (rebuilderd removed 2026-07; see `gotcha_worker_node2_diskpressure`). Node-side fix → `/homelab-node-fix`.
-
-## GitOps Cleanup Sequence
-
-1. Run scan → capture stale category counts.
-2. For each fixable category, locate manifest under `apps/` or `infrastructure/`.
-3. Patch via Edit tool (not `kubectl patch`).
-4. Validate with `homelab-yaml-validate` skill.
-5. Commit + push + `flux reconcile` (use `gitops-workflow` skill).
-6. Re-scan to confirm cleanup.
+Homelab case: worker-node-2 nodefs = `/mnt/extra-storage` (NOT the k3s data-dir); see memory `gotcha_worker_node2_diskpressure`. Node-side fix → `/homelab-node-fix`.
 
 ## Hard rules
 
@@ -89,4 +84,4 @@ Homelab case: worker-node-2 nodefs = `/mnt/extra-storage` (NOT the k3s data-dir)
 - `gitops-workflow` — commit + Flux reconcile sequence
 - `gitops-verify` — post-cleanup verification
 - `homelab-yaml-validate` — manifest schema check before commit
-- `k8s-diagnostics` — root cause for failed pods (not cleanup target)
+- `k8s-diagnostics` — root cause for failed pods, before you delete any

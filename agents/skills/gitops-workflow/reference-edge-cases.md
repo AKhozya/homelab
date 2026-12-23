@@ -2,20 +2,6 @@
 
 Loaded on demand from `gitops-workflow/SKILL.md`. Each section = one situation's full recipe + the why. SKILL.md holds the routing pointers; load this file when the matching situation fires.
 
-## SOPS-encrypted overlay validation
-
-For any kustomization touching a `sops:`-marked Secret, `kubectl apply -k <path> --dry-run=server` fails with `strict decoding error: unknown field "sops"`. Use these instead:
-
-```bash
-# 1. Build exit-code check + grep for stale refs (cheap, works always)
-kubectl kustomize <path> > /tmp/built.yaml
-echo "exit=$?"
-grep -iE '<expected-removed-string>' /tmp/built.yaml && echo FAIL || echo PASS
-
-# 2. Full Flux SSA dry-run (decrypts via cluster's kustomize-controller Secret)
-flux build kustomization <name> --path <path> --kustomization-file clusters/<name>.yaml
-```
-
 ## CI content-red vs infra-red classification
 
 Run `_shared/ci-red-classify.sh <branch> <sha>` to classify a `ci-ok` failure before you read its log. The classifier reads only `validate.yaml`. If `gitleaks secret scan` fails, read that run's log. The classifier applies at two points:
@@ -53,13 +39,7 @@ Never treat CONTENT-RED as anything but a real failure. Caveat on the fail-to-st
 
 ## Flux cascade timing (don't tight-loop poll)
 
-All seven `fr`-reconciled kustomizations settle in **~5 minutes** after the merge (the graph branches — see SKILL.md § 4). Don't tight-loop poll `flux get kustomization`:
-
-```bash
-sleep 75            # GitRepository fetch + first Kustomization Ready
-flux reconcile kustomization <next-in-chain>
-sleep 60            # downstream propagation
-```
+All seven `fr`-reconciled kustomizations settle in **~5 minutes** after the merge (the graph branches — see SKILL.md § 4). Don't tight-loop poll `flux get kustomization`.
 
 Reference: Wave 1 2026-05-23 — `infrastructure-controllers` Ready ~60s, `infrastructure-configs` ~90s, `apps` ~150s post-push.
 
@@ -130,7 +110,7 @@ PR did not merge, git still holds the resources, so resuming Flux recreates them
 flux resume kustomization <name>
 
 # 5. Reconcile
-flux reconcile kustomization <name> --timeout=60s
+flux reconcile kustomization <name>
 ```
 
 ## validate.yaml jobs

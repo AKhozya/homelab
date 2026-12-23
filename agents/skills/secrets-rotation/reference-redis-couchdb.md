@@ -2,14 +2,20 @@
 
 ## Redis (opstree redis-ha): three passes, old and new overlap
 
-Redis accepts several passwords per ACL user, so every user (immich, paperless, blocky, admin)
-holds OLD and NEW until every reader has NEW. `rotate-redis-users.sh` edits the SOPS files;
-`status` after each pass shows token counts and whether every copy is accepted.
+Redis accepts several passwords per ACL user, so every user holds OLD and NEW until every reader has
+NEW. `rotate-redis-users.sh` edits the SOPS files. After each pass, its `status` command shows the
+token counts and whether Redis accepts every copy.
+
+| ACL user | Who logs in with it |
+|---|---|
+| `immich`, `paperless`, `blocky` | that app |
+| `admin` | the replica (`masteruser`), and `redis-master.sh exec` |
+| `default` | the operator, its probe, the exporter and the Sentinels. It has the same password as `admin`, and the script keeps the two equal in every pass |
 
 | Pass | `rotate-redis-users.sh` | Then | Done 2026-10-02 |
 |---|---|---|---|
-| 1 | ACL `>OLD >NEW` for 4 users; app keys + consumers → NEW | commit, merge, fr; `redis-restart.sh replication <sha>`; cycle paperless, immich, blocky (least critical first: blocky is DNS) | yes |
-| 2 | `admin-password` → NEW (2nd ACL token; rerun is a no-op) | commit, merge, fr; `redis-restart.sh sentinel <sha>` | yes |
+| 1 | ACL `>OLD >NEW` for every user; app keys + consumers → NEW | commit, merge, fr; `redis-restart.sh replication <sha>`, then `redis-restart.sh sentinel <sha>`; cycle paperless, immich, blocky (least critical first: blocky is DNS) | yes, but without the Sentinel restart, so automatic failover did not work until pass 2 |
+| 2 | `admin-password` → NEW (2nd ACL token; rerun is a no-op) | commit, merge, fr; `redis-restart.sh replication <sha>`, then `redis-restart.sh sentinel <sha>` | Sentinel restart only |
 | 3 | ACL keeps only NEW | commit, merge, fr; `redis-acl-drop-old.sh` (no restart) | yes |
 
 What the run showed:
@@ -19,18 +25,20 @@ What the run showed:
 | The ACL Secret is mounted with `subPath` | a running pod never sees the new file, so `ACL LOAD` re-reads the old one; only a restart or a runtime `ACL SETUSER` changes the live ACL |
 | A replication restart can leave both pods `role:master` until the operator re-attaches the replica (~50s on 2026-10-02) | the label-based `redis-replication-master` Service has no stable target meanwhile; `redis-restart.sh` waits until one master has one replica with the link up |
 | A replication restart gives both pods new IPs; the sentinels keep monitoring the dead master IP (`s_down,o_down`, failover stuck) | no automatic failover until the sentinels restart. After a sentinel restart the operator needs ~10s to set the master (`NOQUORUM` until then); `redis-restart.sh sentinel` waits until all three name the current master and quorum is OK |
+| The Redis pods read `admin-password` as `REDIS_PASSWORD` only at start | pass 2 needs the replication restart too. `redis-acl-drop-old.sh` refuses to run while a pod still holds OLD |
 | `ACL SETUSER <user> !<hash>` removes OLD from a running pod | pass 3 needs no restart. ACL changes do not replicate, so `redis-acl-drop-old.sh` runs on every pod and exits 1 unless every user holds only NEW |
 | blocky sets redis `required: false` (since 2026-11-09) | If a blocky pod cannot log in, it still serves DNS, but without the shared cache. Only a WARN log line shows that. Cycle blocky last, and only after Redis accepts NEW |
 | Not tried yet: `ACL SETUSER <user> #<sha256(NEW)>` (pass 1) and `SENTINEL SET myMaster auth-pass` (pass 2) at runtime | could make the whole rotation restart-free; test on a scratch Redis before using it live |
 
-Proof per consumer: `redis-cli CLIENT LIST` on the master, connections with `user=<app>` from the
-new pod's IP (the default user has no password, so `redis-cli` in the pod needs no auth).
-`db-operations/scripts/redis-master.sh exec` is broken for this: it sends AUTH to the default user
-and passes the command as one quoted argument.
+Proof per consumer: list the master's connections and look for `user=<app>` from the new pod's IP.
+Redis refuses a client that does not log in (`NOAUTH`). `redis-master.sh exec` logs in as `admin`
+with the password the Sentinel pod holds, and it asks the Sentinels for the master. So run it only
+after `redis-restart.sh sentinel` of the same pass printed `settled:` (not run here against the live
+cluster):
 
-The ACL's `user default on nopass ~* &* +@all` line means any client that reaches Redis has full
-rights without a password; the per-app passwords limit nothing until that line changes. Open
-finding, 2026-10-02.
+```bash
+bash ~/.agents/skills/db-operations/scripts/redis-master.sh exec CLIENT LIST | grep 'user=<app>'
+```
 
 ## CouchDB admin
 

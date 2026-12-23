@@ -5,11 +5,6 @@ description: "Use when SOMETHING IS WRONG: unhealthy pods, CrashLoopBackOff, per
 
 # K8s Diagnostics Skill
 
-## When to Use
-- Cluster unhealthy or pods failing
-- Performance issues
-- Network/storage troubleshooting
-
 ## Diagnostic Sequence
 
 **Fast path:** run the full sweep via script, then triage output by priority.
@@ -18,24 +13,17 @@ description: "Use when SOMETHING IS WRONG: unhealthy pods, CrashLoopBackOff, per
 bash ~/.agents/skills/k8s-diagnostics/scripts/diagnose.sh
 ```
 
-Per-section commands below are kept for targeted re-runs / debugging.
+| Priority | Findings |
+|---|---|
+| critical | CrashLoopBackOff, a node that is NotReady |
+| warning | resource pressure, pending pods, failed reconciliations |
+| info | normal operation |
 
-### 1. Cluster Health
+The sections below add what the script does not print, single checks to run again, and the known causes.
+
+### 1. Flux
 ```bash
-# Node status
-kubectl get nodes -o wide
-
-# Pod status (shared script — Running/Succeeded filtered out)
-bash ~/.agents/skills/_shared/pod-health.sh | head -30
-
-# Recent events (warnings/errors)
-kubectl get events -A --sort-by='.lastTimestamp' --field-selector type!=Normal | tail -20
-```
-
-### 2. Flux GitOps Status
-```bash
-bash ~/.agents/skills/_shared/flux-status.sh --all      # kustomizations + helmreleases
-bash ~/.agents/skills/_shared/flux-status.sh --failed   # only non-Ready
+bash ~/.agents/skills/_shared/flux-status.sh --all      # every kustomization + helmrelease; the script prints only the count and the failed ones
 ```
 
 If every Flux reconcile stalls with an i/o timeout to `10.43.0.10`, read reference-incidents.md § CoreDNS `--disable` deadlock.
@@ -44,41 +32,20 @@ Run its break-glass `kubectl apply -k infrastructure/coredns/` one time only: th
 
 If apps cluster-wide fail to resolve `*.svc.cluster.local` after a node went down, read reference-incidents.md § Dead node keeps its CoreDNS endpoint `ready=true`.
 
-### 3. Database Clusters
+### 2. Database pods and their nodes
 
-#### PostgreSQL (CloudNativePG)
-```bash
-kubectl get cluster -n databases main-postgres -o jsonpath='{.status.phase}'
-kubectl get pods -n databases -l cnpg.io/cluster=main-postgres -o wide
-```
+All four run in the `databases` namespace. Read them with `kubectl get pods -n databases -o wide` and this filter:
 
-#### MySQL (Percona)
-```bash
-kubectl get ps -n databases main-mysql -o jsonpath='{.status.state}'
-kubectl get pods -n databases -l app.kubernetes.io/instance=main-mysql -o wide
-```
+| Engine | Filter |
+|---|---|
+| PostgreSQL (CloudNativePG, `cluster/main-postgres`) | `-l cnpg.io/cluster=main-postgres` |
+| MySQL (Percona, `ps/main-mysql`) | `-l app.kubernetes.io/instance=main-mysql` |
+| CouchDB | `\| grep couchdb-` |
+| Redis (replication + sentinel pods) | `-l redis_setup_type` |
 
-#### CouchDB
-```bash
-kubectl get pods -n databases -o wide | grep couchdb-
-```
+The script prints how many PostgreSQL instances are ready. For the cluster phase, run `kubectl get cluster -n databases main-postgres -o jsonpath='{.status.phase}'`. For CPU and memory per node, run `kubectl top nodes`.
 
-#### Redis
-```bash
-kubectl get pods -n databases -l redis_setup_type -o wide   # replication + sentinel pods
-```
-
-### 4. Resource Usage
-```bash
-# Node resources
-kubectl top nodes
-
-# Pod resources (top consumers)
-kubectl top pods -A --sort-by=memory | head -15
-kubectl top pods -A --sort-by=cpu | head -15
-```
-
-### 5. NetworkPolicy Issues
+### 3. NetworkPolicy Issues
 ```bash
 kubectl get networkpolicies -A                # full list
 bash ~/.agents/skills/_shared/np-gap.sh       # ns-level: ns with pods but ZERO NP (exit 1 if gaps)
@@ -87,7 +54,7 @@ bash ~/.agents/skills/_shared/np-coverage.sh  # per-pod: pods no NP selects + or
 Before you act on a gap, read reference-incidents.md § NetworkPolicy gap scripts for what each script catches and its expected false positives.
 Verify each reported gap or ORPHAN against the live pods before you act: a scaled-to-0 app or an idle CronJob shows as ORPHAN.
 
-### 5b. Node crash forensics (host-side)
+### 4. Node crash forensics (host-side)
 
 When pods evicted, OOMKilled cluster-wide, or nodes went `NotReady` then back, run host-side probe via SSH (delegates to `/homelab-node-fix` for SSH workflow):
 
@@ -114,11 +81,11 @@ The probe runs without sudo and reports:
 
 **Tell:** node NotReady + SSH dead but the wedged boot's journal shows a *clean* shutdown with ZERO panic/OOM/soft-lockup = network-isolated (UFW-reload class), NOT crashed → load `reference-incidents.md` § Network-isolation wedge for the journalctl forensics + memory pointers.
 
-### 5c. Cascade-check order — when alert persists after upstream fix
+### 5. Cascade-check order — when alert persists after upstream fix
 
 See `/monitoring-check` § "Alert won't clear — triage decision tree" for full sequence (VMAgent stuck → metric staleness → rule eval lag → revert).
 
-### 5c-bis. JobFailed where the pod has VANISHED (no logs)
+### 6. JobFailed where the pod has VANISHED (no logs)
 
 `restartPolicy: OnFailure` Job pods are **deleted by the job controller at backoffLimit** → `kubectl logs` gone. Alloy/Loki also **misses fast-crashloop pods** (06-04 audiobookshelf-init: 0 Loki streams on failure day, full streams every prior success day — log absence ≠ never-ran). VictoriaMetrics keeps the truth:
 
@@ -159,29 +126,17 @@ If the failed Job is an init Job with `ttlSecondsAfterFinished` and a Flux `forc
 
 If you exec into a pod picked by `.items[0]`, add `--field-selector=status.phase=Running` first. A reboot leaves terminal `Succeeded` pods that `.items[0]` can select.
 
-### 5d. CrashLoopBackOff — init-timing vs liveness race
+### 7. CrashLoopBackOff — init-timing vs liveness race
 
 **Tell:** NEW ReplicaSet pod CrashLoops while OLD ReplicaSet pod stays healthy = liveness probe kills a still-booting app (`initialDelaySeconds` too short for cold-start). Check `lastState.terminated.reason` first — `OOMKilled` = raise limits; `Error`/exit 0/143 with clean startup logs = probe-kill, widen `startupProbe`, do NOT raise memory. Full diagnose commands, startupProbe fix shape, cold-boot caveat + incident SHAs: load `reference-incidents.md` § CrashLoopBackOff init-timing.
 
-### 5e. CrashLoopBackOff that survives its own fix (StatefulSet only)
+### 8. CrashLoopBackOff that survives its own fix (StatefulSet only)
 
 **Tell:** pod age far exceeds the fix commit, RESTARTS climbing in place, `sts.spec` already holds the fix. An unhealthy StatefulSet pod halts the rollout and is never recreated, so a Flux-applied fix reconciles green while the pod keeps crashing on the old template. Compare pod `controller-revision-hash` to `sts.status.updateRevision`; mismatch = stuck, `kubectl delete pod <name>-0` to force it. Commands + upstream refs: `/gitops-workflow` § 5 Verify.
 
-### 6. Firing Alerts (VMAlert + Alertmanager dual)
+### 9. Firing Alerts (VMAlert + Alertmanager dual)
 Always check both. See `/monitoring-check` for stack details.
 ```bash
 bash ~/.agents/skills/_shared/check-alerts.sh           # VMALERT|... AM|... lines
 bash ~/.agents/skills/_shared/check-alerts.sh --json    # structured for processing
 ```
-
-## Tools Allowed
-- `Bash(kubectl *)`
-- `Bash(flux *)`
-- `Read`
-- `Grep`
-
-## Output Format
-Report by priority:
-1. **Critical**: CrashLoopBackOff, node NotReady
-2. **Warning**: Resource pressure, pending pods, failed reconciliations
-3. **Info**: Normal operations

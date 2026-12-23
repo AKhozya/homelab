@@ -25,15 +25,20 @@ case "$mode" in
 --kustomize)
   shift
   KPATH="${1:?--kustomize requires <path>}"
-  TMP="$(mktemp)"
-  trap 'rm -f "$TMP"' EXIT
-  if kubectl kustomize "$KPATH" >"$TMP" 2>&1; then
+  TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TMP_DIR"' EXIT
+  # kubeconform skips a file without a YAML or JSON suffix and still exits 0.
+  OUT="$TMP_DIR/built.yaml"
+  if kubectl kustomize "$KPATH" >"$OUT" 2>"$TMP_DIR/err"; then
+    cat "$TMP_DIR/err" >&2
     echo "[PASS] kustomize build ($KPATH)"
-    echo "       output: $TMP"
-    echo "       hint: grep for stale refs, then re-run script on $TMP as file"
+    echo "       output: $OUT"
+    echo "       hint: grep for stale refs, then re-run script on $OUT as file"
+    printf '       it can hold Secret data; delete it when done: rm -r %q\n' "$TMP_DIR"
+    trap - EXIT
   else
     echo "[FAIL] kustomize build ($KPATH):"
-    cat "$TMP"
+    cat "$TMP_DIR/err"
     exit 1
   fi
   ;;

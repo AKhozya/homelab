@@ -78,4 +78,4 @@ bash ~/.agents/skills/_shared/audit-priority-class.sh --missing    # MUST be emp
 
 - `~/.agents/skills/_shared/audit-priority-class.sh` — gap detector. Always run `--missing` post-deploy.
 - `~/.agents/skills/gitops-verify/SKILL.md` — invokes audit as optional post-deploy check.
-- `~/.agents/skills/cnpg-full-roll/SKILL.md` — for CNPG v1.29.x cases where spec change isn't auto-rolled.
+- `~/.agents/skills/db-operations/reference-ops.md` § PostgreSQL restart — for CNPG v1.29.x cases where spec change isn't auto-rolled.

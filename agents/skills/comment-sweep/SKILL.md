@@ -11,7 +11,7 @@ If you need the reason a regex cannot do this, read reference-gotchas.md § "Why
 
 ## The bar
 
-A comment earns its place **only** by naming what the code cannot show:
+The test is in `~/.codex/AGENTS.md`, heading "Code comments". Read it if it is not already in your context. These examples show how to apply it:
 
 | Earns its place | Cut it |
 |---|---|
@@ -22,21 +22,17 @@ A comment earns its place **only** by naming what the code cannot show:
 | A probe result, with its date | Changelog narration (`transcription was removed with the OpenAI dep`) |
 | An intentionally-empty `catch` marker | A duplicate of a comment 10 lines up |
 
-Length follows the constraint, not the change. One-line coupling → one line.
-
 ## Never cut
 
-- **Commented-out code.** Not in a sweep, not while "actioning findings", not when it
-  looks obviously dead. Surface it as an optional list instead.
-- **Correct section banners** (`// ============== Rate Limiter ==============`).
-  A numbered scheme that has gone stale (starts at 2, or repeats a number) is narration,
-  not a banner — that one goes.
+- **Commented-out code and correct section banners** (`// ============== Rate Limiter ==============`).
+  The same heading in `~/.codex/AGENTS.md` gives the rule. A numbered scheme that has gone stale
+  (starts at 2, or repeats a number) is narration, not a banner — that one goes.
 - **The why, the gotcha, the repro command, dates, commit SHAs.** Cutting substance to
   look terse is the opposite failure.
 
 ## Also fix while you are in there
 
-- **Internal-skill jargon in committed files** (`ponytail:`, `caveman`, skill names).
+- **Internal-skill jargon in committed files** (for example a skill's name used as a prefix).
   Other devs and AI reviewers do not know them. Use `Trade-off:`, `Note:`, or plain prose.
   The skill *behaviours* still apply — only the labels are banned.
 - **Misplaced doc comments.** A JSDoc describing function B sitting above function A is a

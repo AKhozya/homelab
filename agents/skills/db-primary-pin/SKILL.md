@@ -66,7 +66,7 @@ If a CNPG pin from the claude-telegram pod reaches the maintenance check, the CP
 - **After any Redis failover, check immich.** ioredis SentinelConnector spews reconnect stacks during the transition — usually self-recovers <3min (2026-06-05: 90 error lines then clean); if errors persist past ~5min it's the stale-connection case (2026-05-31) → `~/.agents/skills/_shared/restart-workload.sh immich app.kubernetes.io/name=immich-server` (immich-server is an app Deployment, not a database, so a pod cycle is fine; the bot has no workload `patch` since 2026-08-06). Verify: `kubectl logs -n immich deploy/immich-server --since=60s | grep -ci ioredis` → expect 0.
 - **Percona with no primary is out of scope.** `pin.sh` exits 1 with `expected one pod labelled as the MySQL primary`. Follow `db-operations/reference-ops.md` (two "(replica)" blocks) and memory `gotcha_cp_igc_link_flap`.
 - **Percona `downtimed` flag** appears briefly on old primary after orchestrator takeover. Auto-clears within minutes; not an error.
-- **CNPG promote** doesn't restart pods, only switches primary role. Spec-change restarts need `/cnpg-full-roll`.
+- **CNPG promote** doesn't restart pods, only switches primary role. Spec-change restarts need `db-operations/reference-ops.md` § PostgreSQL restart.
 - **Pin drifts SILENTLY on spurious failover.** 2026-06-04: cnpg-operator (leader on wn2, flaky VXLAN) declared the healthy W1 primary dead → failover moved primary to wn2; nothing alerted, found a day later via flannel TX-drop forensics. After ANY node/network incident: `kubectl get cluster main-postgres -n databases -o jsonpath='{.status.currentPrimary}'` + Percona/Redis equivalents, re-pin if drifted. Mitigations live since `47fbf602`: `failoverDelay: 30` + operator nodeAffinity off wn2 (memory: gotcha_worker_node2_flannel_dns).
 
 ## Tests
@@ -76,5 +76,4 @@ If a CNPG pin from the claude-telegram pod reaches the maintenance check, the CP
 ## See also
 
 - `[[gotchas]]` "DB primary node-pin patterns" — per-engine command details.
-- `/cnpg-full-roll` skill — full instance restart for CNPG spec changes.
-- `/db-operations` skill — connection patterns + admin queries.
+- `/db-operations` skill — connection patterns, admin queries, full instance restart for CNPG spec changes.

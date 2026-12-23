@@ -13,8 +13,10 @@ the password (op → shell var → ssh stdin, never argv/env/history). 1Password
 
 ## The phase1 → phase2 chain (brief — ansible is authoritative)
 
-- **phase1** — CP self-update via `yay`; its `ExecStartPost` **reboots the CP**. Sets the
-  `phase2-pending` flag so phase2 auto-runs once the CP is back.
+- **phase1** — CP self-update. After the preflight checks, `pacman -Syu` upgrades the repo packages
+  before the playbook runs; the playbook then upgrades only the AUR packages with `yay`. The playbook then
+  sets the `phase2-pending` flag so phase2 auto-runs once the CP is back. `ExecStartPost` then **reboots the
+  CP**.
 - **phase2** (auto-runs after the CP returns) — 4 plays:
   - **PLAY 0 — CP stabilize.** First task is now a **CP loopback-LB gate** (127.0.0.1:6443), then
     normal CP stabilization.
@@ -28,9 +30,6 @@ the password (op → shell var → ssh stdin, never argv/env/history). 1Password
     Never an in-guest reboot. If db-switchover stopped the run, phase2 skips this play.
   - **PLAY 2 — post-tasks.** Flux reconcile, GC, alert checks, telegram notify, and **remove the
     `phase2-pending` flag** on success.
-
-Minimum ansible commit containing the phase2 gate: see `reference-incidents.md` (checkout predating
-it = gate absent, old wedge risk applies).
 
 ## The two scripts and how path A works
 

@@ -91,7 +91,7 @@ while IFS= read -r f; do
 done < <(own_scripts)
 if [[ "$fmt_fail" -eq 0 ]]; then echo "  all formatted"; fi
 
-echo "== rg-as-command (rg is a shell fn, breaks non-interactively — use grep; bash-scripting §7) =="
+echo "== rg-as-command (a script with a short PATH does not find rg — use grep; bash-scripting §7) =="
 while IFS= read -r line; do
   echo "  RG-CALL: $line"
   rg_fail=$((rg_fail + 1))

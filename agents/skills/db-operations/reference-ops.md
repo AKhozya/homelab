@@ -65,6 +65,42 @@ done <<<"$pods"
 | two "(replica)" blocks | no primary: each pod replicates from the other (2026-09-12 incident). Compare `gtid_executed` on both pods before you promote either; the recovery steps are in memory `gotcha_cp_igc_link_flap` |
 | "query FAILED" or the ERROR line | replication NOT checked |
 
+#### MySQL primary repair
+
+What `mysql-fix-primary.sh` repairs and refuses. `SKILL.md` § MySQL has the symptoms and both commands.
+
+The script reads the roles from replication state, so either pod can be the primary. It repairs a pair only if all of these hold:
+- the primary replicates from nobody
+- the replica replicates from the primary, is read-only, and has its SQL thread ON
+- the primary is read-only, or the replica's IO thread is OFF, or both
+
+With `--apply` it makes a read-only primary writable, and restarts an IO thread that is OFF. Before each change it reads both pods again and decides from that read.
+
+If the MySQL roles could change, do not run `--apply`. A role change after the final read can make the script act on stale roles. Role changes can come from:
+- `db-switchover.sh mysql-move` on the CP (the command `db-primary-pin` prints)
+- a node-maintenance reboot run (`/etc/node-maintenance/bin/maintenance-state.sh` prints `busy`)
+- an orchestrator failover
+
+If any of these holds before the first change, the script changes nothing and exits 10:
+- both pods replicate, or neither does
+- the replica's configured source is not the primary's name under the headless Service
+- the replica is writable
+- a pod has a named replication channel, or an empty source host
+- the replica's SQL thread is not ON, or its IO thread is CONNECTING or in an unknown state
+- the replica holds GTIDs that the primary lacks
+- a DNS check before any change command finds that the replica's configured source does not resolve from it (the script checks DNS only if the IO thread is OFF)
+- the roles change, the IO thread turns CONNECTING or unknown, or the GTID check fails, between the first read and the first change
+
+The other outcomes of `--apply`:
+
+| If | The script |
+|---|---|
+| a state read fails before any change command runs | exits 3 |
+| after a change command ran, a check refuses, a change command fails or a state read fails | stops, prints both pods' states if a re-read succeeds, and exits 13 |
+| the pair becomes healthy before the first change | changes nothing, prints `RECOVERED` and exits 0 |
+
+The header lists every exit code. `mysql-fix-primary-selfcheck.sh` tests each check against a stub `kubectl`.
+
 ### CouchDB (StatefulSet, multi-master, ns: `databases`)
 ```bash
 kubectl get pods -n databases -l app=couchdb -o wide
@@ -107,14 +143,79 @@ Redis method only, as the table says.
 
 | Engine | Restart method |
 |---|---|
-| PostgreSQL (CNPG) | CNPG owns the pods directly, so there is no StatefulSet to restart. Use `bash ~/.agents/skills/cnpg-full-roll/scripts/roll.sh databases main-postgres` |
-| Redis (opstree operator) | NEVER `rollout restart` its StatefulSets: the `restartedAt` template annotation restarts the operator's non-convergent reconcile loop (2026-07-17 incident, upstream OT-CONTAINER-KIT/redis-operator#1840). Restart by graceful `kubectl delete pod -n databases <pod>`, one pod at a time, the replica before the current master (`redis-master.sh --label` names it). Before the next pod, wait until the new pod is Ready and `redis-master.sh info` shows `connected_slaves:1` with `slave0:…,state=online` (a replica still syncing reports another state and is no failover target). Never `--force` |
+| PostgreSQL (CNPG) | CNPG owns the pods directly, so there is no StatefulSet to restart. Use `bash ~/.agents/skills/db-operations/scripts/roll.sh databases main-postgres`; see PostgreSQL restart below |
+| Redis (opstree operator) | NEVER `rollout restart` its StatefulSets: the `restartedAt` template annotation restarts the operator's non-convergent reconcile loop (2026-07-17 incident, upstream OT-CONTAINER-KIT/redis-operator#1840). Delete one pod at a time; see Redis restart below. Never `--force` |
 | MySQL (Percona) | Restart it through its CR in Git; see MySQL restart below. `cluster-roll` keeps Percona in SKIP |
 | CouchDB (Helm, 2 replicas) | `kubectl rollout restart statefulset/couchdb-couchdb -n databases`, then confirm `/_membership` lists both nodes before anything else touches it |
+
+#### PostgreSQL restart
+
+`roll.sh <ns> <cluster>` restarts every CNPG instance: it rolls the replica, promotes it, then rolls
+the old primary.
+
+- **A spec change can need it.** CNPG v1.29.x (seen on 1.29.1; not re-tested on later versions) does
+  not treat `Cluster.spec.priorityClassName` and certain other soft spec fields as a rolling-update
+  trigger. The edit lands in the CR, but the instance pods keep the old spec until a manual restart.
+  `kubectl cnpg restart` alone rolls only the replica.
+- **Writes stop briefly** at the switchover, while the primary is demoted. The Pooler and the
+  Services redirect connections.
+- **If `kubectl cnpg promote` fails** (for example, no eligible replica), the script aborts. The
+  replica is then rolled and the primary is still on the old spec. Investigate, then run it again.
+- **The script does not touch the Pooler CR.** The operator rolls the Pooler pods itself when Flux
+  applies a change to it.
+
+#### Redis restart
+
+The data pods and the Sentinel pods need different steps. If you restart the data pods, restart the
+Sentinels too: the data pods get new IPs, the Sentinels keep the old master IP, and no automatic
+failover works until they restart (seen on 2026-10-02).
+
+Data pods, `redis-replication-0` and `-1`:
+
+1. Find the master: `redis-master.sh --label`. Restart the other pod, the replica, first.
+2. `kubectl delete pod -n databases <pod>`.
+3. Before the next step, wait until the new pod is Ready and both data pods agree. One must print
+   `role:master` with `connected_slaves:1`, and the other `role:slave` with `master_link_status:up`.
+   Ask the pods themselves. `redis-master.sh info` asks the Sentinels for the master, and they can
+   still hold the old IP:
+
+   ```bash
+   for p in redis-replication-0 redis-replication-1; do
+     echo "== $p"
+     kubectl exec -n databases "$p" -c redis-replication -- sh -c '[ -z "${REDIS_PASSWORD:-}" ] || export REDISCLI_AUTH="$REDIS_PASSWORD"; exec redis-cli INFO replication' | grep -E '^(role|connected_slaves|master_link_status)'
+   done
+   ```
+4. Repeat steps 2 and 3 for the master. Writes fail for a few seconds. For up to a minute both pods
+   can print `role:master`, until the operator attaches the replica again.
+5. Restart the Sentinels.
+
+Sentinel pods, `redis-sentinel-sentinel-0`, `-1` and `-2`, in that order:
+
+1. `kubectl delete pod -n databases redis-sentinel-sentinel-<n>`, then wait until the new pod is Ready
+   before the next one.
+2. After the last pod, all three must name the IP of the current master, and the quorum check must
+   print `OK`. The operator needs about 10 seconds to set the master; until then the check prints
+   `NOQUORUM`.
+
+   ```bash
+   kubectl -n databases get pod -l app=redis-replication,redis-role=master -o jsonpath='{.items[0].status.podIP}{"\n"}'
+   for s in 0 1 2; do
+     kubectl exec -n databases "redis-sentinel-sentinel-$s" -- redis-cli -p 26379 sentinel get-master-addr-by-name myMaster
+   done
+   kubectl exec -n databases redis-sentinel-sentinel-0 -- redis-cli -p 26379 sentinel ckquorum myMaster
+   ```
+
+If any check in this section still fails after 3 minutes, delete no more pods and ask the operator.
+That includes a quorum check that still prints `NOQUORUM`, and Sentinels that agree on an IP that is
+not the current master's.
 
 #### MySQL restart
 
 Restart MySQL through its CR in Git, never on the pods.
+
+The facts below come from operator v1.2.0. The installed operator is 1.3.0, and they have not been
+checked against its source. Steps 1 and 3 compare the pod UIDs, so they show whether the restart
+happened.
 
 | Source | Fact |
 |---|---|

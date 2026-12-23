@@ -78,28 +78,6 @@ whole proof. Otherwise the stale 0 keeps `NodePackageUpgradeFailed` firing until
 | `"stdout":"false"`, `rc:1` on `Preflight — Flux kustomizations all Ready` | a Kustomization reports `Unknown` (mid-reconcile) on every retry. The retry `delay` must not share a factor with the 60s reconcile interval: a 30s delay samples only 2 phases (2026-09-05 incident). The gate uses `retries: 20`, `delay: 7` (`0e78e618`) | confirm all Kustomizations are Ready, then re-trigger phase1 | `gotcha_preflight_alias_alloy_168h`, `gotchas.md` "phase1 Flux-Ready preflight" |
 | `open .../tls/client-kube-apiserver.crt: no such file or directory` on the first `kubectl exec` (`amtool silence add`) | `k3s certificate rotate` on a running k3s moves the leaf certs aside until the next start (2026-09-26). `/readyz` returns `ok` and nodes report Ready; only exec/logs/port-forward fail | the operator restarts k3s on the CP. Confirm that `kubectl logs` works. If it works, re-trigger phase1. The rotate order is stop → rotate → start, per node | `gotchas.md` "`k3s certificate rotate` on a RUNNING k3s" |
 
-## Post-reboot debris that does NOT self-drain (2026-08-01)
-
-- **Controller-owned terminal pods** — a reboot leaves one terminal pod per evicted pod. They keep
-  `DeploymentReplicasMismatch` / `PodRunningNotReady` / `*PodNotRunning` firing (14 terminal pods →
-  4 alerts, 2 critical). phase2 PLAY 2 deletes them since 2026-08-08:
-
-  | Scope | Phases | Owners |
-  |---|---|---|
-  | cluster-wide | `Failed`, `Succeeded` | ReplicaSet, StatefulSet, DaemonSet |
-
-  If a run never reached PLAY 2, delete the terminal pods manually with the command in `SKILL.md` § Monitoring with
-  watch-reboot.sh, bullet "Controller-owned terminal pods". Leave `Job`-owned `Succeeded` pods —
-  normal CronJob completions.
-- **App that lost its DB across the roll** — n8n vs CNPG, 2026-08-01: readiness 503 for 33min after
-  `Postgres pool client error: Connection terminated unexpectedly` / `server shutting down`, while
-  Postgres itself was healthy again. Deployment read `Available=True` but `Progressing=False /
-  ProgressDeadlineExceeded`. `kubectl rollout restart` brought up a Ready pod, yet the stale one
-  survived — two ReplicaSets at `desired=1` for 17min, keeping the alert up. A **second**
-  `rollout restart` converged it. Mechanism NOT established: `ProgressDeadlineExceeded` reports
-  stalled progress, it does not by itself halt scale-down, so record this as a symptom and a working
-  remedy rather than a general Deployment rule.
-
 ## Reboot HANGS unreachable (not Ready-but-wedged) — HW watchdog self-recovery (2026-06-20)
 
 Distinct from the wedge surfaces above: the node goes **fully UNREACHABLE** (ssh dead, `Ready=Unknown`), not Ready-but-wedged. Cause: a **late `systemd-shutdown` hang** — after all units stop and journald flushes, the final phase (unmount `/`, `/var`, multi-device LVM, then `reboot()`) wedges in an uninterruptible device/dm quiesce. Kernel stays alive (no panic → the `kernel.*_panic` softlockup/hardlockup sysctls do NOT cover it); sshd already stopped → node looks dead. Persistent journal ends mid-sequence (last line e.g. `Unmounting /home...`) because journald stopped first; next boot's fsck journal-recovery confirms the unclean shutdown.
@@ -120,20 +98,6 @@ does not show — 2 surfaces known from the 2026-05-24 / 2026-05-25 incidents (s
 flow gates on them; ad-hoc `ssh ... sudo reboot` loops do not — they skip the per-worker `serial: 1`
 ClusterIP gate and cascade wedges across nodes (= the 2026-05-24 incident this skill prevents).
 
-Minimum ansible commit that contains the phase2 gate (probe shipped to nodes + both gates):
-`9cb36ae9` — *"node-maintenance: phase2 ClusterIP + CP-loopback gates, ship clusterip-probe to nodes"*.
-If the running cluster predates this, the gate is absent and the old wedge risk applies.
-
-## Which probe covers each wedge surface
-
-A node can be `Ready` while wedged at one of **4** network surfaces `kubectl get nodes` hides: worker
-kube-proxy ClusterIP DNAT (`10.43.0.1:443`), CP k3s loopback LB (`127.0.0.1:6443`), CNI portmap
-masquerade (`CNI-HOSTPORT-MASQ`), and the **CP pod-netns ClusterIP DNAT** — a
-CP-pinned pod can't reach ANY ClusterIP (DNS `10.43.0.10` / API `10.43.0.1`) while the CP host AND
-both workers are fine. `watch-reboot.sh` + `verify-clusterip.sh` probe the first three; the CP
-pod-netns surface is host-netns-BLIND and now self-heals via the `clusterip_heal_cp` watchdog (its
-own nsenter-into-coredns pod-netns probe).
-
 ## pkg-upgrade FAILED and UNVERIFIED verdicts
 
 > **`pkg-upgrade: FAILED` = the node is UNPATCHED even though the run reported success.** Every
@@ -151,19 +115,19 @@ own nsenter-into-coredns pod-netns probe).
 
 > - **An app that lost its DB across the rolling reboot** can sit `Running 0/1` until someone
 >   intervenes. Observed with n8n vs CNPG on 2026-08-01: readiness 503 for 33min (it did not recover
->   on its own in that window), Deployment showed `Progressing=False /
->   ProgressDeadlineExceeded`, and after `kubectl rollout restart` the *new* pod went Ready while the
->   stale one and its alert stayed put — two ReplicaSets at `desired=1` for 17min. A **second**
->   `rollout restart` converged it. Mechanism not established (`ProgressDeadlineExceeded` reports
->   stalled progress; it does not by itself halt scale-down) — treat as a symptom + remedy, not a rule.
+>   on its own in that window) after `Postgres pool client error: Connection terminated unexpectedly` /
+>   `server shutting down`, while Postgres itself was healthy again. The Deployment showed
+>   `Available=True` but `Progressing=False / ProgressDeadlineExceeded`, and after
+>   `kubectl rollout restart` the *new* pod went Ready while the stale one and its alert stayed put —
+>   two ReplicaSets at `desired=1` for 17min. A **second** `rollout restart` converged it. Mechanism
+>   not established (`ProgressDeadlineExceeded` reports stalled progress; it does not by itself halt
+>   scale-down) — treat as a symptom + remedy, not a rule.
 
 ## Missing post-run Claude review
 
-It answered `curl: (22) ... error: 403` on 2026-08-01 and 2026-08-08 and nobody noticed: the secret
-lived in two places, SOPS `claude-telegram-env.trigger-secret` was rotated on 2026-07-31, and the CP's
-`/etc/node-maintenance/claude-trigger-secret` kept its April value. Since 2026-08-08 the script reads
-`$TRIGGER_SECRET` from inside the pod (no CP copy, so no drift) and sends its own Telegram alert if the
-POST fails.
+The script reads `$TRIGGER_SECRET` from inside the pod and sends its own Telegram alert if the POST
+fails. Keep no copy of the secret on the CP: a copy that missed a rotation made the bot answer 403,
+and two weekly runs got no review before anyone noticed (2026-08-01, 2026-08-08).
 
 If no review arrives and no failure alert arrives either, the trigger's own line is the last one in the
 run, after `PLAY RECAP`:

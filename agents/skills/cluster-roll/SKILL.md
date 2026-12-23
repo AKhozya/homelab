@@ -41,8 +41,10 @@ Data-bearing STS and node-infra DaemonSets:
 - **Percona MySQL** STS `main-mysql-mysql` / `main-mysql-haproxy` / `main-mysql-orc` → recycle via
   the `PerconaServerMySQL` CR, never blanket rollout.
 - **Redis** STS `redis-replication` / `redis-sentinel-sentinel` (sentinel PDB **min=2**) → never
-  `rollout restart` (opstree annotation loop); delete one pod at a time, replica before master, with
-  `_shared/redis-restart.sh`. Procedure: `db-operations/reference-ops.md` restart table.
+  `rollout restart` (opstree annotation loop). Delete one pod at a time by the steps in
+  `db-operations/reference-ops.md` § Redis restart, which has one list for the data pods and one for
+  the Sentinels. `_shared/redis-restart.sh` is for password rotations: it needs the SHA of a commit
+  that Flux has applied.
 - **CouchDB** `couchdb-couchdb` (Helm, 2 replicas) → recycle via Helm/rollout with quorum care.
 - **Meilisearch** `meilisearch` (single replica, no PDB) and **Loki** STS `loki` (Helm) → recycle
   by hand / via Helm with care.
@@ -57,7 +59,10 @@ reports an orphan, fix the map before any live roll → `reference-mechanics.md`
   | Check | Aborts when |
   |---|---|
   | coredns-ha DaemonSet (Flux-managed `infrastructure/coredns/`; no replicas knob) | `numberReady` < `status.desiredNumberScheduled` |
-  | `verify-clusterip.sh` on each of the 4 nodes | any exit ≠ 0 (wedged/unreachable); names the node |
+  | `verify-clusterip.sh` on the 3 workers | any exit ≠ 0 (wedged/unreachable); names the node |
+  | `verify-clusterip.sh` on the CP | never; the script prints an advisory, because this probe can read wedged on a healthy CP. The next two checks gate the CP |
+  | CP loopback LB, `https://127.0.0.1:6443/healthz` on the CP | the HTTP status is not 200 or 401 |
+  | `kube-dns` ready endpoints | there are none |
   | orphan cross-check | a live workload is in no tier and not in SKIP; names it |
   | `pod-health.sh --count` baseline | never; preflight prints the count |
 - **CoreDNS rolls in place, never scaled** out-of-band (see tier 1 — pod-per-node IS the scaling).

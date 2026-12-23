@@ -6,7 +6,7 @@ Per-symptom recovery recipes + the why, behind SKILL.md's symptom→section rout
 
 When `UfwDisabled` alert fires (typical on `worker-node` after reboot or ip6tables module drift), the 3-layer recovery sequence is:
 
-**Before reverting anything**: check the cascade. The "alert still firing" after heal is often not UFW — it's VMAgent stuck. See `/monitoring-check` § "VMAgent stuck remoteWrite". Pattern: heal succeeds (`ENABLED=yes`, probe healthy), local metric file = 1, but alert keeps firing because vmagent's Go DNS resolver cached a failed CoreDNS lookup during the UFW chain rebuild window. Fix = `kubectl rollout restart deploy vmagent-vmagent -n monitoring`. Cheap, safe.
+**Before reverting anything**: check the cascade. The "alert still firing" after heal is often not UFW — it's VMAgent stuck. See `/monitoring-check` § "VMAgent stuck remoteWrite". Pattern: heal succeeds (`ENABLED=yes`, probe healthy), local metric file = 1, but alert keeps firing because vmagent's Go DNS resolver cached a failed CoreDNS lookup during the UFW chain rebuild window. Fix = `~/.agents/skills/_shared/restart-workload.sh monitoring app.kubernetes.io/name=vmagent`. Cheap, safe.
 
 Also expect a ~3-5 min state-metric staleness window during heal: textfile is rewritten only every 60s, then VMAgent scrape + VMSingle ingest + 5m `for:` window in the rule = up to ~7 min before alert clears even when everything's healthy.
 
@@ -50,9 +50,8 @@ One sudo prompt — on CP (akhozya@CP). CP and worker faillock are independent f
 
 **Anti-patterns:**
 - ❌ `sudo -k && sudo ...` in script via `!` prefix — no TTY → silent fail → 3 strikes → lockout
-- ❌ `sudo -n ...` over SSH — non-interactive sudo without cached creds → fail → counter ticks
 - ❌ Pasting wrong sudo password 3x in a row — instant lockout
-- ✅ Use `op read 'op://Personal/sudo-<node>/password'` to inject correct password if 1Password item exists
+- ✅ The user, never an agent, sends the correct password from 1Password: `SKILL.md` § Sudo has the command
 
 ## Rolling reboot fallout (2026-05-24 incident)
 
@@ -68,7 +67,7 @@ Prevention: space reboots until each node is fully `Ready`, not just `uptime > 2
 **1b. CNI portmap masquerade wedge — host-netns probes are BLIND to it (2026-05-30).** Distinct from 1: here kube-proxy is fine (`10.43.0.1:443`→401, `:10256`→200, `verify-clusterip.sh` reads GREEN) yet pod→ClusterIP/DNS is dead cluster-wide (CoreDNS `0/1`, mass crashloop on DNS i/o timeout). Cause: UFW boots disabled → `ufw-heal` `flush-all` runs `iptables -t nat -F POSTROUTING`, deleting `-j CNI-HOSTPORT-MASQ`; flannel + kube-proxy re-add their jumps, **portmap does not** (k8s#93091). Diagnosis tell (ROOT, no host-netns probe works): `sudo iptables -t nat -S POSTROUTING | grep CNI-HOSTPORT-MASQ` → missing = wedged. Same fix (`sudo systemctl restart k3s-agent` rebuilds CNI chains). Now AUTO-HEALED: phase2 PLAY 1 nat-jump gate + `ufw-heal` phase-G (worker-only). Full detail: [[gotcha_k3s_reboot_ordering]].
 
 **2. NVMe device names are non-deterministic across reboots.**
-`/dev/nvme0n1` ↔ `/dev/nvme1n1` enumeration flips on PCIe probe order. NEVER pin a raw `/dev/nvmeXn1pY` in ansible `host_vars` (swap_path, mounts) — it silently breaks after a reboot and tempts a "fix" that just flips the number back (W1 swap flip-flopped twice: `c836a618`/`68bbf6fe`, re-fixed `2ff39465`). Use the stable symlink: `/dev/disk/by-uuid/<uuid>` (the verify task `readlink -f` resolves it to the current device). LVM paths (`/dev/<vg>/<lv>`) and file paths (`/swapfile`) are already stable.
+`/dev/nvme0n1` ↔ `/dev/nvme1n1` enumeration flips on PCIe probe order. NEVER pin a raw `/dev/nvmeXn1pY` in ansible `host_vars` (swap_path, mounts) — it silently breaks after a reboot and tempts a "fix" that just flips the number back (W1 swap flip-flopped twice before `7709760c` fixed it). Use the stable symlink: `/dev/disk/by-uuid/<uuid>` (the verify task `readlink -f` resolves it to the current device). LVM paths (`/dev/<vg>/<lv>`) and file paths (`/swapfile`) are already stable.
 
 **3. `node-maintenance-sync failed (exit=1)` is usually a CASCADE, not a git problem.**
 The sync service runs an initial drift-heal (`node-maintenance-config.service`) after `git pull`. If that drift-heal fails, sync reports `exit=1` even though `git pull` succeeded. Don't chase git — read the config service first:
@@ -104,14 +103,18 @@ So both the 10-min timer AND a manual sync apply to all 4 nodes at once. To stag
 
 Proven 2026-06-04 (DNS decoupling): `install.sh --sync-only` then started the config run itself, so it ran a full all-host heal that bypassed the intended staged W2→W1→CP rollout. Since `4aa51ae5` (2026-08-07), `install.sh --sync-only` no longer starts the config run. If HEAD differs from the applied SHA, the sync service starts the config run after `install.sh --sync-only`. See `[[gotcha_k3s_reboot_ordering]]`.
 
-## Drift-heal vs pacman race (2026-05-22, commit 3b5696d7)
+## Drift-heal vs pacman race (2026-05-22, commit e4d06fda)
 
 Concurrent `pacman -Syu` (manual OR `yay -Syu` inside same ansible-playbook) that upgrades `ansible-core` mid-flight breaks the playbook: action plugins reload from new core (e.g. `copy.py` passing `templar=` kwarg) while `ConfigManager` singleton stays on old import → `unexpected keyword argument 'templar'` TypeError. Co-symptom: `cannot import name 'VaultDecryptionContext' from 'ansible._internal._yaml._dumper'` kills `ansible.builtin.core` filter set.
 
-Two guards in place — usually you don't touch these, but know they exist:
+Two guards are in place. You do not normally change them:
 
-- **drift-heal** (`node-maintenance-config.service`): second `ExecCondition=/bin/sh -c '[ ! -e /var/lib/pacman/db.lck ]'`. Drift-heal cycle skips when pacman DB lock present. Verify via `systemctl status node-maintenance-config.service` — see ExecCondition line. If user ran manual `pacman -Syu` and drift-heal seems skipped, that's working as designed; next 10-min cycle catches up.
-- **phase1** (`node-maintenance-phase1.service`): `ExecStartPre=/usr/bin/pacman -Sy --noconfirm --needed ansible ansible-core` runs BEFORE `ansible-playbook`. Pre-upgrades ansible runtime so `yay -Syu` inside the play finds it current → no mid-flight bump. If phase1 fails at ExecStartPre with pacman lock error → another pacman is running; let it finish, retry phase1.
+| Service | Guard | What you see |
+|---|---|---|
+| drift-heal (`node-maintenance-config.service`) | a second `ExecCondition=/bin/sh -c '[ ! -e /var/lib/pacman/db.lck ]'` skips the run while pacman holds its lock | `systemctl status node-maintenance-config.service` shows the ExecCondition line. The next run is at 03:00 or 15:00 UTC, or after a sync that applies a new SHA |
+| phase1 (`node-maintenance-phase1.service`) | it runs the full repo upgrade (`pacman -Syu`) as its own step, outside any ansible process, so python and ansible upgrade together before the playbook starts. The playbook's preflight runs before that step, and again with the whole playbook after it | if the `pacman -Syu` step fails with a lock error, another pacman is running. Let it finish, then start phase1 again |
+
+Do not add `pacman -Sy ansible ansible-core` to phase1. That is a partial upgrade, and the unit file records it as rejected.
 
 Don't pin/downgrade ansible packages — Arch rolling. Race is timing, not version. See [[gotchas]] memory entry "Ansible mid-play runtime upgrade race".
 

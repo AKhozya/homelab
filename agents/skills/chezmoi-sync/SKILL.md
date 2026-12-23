@@ -128,7 +128,7 @@ Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git sym
 
 - **The safety hook refuses a whole-tree stage or commit in the source** (`git add -A`, `add .`, `add -u`, `commit -a`) and names `commit-push.sh` instead. Only the agent CLI's Bash tool runs that hook, so the hook never refuses Codex.
 - **A plain `git commit` with no paths records everything already staged**, other sessions' files included. The hook does not refuse it.
-- **Source path uses `private_` / `dot_` prefixes (and sometimes `.tmpl`)**: `~/.claude/settings.json` → `dot_claude/settings.json.tmpl`. Use `chezmoi source-path` to find.
+- **Source path uses `private_` / `dot_` prefixes (and sometimes `.tmpl`)**: `~/.claude/settings.json` → `dot_claude/private_settings.json.tmpl`. Use `chezmoi source-path` to find.
 - **If `source-path` says "not managed" for a skill file**, read reference-edge-cases.md before you conclude the file is untracked.
 - **A skill file can be under edit by another session right now.** If you need the incident, read reference-edge-cases.md § "Two sessions editing one skill file". Check `ls -l` mtime before editing, prefer small exact-match edits over a rewrite, and after editing grep for the other session's sections to prove you did not clobber them.
 - **`chezmoi apply <file>` does not create a missing parent folder**: it fails with `stat …: no such file or directory`. If the target's folder is new, apply the folder.
@@ -137,15 +137,13 @@ Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git sym
 - **Live-ahead-of-template drift → NEVER `chezmoi apply`**: if an earlier session edited LIVE `settings.json` (model, enabled plugins) but never synced to the `.tmpl`, `chezmoi diff` shows the stale template as the "target" — `chezmoi apply`/`update` would REVERT live (disable a plugin, flip model). CHECK `chezmoi diff <file>` first; if live is truth, sync live→template by editing the `.tmpl` DIRECTLY (not `re-add` — breaks `{{ }}`; not `apply` — reverts live), then `chezmoi diff` empty = reconciled. If you need the incident, read reference-edge-cases.md § "Live-ahead-of-template drift incident".
 - **Plugin marketplace timestamps**: `.claude/plugins/known_marketplaces.json` `lastUpdated` drifts every session. Skip unless plugins changed.
 - **`.chezmoiignore` linux-side**: excludes mac-only files (Library, Brewfile, ghostty, starship.toml, .ssh, source-code, macos-defaults.sh) — don't track those for linux nodes.
-- **Secret leak**: pre-commit chezmoi hook may scan with `--secrets`. For known-safe files (plugin caches), pass `--secrets ignore` if blocked.
+- **Secret leak**: `.githooks/pre-commit` scans the staged changes with gitleaks and refuses the commit if it finds what looks like a secret. Take the secret out. If it is not a secret, add a `gitleaks:allow` comment to the line, or an allowlist entry to `.gitleaks.toml`.
 - **A new skill needs a homelab publish decision.** homelab's `scripts/sync-agents.sh` stops on a skill folder that neither homelab's `agents/sync/allowlist.txt` nor `~/.config/sync-agents/denylist.txt` names. If you add a skill folder under `~/.agents/skills`, ask the user which list it goes in. homelab is public, so read the skill before you add it to the allow list.
 - **A deleted skill file stays on Linux machines** unless a line of `.chezmoiremove` covers it. `commit-push.sh` runs `skill-removal-hint.sh`, which suggests Linux block lines for the operator. It never edits the block and never stops the push. Follow § "Skill-removal hint".
 - **A deleted memory file stays on Linux machines too**, the Telegram bot included. Follow § "Deleted memory files".
 - **A block line also deletes a later skill that reuses its path.** If the hint's report has status 1 and holds a `reuse:` line, the operator decides about it. Follow reference-edge-cases.md § "Skill-removal hint: reuse warnings".
 
 If the change must reach the K3s nodes, read reference-edge-cases.md § "After dotfile sync to nodes".
-
-If you want the whole sync as one block, read reference-edge-cases.md § "End-to-end fast path (after verified done)".
 
 ## Deleted memory files
 
@@ -177,32 +175,21 @@ This applies if the commit does any of these:
 
 ### The report
 
-| Part | Rule |
+The hint prints one report on stdout. If the script exits 2 to 6, the hint did not run, and there is no report to read.
+
+| If the report | Then |
 | --- | --- |
-| the report | the hint writes nothing to stderr. If the hint made a temp folder, it tries to remove the folder when it exits. Then it prints one report on stdout: `skill-removal hint report begins`, every line it collected, then `skill-removal hint report ends; exit status <n>`, where `<n>` is its exit status. Every line ends with a line break |
-| the collected lines | the note, suggestions, `reuse:` warnings, the hint's own failure lines, which start with `skill-removal hint failed`, and the stderr lines it keeps, each with the prefix `skill-removal hint stderr: `. A kept stderr line from a command that succeeds leaves the status as the rest of the run gives it. reference-edge-cases.md § "Skill-removal hint: stderr" says which stderr the hint keeps |
-| a complete report | find the last `skill-removal hint report begins` line in the output. The report is complete only if a `skill-removal hint report ends; exit status <n>` line with its final line break follows it. Read the status from the last such end line after the last begin line. An earlier report before a later begin line never counts |
-| an incomplete last line | if the output ends with a line that has no final line break, the report is incomplete, whatever complete end line comes before it, even if that last line looks like an end line. No line counts as a suggestion |
-| no complete report | if the script committed but its output holds no complete report, show the operator the whole output, and wait. No line counts as a suggestion. Causes: the hint is not installed, a signal stopped it, or the output stops before the end line's final line break |
-| a failure line | `skill-removal hint failed …` names the commit ID if the hint resolved it, and the reason. If chezmoi cannot map a path, the reason names that path and the commit whose tree holds it |
+| is clean: right after the output's last `skill-removal hint report begins` line comes `skill-removal hint report ends; exit status 0`, and the last line of the output ends with a line break | go on |
+| holds any other line, has another status, is incomplete or is missing | show the operator the whole output, and wait before any block edit or follow-up commit. Read reference-edge-cases.md § "Skill-removal hint: the report", then § "Skill-removal hint: what the report asks", and follow them |
 
 ### If a command fails
 
 | Part | Rule |
 | --- | --- |
-| the failure rule | if an inspection command (`chezmoi status`, `chezmoi diff`, `git status --short`) or a source update (`chezmoi re-add`, `add` or `forget`) fails, or the script exits 1 or 8, in either workflow (the one above or the fast path), show the operator every command's output and exit status, the hint's report included. Wait for the operator before any follow-up commit |
+| the failure rule | if an inspection command (`chezmoi status`, `chezmoi diff`, `git status --short`) or a source update (`chezmoi re-add`, `add` or `forget`) fails, or the script exits 1 or 8, show the operator every command's output and exit status, the hint's report included. Wait for the operator before any follow-up commit |
 | exit 1 | make no claim about what `origin` received: a failed push can still have updated it. The operator reads `origin` |
 | exits 2 to 6 | the script stopped before it moved the branch, so the hint did not run. The exit table in § "Commit + push (after sync)" says what to do |
-| the failure rule and the report | the failure rule applies whatever the report says. The next table still says what each report status asks of the operator |
-
-### What the report asks
-
-| If | Then |
-| --- | --- |
-| no command failed, and the report's status is 0 with no line in it | the hint found nothing; go on |
-| the report's status is 0 but it holds a line | show the operator the whole report and wait before any edit. No line counts as a suggestion |
-| the report's status is other than 0 and 1 | the check stopped early. Show the operator the whole output, report included, and the status, and wait. Do not rerun the hint on your own: the operator decides whether and how to check again (the range call in reference-edge-cases.md § "Skill-removal hint: limits"). No other row of this table applies. This holds whatever the report holds, also a line that looks like a valid suggestion or warning |
-| the report's status is 1 | show the operator the whole report and the status, and wait once for the operator's decisions before any block edit. For what each kind of line asks, read reference-edge-cases.md § "Skill-removal hint: report lines" |
+| the failure rule and the report | the failure rule applies whatever the report says. The table under "The report" still says what to do with the report |
 
 For a follow-up commit, reuse warnings and the hint's limits, read the "Skill-removal hint" sections of reference-edge-cases.md.
 
@@ -236,9 +223,3 @@ Any NEW or substantively CHANGED script/skill logic (`.sh`, `.py`, hook, SKILL.m
 4. If the round table permits a commit, commit and push. If it says to stop, give the open findings to the user.
 
 If you need the reason for the pre-commit gate, read reference-edge-cases.md § "Why the pre-commit gate exists".
-
-## Tools Allowed
-- `Bash(chezmoi *)`
-- `Bash(git -C ~/.local/share/chezmoi *)`
-- `Bash(~/.agents/skills/chezmoi-sync/scripts/commit-push.sh *)`
-- `Edit`, `Write`, `Read`

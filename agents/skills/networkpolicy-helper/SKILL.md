@@ -16,7 +16,7 @@ The full multi-block YAML lives in `reference-template.md` (per-app NP, DB egres
 
 ## DNS egress is a shared component (R5, 2026-05-29)
 
-DNS egress lives in ONE place: `apps/components/allow-dns-egress/` (egress-only NP, UDP/53→`kube-system`). Wire it into the app's `kustomization.yaml`:
+DNS egress lives in ONE place: `apps/components/allow-dns-egress/` (egress-only NP, UDP and TCP 53→`kube-system`). Wire it into the app's `kustomization.yaml`:
 ```yaml
 components:
   - ../components/allow-dns-egress
@@ -78,17 +78,6 @@ Two distinct sources — don't conflate:
 Both are `namespaceSelector` ingress rules — in the `reference-template.md` per-app template (uptime-kuma block on `{container-port}`, monitoring block on `{metrics-port}`).
 
 ## Debugging
-
-```bash
-# Test connectivity from pod
-kubectl exec -n <ns> <pod> -- nc -zv <target> <port>
-
-# Check NetworkPolicy is applied
-kubectl get networkpolicy -n <ns>
-
-# Describe for details
-kubectl describe networkpolicy <name> -n <ns>
-```
 
 If a pod reports `connection refused` or `connection timed out`, read reference-debugging.md.
 If the refused peer is Running, Ready and listening, check the source pod's NetworkPolicy egress before you touch the target.

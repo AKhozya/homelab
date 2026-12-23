@@ -6,7 +6,7 @@
 |---|---|
 | `{REPO_ROOT}` | the repo's absolute path, e.g. `$HOME/source-code/homelab` |
 | `{MEMORY_DIR}` | the repo's Claude Code memory dir, `$HOME/.claude/projects/<key>/memory`, where `<key>` is `{REPO_ROOT}` with every character other than a letter or digit replaced by `-`. Check that the directory exists before dispatch. |
-| `{MEMORIES}` | memory files: `{MEMORY_DIR}/*.md`. Memory tools: `every memory that memory_list returns` |
+| `{MEMORIES}` | `{MEMORY_DIR}/*.md` |
 | `{PLANS_DIR}` | the repo's plan/spec dir: `{REPO_ROOT}/docs/plans` in homelab; the superpowers default is `docs/superpowers/` |
 | `{SKILLS_ROOT}` | `$HOME/.agents/skills` |
 | `{GLOBAL_CLAUDE_MD}` | `$HOME/.claude/CLAUDE.md`, the `$HOME/.codex/AGENTS.md` it imports, and `$HOME/.claude/reference/*.md` if that folder exists |
@@ -36,27 +36,9 @@ Rules:
 
 ---
 
-## Memory tools (paste after the preamble if `mcp__memory__*` holds the memories)
-
-```
-The memories are not files. Read them with memory_list and memory_read, whose full names begin
-mcp__memory__. If a tool is not loaded, load it with ToolSearch. Call no other memory tool.
-- Call memory_list again with each cursor it returns, until it returns none.
-- Read each memory in your scope with memory_read, at most 20 paths a call.
-- In the file:line column, give the memory's path. Quote the exact line in the finding.
-- After your table, add one line: "Memories: <n> listed, <n> in scope, <n> read", and the path of
-  each one you could not read. This line is allowed although the preamble asks for a table only.
-```
-
-If the numbers in scope and read differ, have the missing memories read before you use the table.
-
----
-
 ## Axis 1 — within-memory dup + MEMORY.md index integrity
 
-Use the first block for memory files and the second for memory tools.
-
-**Memory files.** FIRST run `scripts/index-integrity.sh {MEMORY_DIR}` — it deterministically reports orphans, dangling index links, and broken `[[wiki-links]]`. Hand its output to the agent; do NOT redo those mechanical checks by hand.
+FIRST run `scripts/index-integrity.sh {MEMORY_DIR}` — it deterministically reports orphans, dangling index links, and broken `[[wiki-links]]`. Hand its output to the agent; do NOT redo those mechanical checks by hand.
 
 ```
 Scope: {MEMORIES}, MEMORY.md included, PLUS the index-integrity.sh output.
@@ -66,19 +48,6 @@ Find (the SEMANTIC work the script can't do):
 - Count drift: index claims "14 apps" / "N agents" vs reality — verify against the repo.
 - Triage the script's broken-link list: a [[link]] to a not-yet-written file is an intentional TODO,
   not a bug; a slug that SHOULD resolve to an existing file (e.g. dash-vs-underscore drift) IS a fix.
-```
-
-**Memory tools.** The server keeps the index, so there is no script output and no MEMORY.md.
-
-```
-Scope: {MEMORIES}.
-Find:
-- Two memories (or two sections) stating the same fact: flag the weaker copy KEEP-BOTH or
-  DUP-COLLAPSE per the rules. If one topic is split across memories that should link, note it.
-- A count that no longer matches ("14 apps", "N agents"): verify it against {REPO_ROOT}.
-- A [[link]] that matches no memory's file name (without .md) and no memory's `name:` line. A link that
-  misspells an existing name is a fix. If you cannot tell what a link should point at, mark it
-  UNVERIFIED: the memory may be planned or deleted.
 ```
 
 ## Axis 2 — memory/gotchas stale (claim vs live truth)
@@ -139,9 +108,10 @@ Find:
 - SKILL.md that re-declares a CLAUDE.md invariant. A skill that OPERATIONALIZES an invariant (turns a
   rule into runnable steps) = KEEP. A skill that merely RE-STATES it verbatim = DUP-COLLAPSE to a pointer.
 - skill design specs in {PLANS_DIR} that have shipped AND been surpassed by the live skill =
-  archivable (move to docs/archive/, fix the moved file's relative links).
+  finished: report them. The user decides whether to delete one. Git ignores homelab's docs/plans, so a
+  plan deleted there cannot be restored from git.
 Trap — repo-root vs relative link on move: a repo-root link such as docs/plans/X breaks when both files move
-to archive/ together (it is not a ../ relative). Flag the link to fix in the moved file.
+together (it is not a ../ relative). Flag the link to fix in the moved file.
 ```
 
 ## Axis 7 — gotchas ↔ skills

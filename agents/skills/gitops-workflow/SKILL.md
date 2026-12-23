@@ -32,7 +32,7 @@ kubectl apply -f <file.yaml> --dry-run=server
 kubectl apply -f <file.yaml> --dry-run=client
 ```
 
-**SOPS-encrypted overlays** (any kustomization touching a `sops:`-marked Secret): `--dry-run=server` fails with `strict decoding error: unknown field "sops"`. Use `kubectl kustomize` exit-code+grep or `flux build kustomization` instead → `reference-edge-cases.md` § SOPS-encrypted overlay validation.
+**SOPS-encrypted overlays** (any kustomization touching a `sops:`-marked Secret): `--dry-run=server` fails with `strict decoding error: unknown field "sops"`. Use one of the two checks in `~/.agents/skills/homelab-yaml-validate/SKILL.md` § "SOPS-encrypted overlays — caveat" instead. That skill also has the full validation steps for any manifest.
 
 ### 3. Git Operations
 ```bash
@@ -142,19 +142,26 @@ If a Kustomization reconciles out of the order you expect, read reference-edge-c
 **Granular**:
 ```bash
 # Git source first if a commit merged
-flux reconcile source git flux-system --timeout=60s
+flux reconcile source git flux-system
 
 # Then specific kustomization
-flux reconcile kustomization <name> --timeout=60s
+flux reconcile kustomization <name>
 
 # Or specific HelmRelease
-flux reconcile helmrelease <name> -n <namespace> --timeout=60s
+flux reconcile helmrelease <name> -n <namespace>
 
 # Watch
 flux get kustomization <name> -w
 ```
 
-**Cascade timing.** Full chain takes **~5 minutes** after the merge — don't tight-loop poll `flux get kustomization`; pace with `sleep 75` (first Kustomization Ready) → reconcile next → `sleep 60` (downstream). Per-stage numbers → `reference-edge-cases.md` § Flux cascade timing.
+**Timeouts.** A limit that is too short makes a slow reconcile look failed.
+
+| Reconcile | `--timeout` |
+|---|---|
+| a Kustomization | leave it out. The flux CLI waits 5 minutes, which covers every Kustomization's own `spec.timeout` |
+| a HelmRelease | if its `spec.timeout` is over 5 minutes (some allow 10 or 15), pass that value |
+
+**Cascade timing.** Full chain takes **~5 minutes** after the merge — don't tight-loop poll `flux get kustomization`. `fr` waits for each Kustomization in turn. Per-stage numbers → `reference-edge-cases.md` § Flux cascade timing.
 
 **Path / layout moves (Kustomization `spec.path` change).** Repointing Flux at a moved/flattened dir (F-13/F-14): prove render-identical FIRST (`_shared/kustomize-render-diff.sh` → `BYTE-IDENTICAL`), then either 2-commit hands-off or atomic `--with-source` to dodge the path-change race. Full playbook → `reference-edge-cases.md` § Path / layout moves.
 
@@ -195,7 +202,7 @@ Full command sequence: `reference-edge-cases.md` § Teardown pattern.
 - **Never**: Direct DB drops - use CRDs
 - **Never**: Force-delete DB pods
 - **Always**: Single-line commit, no AI-agent mention
-- **Always**: Verify with flux-operator MCP (`get_kubernetes_resources`) after reconciliation
+- **Always**: after reconciliation, run `bash ~/.agents/skills/gitops-verify/scripts/run-checks.sh` and read the result as `/gitops-verify` says
 
 ## Rollback
 ```bash
@@ -207,14 +214,13 @@ git -C .claude/worktrees/revert-<task> revert -m 1 --no-edit <merge-commit-sha>
 ~/.agents/skills/_shared/merge-worktree.sh wt-revert-<task> --teardown
 
 # Flux fetches main within 5 min, or force:
-flux reconcile kustomization <name> --with-source --timeout=60s
+flux reconcile kustomization <name> --with-source
 ```
 
 ## Tools Allowed
 - `Bash(git *)`
 - `Bash(kubectl *)`
 - `Bash(flux reconcile *)` (write ops only)
-- `mcp__flux-operator__get_kubernetes_resources` (read/verify)
 - `Edit`
 - `Write`
 - `Read`

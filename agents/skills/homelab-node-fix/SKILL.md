@@ -43,13 +43,18 @@ ssh -p 65300 -t akhozya@gmk-k3s-control-plane "sudo systemctl restart k3s"
 
 `-t` forces TTY so the sudo password prompt appears in the user's terminal. User enters password live; output flows back to the terminal AND the agent (via the Bash tool result if they invoked it for you).
 
-**Claude Code `!` prefix has NO TTY.** `! ssh -t ... sudo ...` cannot accept password — sudo fails with "a terminal is required". User must run the same command in their own terminal app, OR use `op read` to inject password non-interactively (`op read 'op://Personal/sudo-<node>/password' | ssh ... 'sudo -S ...'`).
+**Claude Code `!` prefix has NO TTY.** If the user runs `! ssh -t ... sudo ...`, sudo fails with "a terminal is required". The user has two other ways:
+
+- run the same command in their own terminal app
+- send the password from 1Password: `op read 'op://Personal/sudo-homelab/password' | ssh ... 'sudo -S ...'`. That item holds the sudo password that the CP, worker-node and worker-node-2 share
+
+**An agent never runs either command**, and never reads that 1Password item.
 
 **Anti-patterns** (from prior incidents):
 - ❌ `sudo -n ...` — fails non-interactive, pam_faillock risk
 - ❌ Inline sudo password — never
 - ❌ Raw IPs — SSH key host-mismatch
-- ❌ `cd dir && cmd` — breaks safe-bash allow patterns; use `git -C dir` or absolute paths
+- ❌ `cd dir && cmd` — see `/bash-scripting` § Anti-patterns
 - ❌ Combining Write/chmod/lint in one Bash call — Claude Code auto-classifier blocks "unverifiable script execution". Split into 2-3 calls (Write → chmod alone → lint).
 
 ## Multi-line fix — write local, scp, exec, cleanup
@@ -77,14 +82,12 @@ If the helper exits non-zero, or you need to know what it does at each step, rea
 If the fix would otherwise drift back on next ansible reapply, push it through the role instead:
 
 1. Edit role at `node-maintenance/ansible/roles/<role>/`
-2. Lint locally on CP (CP-hosted tools per CLAUDE.md):
+2. Lint on the Mac, in the worktree, with the commands CI uses:
    ```bash
-   cat <file.yml> | ssh -p 65300 akhozya@gmk-k3s-control-plane \
-     "cat > /tmp/lint.yml && yamllint -d '{extends: relaxed, rules: {line-length: disable}}' /tmp/lint.yml"
-   cat <file.sh>  | ssh -p 65300 akhozya@gmk-k3s-control-plane \
-     "cat > /tmp/lint.sh && shellcheck /tmp/lint.sh"
+   yamllint <file.yml>                # reads the repo's .yamllint.yaml, so run it from the worktree root
+   shellcheck -S warning <file.sh>
    ```
-3. Commit + push to homelab repo.
+3. Commit in the worktree and merge through a PR with `~/.agents/skills/_shared/merge-worktree.sh` (`/gitops-workflow` step 3). Nobody can push to `main` directly.
 4. Trigger services (give user the commands — they need sudo):
    ```bash
    ssh -p 65300 -t akhozya@gmk-k3s-control-plane \
@@ -117,5 +120,4 @@ If sudo is locked out on a worker, read reference-incidents.md § Faillock helpe
 - `/bash-scripting` — script body standards (mandatory before scp)
 - `/k8s-diagnostics` — if symptom is cluster-side, not node OS
 - `/monitoring-check` — if you need VMSingle metrics on the node (e.g. CPU throttling), or an alert won't clear after a heal
-- `~/source-code/homelab/CLAUDE.md` — SSH aliases, sudo-over-SSH rule, ansible structure
-
+- `~/source-code/homelab/AGENTS.md` § SSH / sudo — who may use sudo, ansible roles and timers

@@ -46,12 +46,7 @@ If you need the reason for the `--server-side` rule, read `reference-edge-cases.
 
 If `--dry-run=server` reports `field is immutable` on a live Job, read `reference-edge-cases.md` § "Immutable-field false positive".
 
-**Kyverno absent-field checks.** The cluster has used only CEL ValidatingPolicies since 2026-07-12. It runs 13 of them today. `.claude/review-invariants.md` still lists the legacy `=()` pattern as a rubric item.
-
-| Policy type | Review |
-|---|---|
-| legacy pattern-based ClusterPolicy (only if that syntax returns) | If the field is absent, `=(field)` skips that check. If a Linux container omits `allowPrivilegeEscalation`, the setting defaults to `true`. Avoid `deny: NotEquals` for booleans: JMESPath returns the first truthy operand, so `false \|\| 'true'` yields `'true'` |
-| CEL ValidatingPolicy | Check how `has()` and `orValue()` handle absent fields |
+**Kyverno absent-field checks.** The cluster uses only CEL ValidatingPolicies. If you review one, check how `has()` and `orValue()` handle absent fields (`.claude/review-invariants.md` § Kyverno ValidatingPolicy).
 
 ### 4b. Init container resources — yq guard
 
@@ -135,7 +130,7 @@ Beyond schema/admission, eyeball or grep:
 - If you add a Postgres or MySQL user, read `reference-edge-cases.md` § "DB users".
   If you add a MySQL user's `CREATE USER` line to `docs/disaster-recovery/mysql-create-dbs.sql`, use a placeholder password, never the real one.
   If you create a MySQL user by hand, pass the SQL on stdin so the password stays out of argv.
-- New namespace: add the ResourceQuota (governance entry) in a SECOND commit, after Flux has created the namespace.
+- New namespace: add the ResourceQuota (governance entry) in a SECOND commit, after Flux has created the namespace. Reason: `/app-scaffold` § Bootstrap order.
 
 Other invariants live in canonical skills:
 - Image pinning + DB username = app name → `/app-scaffold`
@@ -149,4 +144,4 @@ Commit, merge through a PR with `merge-worktree.sh`, then `fr` (the Flux reconci
 
 `.github/workflows/validate.yaml` re-runs these gates repo-wide.
 
-CI gates the merge: the `main` ruleset requires `ci-ok` and `gitleaks secret scan` on the PR. The merge commit's own run on `main` is only a signal. If it is red, do not run `fr`. Read the fetched revision with `flux get source git flux-system`. If you need what withholding `fr` does not stop, read `reference-edge-cases.md` § "CI backstop — limits".
+CI gates the merge: the `main` ruleset requires `ci-ok` and `gitleaks secret scan` on the PR. The merge commit's own run on `main` is only a signal. If it is red, do not run `fr`. Read the fetched revision with `flux get source git flux-system`. If you need what withholding `fr` does not stop, read `~/.agents/skills/gitops-workflow/reference-edge-cases.md` § "Why withholding `fr` is not a gate".

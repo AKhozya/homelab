@@ -10,7 +10,7 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
 
 ## Hard rails
 
-- **Scratch namespace only** (`drill-<engine>-<date>`), delete after. One exception: PostgreSQL on the Mac restores into a local container (monthly step 2). NEVER restore over `databases`/app namespaces — single env = prod.
+- **Scratch namespace only** (`drill-<engine>-<date>`); the user deletes it afterwards. One exception: PostgreSQL on the Mac restores into a local container (monthly step 2). NEVER restore over `databases`/app namespaces — single env = prod.
 - **No app cutover.** Drill validates data, not traffic. Don't repoint Services/apps at drill DBs.
 - Backups live on NAS `…/backups/homelab` (rsyncd, uid=akhozya, readable no-sudo); the worker-node → NAS replication has no second copy. Recency is by **NAME not mtime** (memory `[[reference_nas]]`).
 - Verify the dump BEFORE restoring: SHA-256 + tar-list (recipe in `[[reference_nas]]`); a partial dump restoring "successfully" = false confidence.
@@ -51,16 +51,19 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
    `runAsNonRoot` also means the DB process cannot write a root-owned emptyDir. Set the pod-level
    `securityContext.fsGroup` (and `runAsUser`/`runAsGroup`) to the image's DB ids, so the kubelet
    makes the emptyDir mounts group-writable. The mount point itself stays root-owned. PostgreSQL's
-   `initdb` must own its data dir. So point `PGDATA` at a subdirectory of the mount (for example
-   `/var/lib/postgresql/data/pgdata`).
+   `initdb` must own its data dir. So keep `PGDATA` in a subdirectory of the mount. For `postgres:18`,
+   mount the emptyDir at `/var/lib/postgresql`: the image's default `PGDATA`,
+   `/var/lib/postgresql/18/docker`, is already a subdirectory. Do not mount at
+   `/var/lib/postgresql/data`: with the default `PGDATA`, the image's entrypoint stops with an
+   error (read in the upstream Dockerfile and entrypoint, not run here).
 
    | Image (variant checked in its upstream Dockerfile) | uid:gid |
    |---|---|
-   | `postgres:17-bookworm` (Debian; the Alpine variants use other ids) | 999:999 |
+   | `postgres:18.7-bookworm` (Debian; the Alpine variants use other ids). Match the major version that `infrastructure/configs/databases/postgres/cluster.yaml` pins | 999:999 |
    | `mysql:8.4-oracle` | 999:999 |
    | `couchdb:3.4.3` | 5984:5984 |
 4. Validate: row/doc counts vs source (`SELECT count(*)` on 2-3 biggest tables / `_all_dbs` doc counts), schema present, one known-recent record exists (proves dump fresh, not stale husk).
-5. Teardown ns. Record evidence.
+5. Ask the user to delete the drill namespace: agents may not delete one (step 2). Give them the exact name, and confirm that it is gone. Record evidence.
 
 ## Quarterly — full DR drill
 

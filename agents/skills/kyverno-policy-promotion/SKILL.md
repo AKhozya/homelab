@@ -58,7 +58,9 @@ bash ~/.agents/skills/kyverno-policy-promotion/scripts/check-policy-action.sh <n
 # Expected: Audit
 ```
 
-### Phase 2 — Scan for violations (wait ≥24h for `background: true` to evaluate all pods)
+### Phase 2 — Scan for violations (after ≥24h in Audit)
+
+The background scan runs about once an hour (chart default), so a 24h soak covers many full scans and the workloads that start during a day.
 
 ```bash
 # Cluster-wide scan
@@ -131,9 +133,9 @@ kubectl get events -A --field-selector reason=PolicyViolation --sort-by='.lastTi
 Memory `gotcha_kyverno_autogen_matchconditions` § 3 has the incidents.
 
 A positive admission probe must violate ONLY the target policy. A rejection by another policy or by PSS proves nothing about the target.
-Before you build the probe pod, read `reference-wave-notes.md` § "Positive admission test — three interplays" (PSS admission first, fine-grained webhooks, LimitRanger defaults).
+Before you build the probe pod, read `reference-wave-notes.md` § "Positive admission test" (PSS admission first, fine-grained webhooks, LimitRanger defaults).
 
-Expected denial format + snippets: `reference-wave-notes.md` § "Positive admission test".
+That section also has the expected denial format and a snippet.
 
 If new violations appear post-promote (a workload created between scan and Deny flip), revert the policy file to Audit, fix-forward the new violator, re-promote.
 
@@ -145,7 +147,7 @@ Before you run a script, read `reference-scripts.md` for its flags, exit codes a
 
 ## Anti-patterns to avoid
 
-- **Don't promote Audit→Deny inside the same PR that introduces the policy.** Audit needs ≥24h background-scan cycle to evaluate cluster-wide pods, else `scan-violations.sh` returns "clean" only because the controller hasn't scanned yet.
+- **Don't promote Audit→Deny inside the same PR that introduces the policy.** Audit needs the ≥24h soak of Phase 2, else `scan-violations.sh` returns "clean" only because the controller hasn't scanned yet.
 - **Don't use name-based excludes for operator pods.** Hash suffixes rotate. Use labels.
 - **Don't bypass the pre-commit peer review loop** (see `/gitops-workflow`).
 - **Don't add an entire namespace to `exclude:`** to make a violation go away unless you accept ALL pods there bypassing the policy. Prefer workload-label exclude. Precedent F-38 (`a35481fb`) narrowed `disallow-host-namespaces` whole-ns excludes → a `app.kubernetes.io/name: prometheus-node-exporter` label selector: `reference-wave-notes.md` § "Namespace-exclude vs label-exclude precedent".

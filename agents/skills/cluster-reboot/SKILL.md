@@ -53,7 +53,7 @@ ssh -p 65300 -t akhozya@gmk-k3s-control-plane "sudo systemctl start node-mainten
 
 Either path → then monitor via `watch-reboot.sh` (below).
 
-If you change phase1 or phase2, or need to know what each play does, read reference-flow.md first. It also names the minimum ansible commit that holds the gate.
+If you change phase1 or phase2, or need to know what each play does, read reference-flow.md first.
 
 ## The four wedge surfaces (Ready ≠ healthy)
 

@@ -4,9 +4,7 @@ Incident case studies + decode tables behind SKILL.md's triage rules.
 
 ## ScrapeTargetDown but pod Ready — metrics server wedged (2026-06-15)
 
-controller-runtime serves metrics (`:8080`) and health (`:8081`) on SEPARATE servers — `:8080/metrics` can hang while probes stay green, so the pod stays `Ready 1/1` and only `up=0` flags it.
-
-Extra mechanism behind SKILL.md's rule: controller-runtime serves metrics (`:8080`) and health (`:8081`) on SEPARATE servers — `:8080/metrics` can hang (accepts TCP, never sends headers) while `:8081/health` keeps the readiness probe green, so `:8081` probes can't catch it.
+controller-runtime serves metrics (`:8080`) and health (`:8081`) on SEPARATE servers. `:8080/metrics` can hang (it accepts TCP and never sends headers) while `:8081/health` keeps the readiness probe green. So the pod stays `Ready 1/1`, `:8081` probes can't catch it, and only `up=0` flags it.
 
 **`.lastError` decode** (vmagent `/api/v1/targets`):
 
@@ -31,9 +29,15 @@ Gotcha: a cross-pod probe of a NON-scrape port (vmagent→`:8081`) falsely shows
 - ~95% of "alert won't clear" after a fix = VMAgent stuck queue OR metric staleness window (textfile write cadence + scrape + `for:`; node-exporter textfile ~60s → up to ~7 min, but 5m-cadence timer-written textfile metrics → up to ~10-12 min).
 - `alert-cascade-check.sh` runs the right order; cuts diagnosis from 20+ probes to 3-4.
 
-## Gotchas baked into the alert scripts
+## Traps that the alert scripts handle
 
-Gotchas baked into the scripts: vmalert leaks raw control chars → `tr -d '\000-\037'` before jq; `ALERTS{}` metric lags ~5min after a rule clears (trust `/api/v1/rules`); `gotk_reconcile_condition`/`gotk_suspend_status` were removed in Flux 2.8.x; **cumulative metrics never clear** — raw threshold on a `_total` counter (or cumulative gauge like redis slowlog_length) fires forever once tripped; alert on `increase(m[24h])`/`delta` instead (2026-06-07 `6b74c6a1`: `KyvernoPolicyViolationsDailySummary` stuck on all-time `kyverno_policy_results_total`=6951 at 0 live violations — audit every alert exprs's `_total` with raw `>N`); a metric live now can be conditionally-absent (`kube_pod_container_status_waiting_reason` only exists while a container waits).
+| Trap | What to do |
+|---|---|
+| vmalert's output holds raw control characters | run `tr -d '\000-\037'` before `jq` |
+| the `ALERTS{}` metric still shows a rule for about 5 min after it clears | read `/api/v1/rules` instead |
+| Flux 2.8.x removed `gotk_reconcile_condition` and `gotk_suspend_status` | do not query them |
+| an alert compares a `_total` counter, or a gauge that only grows (redis `slowlog_length`), with a fixed number. Once it fires it never clears | alert on `increase(m[24h])` or `delta`. On 2026-06-07 a daily Kyverno summary alert kept firing on the all-time `kyverno_policy_results_total`=6951 with 0 live violations. Check every alert expression that compares a `_total` with a fixed number |
+| a metric exists only while a condition holds: `kube_pod_container_status_waiting_reason` exists only while a container waits | do not read a missing metric as an error |
 
 ## Alert won't clear — manual steps
 
@@ -64,9 +68,9 @@ Memory: `gotchas.md` § "k8s-sidecar healthz dies on IPv4-only kernels".
 
 ## Baselines (per-line dates carry recency)
 - VMSingle memory: ~889 MiB working set (2026-10-02). Daily RSS peak: 662–844 MiB (30 days to 2026-12-02). Alerts use RSS.
-- Series: ~162k active (2026-10-02; `vm_cache_entries{type="storage/hour_metric_ids"}`; prior ~204k baseline used a different gauge — compare like-for-like)
+- Series: ~162k active (2026-10-02; `vm_cache_entries{type="storage/hour_metric_ids"}`)
 - Firing alerts: only `Watchdog`, which always fires (VMAlert and Alertmanager)
-- Popeye: A (90) — NOT the 06-05 "100/100": Job-NPs match no pods between runs + Percona svc lints (POP-1100/1106, deferred 07-04) dilute the score by design. Compare trend, not absolute. POP-1503 reads PolicyViolation EVENTS (~1h TTL) — popeye can false-dirty right after a Kyverno fix while polr is clean; purge events or wait TTL.
+- Popeye: A (90). It does not reach 100: Job-NPs match no pods between runs + Percona svc lints (POP-1100/1106, deferred 07-04) dilute the score by design. Compare trend, not absolute. POP-1503 reads PolicyViolation EVENTS (~1h TTL) — popeye can false-dirty right after a Kyverno fix while polr is clean; purge events or wait TTL.
 - Kyverno violations: 0 (13 CEL ValidatingPolicies, `validationActions: [Deny]`, `.status.conditionStatus.ready=true` — sole engine since 2026-07-12; ClusterPolicies + parity tooling retired; reports-controller limit 800m since 2026-07-13)
 
 ## Why both VMAlert and Alertmanager

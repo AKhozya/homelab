@@ -2,15 +2,7 @@
 
 Situational war-story detail behind SKILL.md's routing rows.
 
-> Era note: incidents below predate the CP→VP migration (complete 2026-07-12) — snippets showing ClusterPolicy syntax (`=()` patterns, `exclude.any` selectors, `failureAction`) are historical; the *lessons* (report lag, PSS interception, ns-vs-label excludes) carry over to VPs unchanged. The Job-label gap does not: VP autogen rewrites `object.metadata` to the pod template, so one pod-label expression covers a Job (`.claude/review-invariants.md` § Kyverno). Current authoring syntax: SKILL.md + `.claude/review-invariants.md`.
-
-## `=()` vs PSS mandatory-pattern — when absence is benign vs a regression (F-4 W8)
-
-Use `=()` only for fields whose absence is benign (e.g., `=(initContainers)`/`=(ephemeralContainers)` since pods without init/ephemeral are normal). For security-critical fields whose absence = regression (e.g., `allowPrivilegeEscalation`, `capabilities.drop`, `readOnlyRootFilesystem`), use the **canonical PSS mandatory-pattern** shape — drop `=()` from `securityContext` AND the leaf field (making them required per-container), keep `=()` only on the optional list wrappers. Do NOT hand-roll a `deny: NotEquals` block for boolean fields: `false || 'true'` JMESPath coercion (false is falsy) makes them error-prone. Mandatory-pattern matches upstream Kyverno PSS policies. (Validated F-4 W8.)
-
-## A pod-label exclude does NOT cover a Job (W8 2026-05-25)
-
-The `autogen-*` rule evaluates the *controller resource* (Job/CronJob/Deployment/...), and the exclude `selector.matchLabels` is matched against THAT resource's own labels. Helm DaemonSets/Deployments (alloy, node-exporter, grafana) carry `app.kubernetes.io/name` on the workload metadata → label-selector works at both pod and controller level. **Jobs are the exception**: a Job's `metadata.labels` carry only Flux's `kustomize.toolkit.fluxcd.io/*` (the `job-name`/`app` labels live on the pod template), so a `job-name:` selector excludes the pods but NOT the Job → under Enforce the Job admission is blocked on recreation (`force: enabled` recreates it). For a Job: use **ns-scope exclude**, or **fix the workload** (e.g. RoRFS:true when writes are /tmp-isolated), or add an identical label to BOTH Job `metadata.labels` and the pod template. Tell-tale: repeated `PolicyViolation` events on `job/<name>` with rule `autogen-<policy>` while pods look clean. (Memory `[[gotchas]]` "Kyverno pod-label exclude does NOT cover a Job" holds the same finding.)
+> Era note: incidents below predate the CP→VP migration (complete 2026-07-12) — the *lessons* (report lag, PSS interception, ns-vs-label excludes) carry over to VPs unchanged. One pod-label expression also covers a Job, because VP autogen rewrites `object.metadata` to the pod template (`.claude/review-invariants.md` § Kyverno). Current authoring syntax: SKILL.md + `.claude/review-invariants.md`.
 
 ## Reports lag policy changes — beware false-clean (W8)
 
@@ -51,7 +43,7 @@ Compare the pass total it prints with a full set before trusting 0-fail:
 
 ## Positive admission test — prove Deny actually blocks (W8 2026-05-25, VP-era update 2026-07-12)
 
-A clean scan + `Deny` action confirms it's live, but a dry-run create of a violating pod confirms the webhook denies. Gotcha: a *bare* violating pod is intercepted by **PSS admission first** (`violates PodSecurity "restricted:latest"`) — that's NOT proof Kyverno fired. Craft a pod that passes PSS-restricted (runAsNonRoot, drop ALL, seccomp RuntimeDefault, allowPrivEsc false) and violates ONLY the target policy, in a non-excluded ns:
+A clean scan + `Deny` action confirms it's live, but a dry-run create of a violating pod confirms the webhook denies. Gotcha: a *bare* violating pod is intercepted by **PSS admission first** (`violates PodSecurity "restricted:latest"`) — that's NOT proof Kyverno fired. Craft a pod that passes PSS-restricted (runAsNonRoot, drop ALL, seccomp RuntimeDefault, allowPrivEsc false) and violates ONLY the target policy, in a non-excluded ns. For host-field policies use a PSS-privileged ns (home-assistant):
 
 ```bash
 # e.g. require-readonly-rootfs: PSS-compliant but readOnlyRootFilesystem:false
@@ -74,31 +66,3 @@ When a workload needs host access, raising the *namespace* PSS level (`pod-secur
 
 - F-3 + F-41 + F-42 + F-2b: extended `require-resource-limits` to init containers (Audit), surfaced 5 latent gaps (3 in-repo + 2 operator-managed), fix-forward (in-repo `resources:` + operator label-exclude), promoted Enforce. Total elapsed: ~25min from "0 fails baseline" to "0 fails Enforce live." Commits: c13d0403 (fix-forward), 8383ef35 (Enforce flip).
 - See `[[project-ultrareview-learnings]]` memory file for full incident notes.
-
-## Positive admission test — three interplays (Gate B 2026-07-12)
-
-Three interplays (all hit during Gate B 2026-07-12):
-
-- **PSS admission fires first** (`violates PodSecurity "restricted:latest"`) — craft a pod that passes PSS-restricted and violates ONLY the target policy; for host-field policies use a PSS-privileged ns (home-assistant).
-- **Fine-grained VP webhooks short-circuit** — the deny message names only the FIRST failing policy (`vpol.validate.kyverno.svc-fail-finegrained-<policy>`). Attribution per policy = probe pod compliant-except-target.
-- **LimitRanger injects default limits BEFORE validating webhooks** — a limit-less probe legitimately passes require-resource-limits in any ns with a LimitRange; probe in one without (trivy-scan).
-
-## Core rules — evidence and reasons
-
-(Wave 1 F-3 surfaced 5 latent init-container gaps that fix-forward addressed before flip — see `reference-wave-notes.md` § Reference incident.) CP-era per-rule `validate.failureAction` is history (kind deleted 2026-07-12).
-
-## Require-X-present policies — incidents
-
-(2026-07-03 csp-reporter ns wedge + 2026-07-12 autogen-rewrite catch; review-invariants § Kyverno.)
-
-## Seccomp remediation — UR2 result
-
-UR2 remediated 12/12 with the seccomp mechanism ladder in SKILL.md Phase 3 (8 postRenderer + couchdb chart-values + Percona CR).
-
-## Post-promote violations — why revert
-
-Reverting to Audit, fixing the new violator and promoting again is easier than chasing CrashLoop in cluster.
-
-## Anti-patterns — reasons
-
-The reviewer gate caught the `vm-operator` → `victoria-metrics-operator` healthCheck mismatch in Wave 1; it'll catch similar policy-target mismatches.

@@ -50,7 +50,7 @@ livenessProbe:
   # NO initialDelaySeconds — startupProbe gates this
 ```
 
-Reference: paperless-ngx incident 2026-05-23 (init=98s, liveness initialDelaySeconds=60 → CrashLoop, OLD pod healthy). Commit `a36c8f31`.
+Reference: paperless-ngx incident 2026-05-23 (init=98s, liveness initialDelaySeconds=60 → CrashLoop, OLD pod healthy). Commit `6cdc44a2`.
 
 **Probe-kill vs OOM tell:** before bumping memory, check the exit. `lastState.terminated.reason`:
 ```bash
@@ -59,9 +59,7 @@ kubectl -n $NS get pod $POD -o jsonpath='{range .status.containerStatuses[*]}{.n
 - `reason=OOMKilled` (exit 137 from oom) → real memory pressure, raise limits.
 - `reason=Error`/exit 0/143 (SIGTERM) WITH clean app logs that show normal startup progress → probe killed a still-booting app. Widen `startupProbe`, do NOT raise memory.
 
-**Cold boot is slower than steady-state.** After a node reboot, page cache is cold + disk/CPU contend with everything else restarting, so an app that boots in 60s steady-state can exceed a 90s probe budget. A probe `failureThreshold` tuned on a warm node may crashloop only post-reboot. Reference: stirling-pdf 2.11.0-fat post-reboot crashloop 2026-05-24 (clean logs, graceful exit, NOT OOM); `failureThreshold` 9→30 (90s→300s), commit `466b8fca`.
-
-Common slow-start apps: Django+migrations, Rails+migrations, Spring Boot, Authentik server, Postgres bootstrap, Mongo replica sets.
+**Cold boot is slower than steady-state.** After a node reboot, page cache is cold + disk/CPU contend with everything else restarting, so an app that boots in 60s steady-state can exceed a 90s probe budget. A probe `failureThreshold` tuned on a warm node may crashloop only post-reboot. Reference: stirling-pdf 2.11.0-fat post-reboot crashloop 2026-05-24 (clean logs, graceful exit, NOT OOM); `failureThreshold` 9→30 (90s→300s), commit `2239faae`.
 
 ## CoreDNS `--disable` deadlock
 
@@ -110,11 +108,9 @@ Three access traps make it read as "Loki has nothing":
 
 ## Loki first — incidents
 
-**Try Loki first — a Job that ran for seconds still ships its stdout.** The whole log of a Job
-pod deleted 8h earlier came back in full on 2026-08-08. Metrics only say *that* it failed;
-Loki says *why*.
+The whole log of a Job pod deleted 8h earlier came back in full on 2026-08-08. Metrics only say
+*that* it failed; Loki says *why*.
 
-**Do not narrow with `|= "<substring>"` on a first pass.** A Job prints its diagnosis on the
-line *after* its headline, and a keyword filter drops it.
 On 2026-09-11 `{namespace="immich"} |= "admin"` returned five `HTTP 400` lines and hid every
-`{"message": "Admin setup is not available"}` line that named the cause.
+`{"message": "Admin setup is not available"}` line that named the cause. So read the whole stream
+first, as SKILL.md says.

@@ -40,16 +40,12 @@ A skipped chart must never read as a passing one, so the script exits 1 on each 
 
 | Engine | How the user exists |
 |---|---|
-| Postgres | Secret labels `cnpg.io/cluster: main-postgres` + `cnpg.io/reload: "true"`, role in `managed.roles` |
+| Postgres | Secret with the annotation `cnpg.io/cluster: main-postgres` and the label `cnpg.io/reload: "true"`, role in `managed.roles` |
 | MySQL | No Percona `User` CR exists. Create the user by hand with SQL (`CREATE USER` + `GRANT`) through `db-operations/scripts/mysql-exec.sh <db> -`, with the SQL on stdin so the password stays out of argv. Add its `CREATE USER` line, with a placeholder password, to `docs/disaster-recovery/mysql-create-dbs.sql`. |
 
 ## Server-side apply conflict
 
 Server-side apply checks field ownership and returns exit 1 with "Apply failed with 1 conflict: conflict with kustomize-controller: .spec.<X>" even though the manifest itself is valid — kustomize-controller (Flux) owns those fields. Plain `--dry-run=server` runs the same admission webhooks (Kyverno included) without the field-ownership check. Verified 2026-05-24 against `disallow-host-path` policy: `--server-side --dry-run=server` exit 1, plain `--dry-run=server` exit 0, both ran admission.
-
-## Legacy Kyverno pattern fix (W8)
-
-Fix was the canonical PSS mandatory-pattern (W8 2026-05-25: `disallow-privilege-escalation`, `require-drop-all-capabilities`, `require-readonly-rootfs`).
 
 ## Helm chart render — repo config and CI
 
@@ -67,10 +63,6 @@ sets `namespace: claude-telegram`, and the transformer rewrites `.metadata.names
 namespaced resource, collapsing all 20 onto one identity —
 `namespace transformation produces ID conflict`. A build failure applies nothing, so it stalls
 reconciliation rather than half-applying, but it blocks every app until reverted.
-
-## CI backstop — limits
-
-`validate.yaml` and `gitleaks.yaml` run on every push to `main` and every PR targeting `main`. The `main` ruleset requires `ci-ok` and `gitleaks secret scan` on a PR. The ruleset has no bypass actors, so nothing reaches `main` without a PR whose checks pass. Once a PR merges, withholding `fr` delays reconciliation until Flux polls `main`, which it does every 5 min. It does not prevent deployment. This validation ladder and the pre-commit review loop can stop the commit, because both run before it exists.
 
 ## Tools
 
@@ -93,7 +85,3 @@ Validates YAML→object decoding. No cluster contact for schema, but already ver
 ## Flux build vs kustomize build — background
 
 (2026-06-12 bootstrap flatten: cavecrew false-flagged a deadlock from a `kustomize build` failure; `flux build` exit 0 refuted it.) The flat `clusters/` layout has no `../../` escape → plain `kustomize build clusters` works + is CI-eligible.
-
-## New namespace — why the quota waits
-
-If the quota comes first, `infrastructure-configs` fails to reconcile, and `apps`, which depends on it, stops reconciling too (2-commit bootstrap, `/app-scaffold`)

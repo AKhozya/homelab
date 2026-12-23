@@ -51,20 +51,29 @@ The nodes `gmk-k3s-control-plane`, `worker-node` and `worker-node-2` keep their 
 
 Do not run `chezmoi update` or a plain `chezmoi apply` there: either applies every change since the node's last update.
 
-## End-to-end fast path (after verified done)
+## Skill-removal hint: the report
 
-```bash
-chezmoi status                                    # see drift
-chezmoi diff                                      # confirm content
-chezmoi re-add <path>                             # OR chezmoi add / forget per decision tree
-~/.agents/skills/chezmoi-sync/scripts/commit-push.sh -m "<single-line subject, no AI-agent mention>" -- <source paths>
-```
+| Part | Rule |
+| --- | --- |
+| the report | the hint writes nothing to stderr. If the hint made a temp folder, it tries to remove the folder when it exits. Then it prints one report on stdout: `skill-removal hint report begins`, every line it collected, then `skill-removal hint report ends; exit status <n>`, where `<n>` is its exit status. Every line ends with a line break |
+| the collected lines | the note, suggestions, `reuse:` warnings, the hint's own failure lines, which start with `skill-removal hint failed`, and the stderr lines it keeps, each with the prefix `skill-removal hint stderr: `. A kept stderr line from a command that succeeds leaves the status as the rest of the run gives it. § "Skill-removal hint: stderr" says which stderr the hint keeps |
+| a complete report | find the last `skill-removal hint report begins` line in the output. The report is complete only if a `skill-removal hint report ends; exit status <n>` line with its final line break follows it. Read the status from the last such end line after the last begin line. An earlier report before a later begin line never counts |
+| an incomplete last line | if the output ends with a line that has no final line break, the report is incomplete, whatever complete end line comes before it, even if that last line looks like an end line. No line counts as a suggestion |
+| no complete report | if the script committed but its output holds no complete report, show the operator the whole output, and wait. No line counts as a suggestion. Causes: the hint is not installed, a signal stopped it, or the output stops before the end line's final line break |
+| a failure line | `skill-removal hint failed …` names the commit ID if the hint resolved it, and the reason. If chezmoi cannot map a path, the reason names that path and the commit whose tree holds it |
 
-Run each line as its own command and read each exit status. Then follow the exit table in SKILL.md § "Commit + push (after sync)" and SKILL.md § "Skill-removal hint".
+## Skill-removal hint: what the report asks
+
+| If | Then |
+| --- | --- |
+| no command failed, and the report's status is 0 with no line in it | the hint found nothing; go on |
+| the report's status is 0 but it holds a line | show the operator the whole report and wait before any edit. No line counts as a suggestion |
+| the report's status is other than 0 and 1 | the check stopped early. Show the operator the whole output, report included, and the status, and wait. Do not rerun the hint on your own: the operator decides whether and how to check again (the range call in § "Skill-removal hint: limits"). No other row of this table applies. This holds whatever the report holds, also a line that looks like a valid suggestion or warning |
+| the report's status is 1 | show the operator the whole report and the status, and wait once for the operator's decisions before any block edit. For what each kind of line asks, read § "Skill-removal hint: report lines" |
 
 ## Skill-removal hint: report lines
 
-If the hint's report has status 1, read each of its lines with this table. SKILL.md § "Skill-removal hint" says when a report is complete and what each status asks.
+If the hint's report has status 1, read each of its lines with this table. § "Skill-removal hint: the report" says when a report is complete, and § "Skill-removal hint: what the report asks" says what each status asks.
 
 | Line | Kind | Then |
 | --- | --- | --- |

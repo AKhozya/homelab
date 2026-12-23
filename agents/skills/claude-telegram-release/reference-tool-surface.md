@@ -19,37 +19,32 @@ Read this when you run the tool-surface probe or the tool-gap log check and need
 
 ## Past probe results
 
+  Add a row for a run only if the surface changed, and update the lists below.
+
   | Where | Image / checkout | CLI | Built-ins | Date | Exit |
   | --- | --- | --- | --- | --- | --- |
   | Pod `claude-telegram-5d656d5d98-c92d8` | `ghcr.io/akhozya/claude-telegram-bot:1.32.21` | 2.1.302 | 22 | 2026-10-17 | 0 |
-  | Pod `claude-telegram-676cf74d45-d9mmv` | `ghcr.io/akhozya/claude-telegram-bot:1.32.20` | 2.1.302 | 22 | 2026-10-17 | 0 |
-  | Pod `claude-telegram-f9c484657-mksp8` | `ghcr.io/akhozya/claude-telegram-bot:1.32.19` | 2.1.301 | 22 | 2026-10-17 | 0 |
   | Dev Mac checkout | SDK 0.3.302 | 2.1.302 | 23 | 2026-10-17 | 0 |
-  | Pod `claude-telegram-774f8f8fdf-5v9rn` | `ghcr.io/akhozya/claude-telegram-bot:1.32.14` | 2.1.283 | 22 | 2026-09-26 | 0 |
-  | Dev Mac checkout | SDK 0.3.282 | 2.1.282 | 23 | 2026-09-26 | 0 |
   | Pod `claude-telegram-58b94547cb-q7hp5` | `ghcr.io/akhozya/claude-telegram-bot:1.32.13` | 2.1.273 | 23 | 2026-09-16 | 0 |
-  | Pod `claude-telegram-694c55bbd7-9nr57` | `ghcr.io/akhozya/claude-telegram-bot:1.32.12` | 2.1.263 | 23 | 2026-09-16 | 0 |
   | Dev Mac checkout | SDK 0.3.273 | 2.1.273 | 24 | 2026-09-16 | 0 |
 
-  Pod, CLI 2.1.273 and 2.1.263 alike:
+  Pod, 2026-10-17:
 
   ```
   Bash CronCreate CronDelete CronList Edit EnterWorktree ExitWorktree ListAgents NotebookEdit
-  Read RemoteTrigger ReportFindings ScheduleWakeup SendMessage Skill Task TaskOutput TaskStop
+  Read RemoteTrigger ReportFindings ScheduleWakeup SendMessage Skill Task TaskStop
   ToolSearch WebFetch WebSearch Workflow Write
   ```
 
-  Dev Mac, CLI 2.1.273:
+  Dev Mac, 2026-10-17:
 
   ```
   Bash CronCreate CronDelete CronList DesignSync Edit EnterWorktree ExitWorktree ListAgents
   Monitor NotebookEdit PushNotification Read RemoteTrigger ReportFindings ScheduleWakeup
-  SendMessage Skill Task TaskOutput TaskStop ToolSearch Workflow Write
+  SendMessage Skill Task TaskStop ToolSearch Workflow Write
   ```
 
-  The 2026-09-26 probes, pod CLI 2.1.283 and Mac CLI 2.1.282, match the lists above except that
-  `TaskOutput` is gone from both. They add no new names. The 2026-10-17 probes (pod 2.1.301, Mac
-  2.1.302) print the same lists as 2026-09-26.
+  The 2026-09-16 probes (CLI 2.1.273) also served `TaskOutput`, on both.
 
   **Plugin MCP tools get past `strictMcpConfig`.** On 2026-10-17 both the pod and the Mac served
   `mcp__explain-as__show` (source `plugin`) with `strictMcpConfig: true`, although the SDK docs say
@@ -64,10 +59,10 @@ Read this when you run the tool-surface probe or the tool-gap log check and need
   still differ in both directions, so read a name's absence as a property of the environment that
   produced it, never of the build:
 
-  | Name | Mac 2.1.273 | Pod 2.1.273 | Pod 2.1.263 |
-  | --- | --- | --- | --- |
-  | `DesignSync`, `Monitor`, `PushNotification` | served | absent | absent |
-  | `WebFetch`, `WebSearch` | absent — `~/.claude/settings.json` denies both | served | served |
+  | Name | Mac 2.1.273 | Pod 2.1.273 |
+  | --- | --- | --- |
+  | `DesignSync`, `Monitor`, `PushNotification` | served | absent |
+  | `WebFetch`, `WebSearch` | absent — `~/.claude/settings.json` denies both | served |
 
   Record where each probe ran, because a snapshot without its environment answers nothing.
 
@@ -96,7 +91,7 @@ That line detects a rename: if the CLI does not know a name in `options.tools` i
 
 ## Why the surface needs a probe
 
-The surface probe in SKILL.md step 4 (build amd64 and verify inside the image) spawns the CLI,
+The surface probe in SKILL.md § 5 (check the running bot) spawns the CLI,
 so it needs native execution and an authenticated environment.
 The gate defaults to deny, so the model cannot call a tool that a new CLI version adds, and
 nothing reports that such a tool exists, so the surface needs a periodic read.
@@ -111,4 +106,4 @@ On a checkout, for a Renovate SDK PR before it deploys:
 SDK_MANIFEST=$PWD/node_modules/@anthropic-ai/claude-agent-sdk/manifest.json bun run /tmp/tool-surface.ts
 ```
 
-If you pipe this command anywhere, first read SKILL.md step 4 for the rule on `tail`.
+If you pipe this command anywhere, first read SKILL.md § 5 for the rule on `tail`.
