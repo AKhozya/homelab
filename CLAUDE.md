@@ -6,6 +6,18 @@ pre-commit review loop and docs map live there; read it first.
 
 @AGENTS.md
 
+## How much to check
+
+"Checks and scope" in `~/.claude/CLAUDE.md` sets the default: run each check once. If a change is risky, it lets you check as much as you need to. A merge to `main` deploys to production, so in this repo a change is risky if it touches any of these:
+
+- a database, a backup or a restore job
+- a NetworkPolicy, an ingress, the Cloudflare Tunnel or CoreDNS
+- a SOPS secret or a Kyverno policy
+- a Flux Kustomization or a controller
+- `node-maintenance/`, which configures the nodes
+
+If any other change edits a manifest, run the checks in `/gitops-workflow` step 2 once before the commit. Run those in step 5 once after Flux reconciles.
+
 ---
 
 ## Claude Code harness (this section is Claude-specific)
