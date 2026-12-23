@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Print the fixed part of a review prompt: the INTRODUCED/PRE-EXISTING tag table
-# from the rules file and the writing lens from reference-review-prompt.md, both
-# read at run time, so a prompt never carries a stale copy.
+# from the rules file, and the writing lens, severity and coverage guidance from
+# reference-review-prompt.md, both read at run time, so a prompt never carries a
+# stale copy.
 #
 # Usage
 #   review-appendix [rules-file [lens-file]]

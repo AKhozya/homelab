@@ -69,7 +69,7 @@ These rules hold for non-trivial implementation work, whether or not a skill gui
 
 - **Isolate.** If the task touches a Git repo, work in an isolated worktree before the first edit. If the repo or its tooling already isolates the work, or if the user asks you to work in place, skip this step.
 - **Resolve the current agent and the peer reviewer.** If the `peer-reviewed-implementation` skill is installed, run its `scripts/reviewer-peer` with the current family and `--format json`, then dispatch each review with the command that its `reference-review-dispatch.md` gives for your family. If the skill is not installed, pick an available agent of the other family. If none is available, follow "No peer available" in the Code review section.
-- **Review effort.** A plan review or code review by Codex runs at `medium` effort, and one by Claude at `high` effort.
+- **Review effort.** A plan review or code review by Codex runs at `medium` effort, and one by Claude at `medium` effort.
 
 If the `peer-reviewed-implementation` skill is installed, follow it. If it is not, follow these steps:
 
@@ -162,12 +162,13 @@ A static review means: the reviewer reads the files you give it, runs only the r
 
 ### Writing lens for reviews
 
-Append the output of `~/.agents/skills/peer-reviewed-implementation/scripts/review-appendix` to each review request. It prints the writing rules, the severity guidance and the tag table under "Round table". If the script is missing or fails, ask the reviewer for these things instead:
+Append the output of `~/.agents/skills/peer-reviewed-implementation/scripts/review-appendix` to each review request. It prints the writing rules, the severity guidance, the coverage table and the tag table under "Round table". If the script is missing or fails, ask the reviewer for these things instead:
 
 - apply the Writing section of this file and the tag table under "Round table";
 - for each CRITICAL, HIGH or MEDIUM finding, give the affected user or data, the trigger, the consequence and the recovery;
 - if the evidence does not show that a failure is reachable, mark it unverified and name the missing evidence;
-- if the evidence rules out a finding on all supported paths, withdraw it.
+- if the evidence rules out a finding on all supported paths, withdraw it;
+- end the reply with a list of the areas checked and the areas not checked, each of the latter with a reason.
 
 Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length).
 
@@ -190,7 +191,7 @@ Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length
 | has the same exposure in the code or system before the change | PRE-EXISTING |
 | cannot be placed from the evidence the reviewer has | INTRODUCED, until someone checks the system before the change |
 
-Verify each tag as you verify the finding. If you dispute a tag, record your reason; the finding stays INTRODUCED until the reviewer agrees. Route each PRE-EXISTING finding by the first row that fits:
+Verify each tag as you verify the finding. If you dispute a tag, record your reason. Count the finding as INTRODUCED until the reviewer agrees or the council decides the tag. Route each PRE-EXISTING finding by the first row that fits:
 
 | If the PRE-EXISTING finding is | Then |
 | --- | --- |
@@ -201,7 +202,15 @@ Record each PRE-EXISTING finding that this change does not fix. Before you recor
 
 In the next review request on this change, list each such finding with its `file:line`, a one-line description, and its issue link or the words "told the user". If the finding still qualifies as PRE-EXISTING, the reviewer skips it in that review.
 
-Read the round outcome row from the INTRODUCED findings still open after the round, disputed tags included: a finding the reviewer confirms as closed does not count, and a finding you dispute does. "Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
+Read the round outcome row from the INTRODUCED findings still open after the round, disputed tags included:
+
+| Finding | How to count it |
+| --- | --- |
+| the reviewer confirms it as closed or withdraws it, or the council rejects it | do not count it |
+| you dispute it, and the council has not decided | count it at the reviewer's severity |
+| the council lowers its severity | count it at the new severity |
+
+"Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
 
 Before each re-review request, and after each reply to a clarification question, read `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. It says how to scope a re-review and when a reply counts as a new round. If that file is missing, count every reply as a new round.
 
@@ -209,13 +218,25 @@ Before each re-review request, and after each reply to a clarification question,
 - If three dispatches in a row return no verdict, stop and tell the user.
 - The table allows six rounds because a later round can still find a real defect. If round 3 finds a HIGH, round 4 can review its fix before you have to escalate.
 
-**If the round calls for fixes, process the findings before you act on any of them.** Use the `receiving-code-review` skill if it is installed. Either way:
+**A finding is a claim, not an order.** It may be wrong or invented, or its severity may be too high. Process all findings before you act on any of them. Use the `receiving-code-review` skill if it is installed. Either way:
 
-- Verify each finding against the actual code.
-- Push back on an incorrect or unneeded finding with technical reasoning.
+- Check in the actual code that the problem exists, that it can really happen, and that its severity fits the damage it would do.
+- Fix each INTRODUCED problem that the evidence confirms. For a PRE-EXISTING one, follow the table above. Dispute the rest with evidence.
 - If a finding is unclear, clarify it before you fix anything.
 - Fix in order of severity, and test each fix.
 - State the fix, or the technical reason you dispute the finding. Do not write "you're right".
+
+**The council decides what the author and the reviewer still dispute.** It has three members:
+
+| Member | Who |
+| --- | --- |
+| the author | the agent that wrote the change |
+| a fresh agent | a new agent that took no part in the work and knows nothing about the implementation |
+| the peer reviewer | the opposite model: Claude if Codex wrote the change, Codex if Claude wrote it |
+
+The council covers only a CRITICAL, HIGH or MEDIUM finding: whether it is real, its severity and its tag. If the reviewer has seen your evidence and still disagrees on one of these, call the council. If the dispute starts in round 6, call it at once. If you dispute the tag of a LOW or NIT finding, record your reason and keep counting it as INTRODUCED. First read "The council" in `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. If that file is missing, give the user the dispute.
+
+Each member checks the evidence, then decides to fix the finding, lower its severity or reject it. For a tag, each member decides the tag. If all three agree, act on the decision without asking the user, and report it. If they do not agree, stop: give the user each position with its evidence, and wait for the user's decision before the next dispatch or commit. The author never rejects such a finding, or lowers its severity, alone.
 
 ## Writing
 
@@ -232,7 +253,7 @@ If you write or edit Markdown, apply these rules:
 
 ### Plain English
 
-**Write for someone new to the subject.** Stay close to ASD-STE100 (Simplified Technical English) in all text that a person reads, chat replies and scripts included. This includes spoken text: interview answers, call scripts, and narration that a person or a synthetic voice speaks in a video. The user reads it to rehearse, and a listener cannot read a sentence twice.
+**Write for someone new to the subject.** Use plain, natural English in all text that a person reads, chat replies and scripts included. This includes spoken text: interview answers, call scripts, and narration that a person or a synthetic voice speaks in a video. The user reads it to rehearse, and a listener cannot read a sentence twice.
 
 If the text is for use outside the session, load the `avoid-ai-writing` skill (`~/.agents/skills/avoid-ai-writing/SKILL.md`). Apply it before you give the draft to the user or send it yourself. If the skill is missing, tell the user. Text for use outside the session includes:
 

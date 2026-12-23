@@ -826,7 +826,7 @@ check "E codex default is the only effort, medium" '["\"medium\""]' "$(python3 -
 reset
 check "E claude default rc" 0 "$(rc_of cinvoke "${D[@]}")"
 check "E claude default one claude call" yes "$(one_call claude)"
-check "E claude default is high" yes "$(cpair --effort high)"
+check "E claude default is medium" yes "$(cpair --effort medium)"
 check "E claude default forwards one --effort" 1 "$(python3 -I "$tmp/argq.py" count "$tmp/argv-claude0" --effort)"
 for bad in "codex max" "claude minimal"; do
   reset
@@ -846,7 +846,7 @@ printf '%s\n' "$reply" >"$tmp/c1.want"
 check "C1 stdout is the reply" yes "$(alive "$tmp/c1.stdout" "$tmp/c1.want")"
 check "C1 --tools has one empty value and appears once" yes "$(python3 -I "$tmp/argq.py" pairend "$tmp/argv-claude0" --tools '')"
 check "C1 --settings, once" yes "$(python3 -I "$tmp/argq.py" jsonpair "$tmp/argv-claude0" --settings "$settings")"
-check "C1 --effort high" yes "$(cpair --effort high)"
+check "C1 --effort medium" yes "$(cpair --effort medium)"
 check "C1 passes the pinned model" yes "$(cpair --model claude-opus-5-6)"
 check "C1 one --model" 1 "$(ccount --model)"
 check "C1 --output-format text" yes "$(cpair --output-format text)"
@@ -1014,7 +1014,7 @@ for a in -p --restricted --strict-mcp-config --no-session-persistence --append-s
 done
 check "M1 --tools Read,Grep,Glob, once, nothing after" yes "$(python3 -I "$tmp/argq.py" pairend "$tmp/argv-claude0" --tools Read,Grep,Glob)"
 check "M1 --settings" yes "$(python3 -I "$tmp/argq.py" jsonpair "$tmp/argv-claude0" --settings "$settings")"
-check "M1 --effort high" yes "$(cpair --effort high)"
+check "M1 --effort medium" yes "$(cpair --effort medium)"
 check "M1 passes the pinned model" yes "$(cpair --model claude-opus-5-6)"
 check "M1 one --model" 1 "$(ccount --model)"
 check "M1 --output-format text" yes "$(cpair --output-format text)"
@@ -1262,7 +1262,7 @@ check "P6 self-review effort is high" yes "$(printf '%s' "$out" | python3 -I -c 
 # The dotfiles drift check reads this form, so its answer must not depend on PATH.
 out="$(PATH="$tmp/pbin" HOME="$tmp/fakehome2" T /bin/bash "$run" efforts)" && rc=0 || rc=$?
 check "P7 efforts rc" 0 "$rc"
-check "P7 efforts JSON" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; print("yes" if json.load(sys.stdin) == {"codex": "medium", "claude": "high", "self-review": "high"} else "no")')"
+check "P7 efforts JSON" yes "$(printf '%s' "$out" | python3 -I -c 'import json, sys; print("yes" if json.load(sys.stdin) == {"codex": "medium", "claude": "medium", "self-review": "high"} else "no")')"
 check "P8 efforts with an argument rc" 2 "$(rc_of T "$run" efforts extra)"
 
 # O. --outputs private. The Codex allow rule runs the wrapper outside the

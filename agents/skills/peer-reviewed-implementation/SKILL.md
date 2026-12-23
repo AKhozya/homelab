@@ -123,9 +123,12 @@ violate a requirement.
 | The claim has more than one plausible meaning after you check the cited evidence | Clarify the meaning before making any fixes. State the possible readings. If the question concerns the user's intent or the round table requires you to stop, ask the user. Otherwise ask the peer which reading they meant. |
 | The evidence cannot settle the claim | In your report to the user for this round, mark the claim **Unverified** and name the missing evidence. If neither agent can obtain it within the authorized scope and the finding affects whether the change can proceed, ask the user for the evidence or a decision before the next dispatch. |
 
-A disputed or unverified finding stays open. Count open INTRODUCED findings
-at their reported severity when applying the round table. If you dispute a
-tag, count the finding as INTRODUCED until the peer agrees. If the table
+A disputed or unverified finding stays open until the peer withdraws it or
+the council decides. Until then, count each open INTRODUCED finding at its
+reported severity when applying the round table. If you dispute a tag, count
+the finding as INTRODUCED until the peer agrees or the council decides the tag. "Round table"
+in `~/.codex/AGENTS.md` says which disputes go to the council and when. To run
+it, follow [The council](reference-round-table.md#the-council). If the table
 calls for another review, send the peer each open dispute with its evidence
 and each unverified finding with the evidence still needed.
 
