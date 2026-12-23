@@ -23,7 +23,7 @@ First find where this repo's memories are. Outside this section, the skill descr
 | If | Then |
 |---|---|
 | the memory folder of the repo exists (`{MEMORY_DIR}` in `prompts/axis-prompts.md`) and the session has no memory tools for this repo | follow the skill as written |
-| the session has memory tools (`mcp__memory__*`) for this repo, as homelab does | make the changes in the next table |
+| the session has memory tools (`mcp__memory__*`) for this repo | make the changes in the next table |
 | neither | run only axes 4 and 6. Put the run line that "Output" asks for in your reply, and tell the user that no memory was checked |
 
 | In the file case | With memory tools |
