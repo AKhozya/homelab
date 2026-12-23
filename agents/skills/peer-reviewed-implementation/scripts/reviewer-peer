@@ -100,6 +100,10 @@ Exit codes:
 
 The exit code reports whether the review RAN. It never reports what the review
 concluded: a review that demands changes still exits 0.
+
+If the prompt holds the coverage table that review-appendix prints, stderr names
+each area that the reply does not report as `checked` or `not applicable`. The
+exit code stays 0.
 EOF
   }
 
@@ -135,6 +139,54 @@ EOF
 
   available() {
     [[ -n "$(find_bin "$1")" ]]
+  }
+
+  # A prompt row requests an area only if its status is empty: a prompt can also hold
+  # the filled table of an earlier reply. If the reply holds several rows for one area,
+  # any uncovered one is a gap, because a reviewer can quote an earlier table too.
+  coverage_gaps() {
+    awk '
+      function plain(s) {
+        gsub(/[`*]/, "", s)
+        gsub(/^[ \t]+|[ \t]+$/, "", s)
+        return s
+      }
+      function split_row(line) {
+        sub(/^[ \t]*\|/, "", line)
+        sub(/\|[ \t]*$/, "", line)
+        area = line
+        sub(/\|.*/, "", area)
+        status = substr(line, length(area) + 2)
+        area = plain(area)
+        status = plain(status)
+      }
+      FNR == 1 { file++ }
+      { sub(/\r$/, "") }
+      !/^[ \t]*\|/ { in_table = 0; next }
+      { split_row($0) }
+      file == 1 && area == "Area" && status == "Status" { in_table = 1; next }
+      file == 1 && in_table && status == "" && !(tolower(area) in wanted) {
+        wanted[tolower(area)] = 1
+        areas[++n] = area
+      }
+      file == 2 && tolower(area) in wanted {
+        key = tolower(area)
+        answered[key] = 1
+        state = tolower(status)
+        sub(/\.$/, "", state)
+        if (state != "checked" && state != "not applicable") gap[key] = (state == "" ? "no status" : status)
+      }
+      END {
+        for (i = 1; i <= n; i++) {
+          key = tolower(areas[i])
+          if (!(key in answered)) gap[key] = "no row in the reply"
+          if (!(key in gap)) continue
+          gaps++
+          printf "  - %s: %s\n", areas[i], gap[key]
+        }
+        if (gaps) printf "  %d of %d areas\n", gaps, n
+      }
+    ' "$1" "$2"
   }
 
   picker_main() {
@@ -669,6 +721,11 @@ JS
     [[ -s "$diff_file" ]] || die "an output path aliases --diff"
     [[ -s "$prompt_file" ]] || die "an output path aliases --prompt"
 
+    # Read once: another dispatch can overwrite the file while the reviewer runs, and
+    # the coverage check must use the prompt the reviewer receives.
+    local prompt_text
+    prompt_text="$(cat -- "$prompt_file")" || die "cannot read --prompt"
+
     # The reply check below accepts only these tokens, so the prompt states them
     # from the same variable. If the prompt named no vocabulary, two complete
     # reviews in the 2026-08-14 log used their own words and exited 3.
@@ -695,8 +752,7 @@ fetches from the network, and any read outside that directory other than the
 review file."
       fi
       local prompt
-      prompt="$(cat -- "$prompt_file")" || die "cannot read --prompt"
-      prompt="$prompt
+      prompt="$prompt_text
 $reads_rule
 $answer_rule"
 
@@ -744,7 +800,7 @@ next part until the end."
       # which can be a socket that never reaches EOF.
       local stdin_file
       new_tmp stdin_file
-      cat -- "$prompt_file" >"$stdin_file" || die "cannot read --prompt"
+      printf '%s\n' "$prompt_text" >"$stdin_file" || die "cannot write the reviewer input"
       printf '\n=== Review file ===\n' >>"$stdin_file" || die "cannot write the reviewer input"
       cat -- "$diff_file" >>"$stdin_file" || die "cannot read --diff"
       printf '\n=== End of review file ===\n\n%s\n%s\n' "$tools_rule" "$answer_rule" >>"$stdin_file" ||
@@ -826,6 +882,17 @@ next part until the end."
       printf '  full reply follows\n' >&2
       cat "$out_file" >&2 2>/dev/null || true
       exit 3
+    fi
+
+    # A gap does not change the exit code: only the author can judge whether the
+    # change can affect that area.
+    local gaps
+    if ! gaps="$(coverage_gaps <(printf '%s\n' "$prompt_text") "$out_file")"; then
+      printf 'reviewer-peer: cannot read the coverage table; check it in the reply\n' >&2
+    elif [[ -n "$gaps" ]]; then
+      printf 'reviewer-peer: the reviewer did not cover every area:\n%s\n' "$gaps" >&2
+      printf '  If the change can affect one of these areas, have it checked before you read the round outcome:\n' >&2
+      printf '  reference-review-dispatch.md, "What the wrapper cannot decide", step 1.\n' >&2
     fi
 
     cat "$out_file"

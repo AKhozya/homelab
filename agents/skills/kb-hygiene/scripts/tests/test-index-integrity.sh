@@ -149,6 +149,27 @@ else
   fail "script missed the dangling link or returned the wrong code (rc=$rc3)"
 fi
 
+# With no folder, the script must not fall back to some project's memory.
+set +e
+out5="$("$SUT" 2>&1)"
+rc5=$?
+set -e
+if [[ "$rc5" -eq 2 && "$out5" == "usage: "* ]]; then
+  ok "no folder: prints usage, exits 2"
+else
+  fail "no folder: expected usage and exit 2, got rc=$rc5: $out5"
+fi
+
+set +e
+"$SUT" "$FIX" extra >/dev/null 2>&1
+rc6=$?
+set -e
+if [[ "$rc6" -eq 2 ]]; then
+  ok "two folders: exits 2"
+else
+  fail "two folders: expected exit 2, got rc=$rc6"
+fi
+
 echo
 if [[ "$fails" -eq 0 ]]; then
   echo "PASS — every assertion held"

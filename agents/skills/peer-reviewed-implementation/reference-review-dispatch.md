@@ -21,6 +21,7 @@ Pass no `--effort`. The wrapper's default is the `effort` that `scripts/reviewer
 | --- | --- |
 | the review file and the rules files it loads at startup | nothing: `--reads file` is the default |
 | other files in the repo, such as a rules file that the project `AGENTS.md` names | `--reads repo --cd <repo dir>` |
+| to check what depends on the change, for example callers, a script that parses a changed file, or text that restates a changed rule | `--reads repo --cd <dir>`, with the smallest folder that holds those files. Step 7 below says when to keep file mode instead |
 
 **Beyond the review file and its startup rules files, a Codex reviewer reads only the files under `--cd`, and only if you pass `--reads repo`.** If the prompt needs another file, such as the change since the last round or the last verdict, paste its text into the prompt. On 2026-12-06 a round-3 prompt named a delta file under `/private/tmp` while `--cd` was `$HOME`, and Codex could not open it.
 
@@ -39,7 +40,7 @@ The next table applies to `reviewer-peer review`, after the picker has selected 
 
 | Exit | Means | Then |
 | --- | --- | --- |
-| 0 | the reply opens with a known `VERDICT:` line | read the verdict and apply the round table |
+| 0 | the reply opens with a known `VERDICT:` line | if stderr names areas that the reviewer did not cover, follow the `not checked` row in step 1 of "What the wrapper cannot decide" first. Then read the verdict and apply the round table |
 | 2 | usage or environment error; the wrapper stops before dispatch | fix the call. If the message says no peer is on PATH, follow "No peer available" in `~/.codex/AGENTS.md` |
 | 3 | the reviewer failed, refused or replied off-format, for example `Not logged in` | apply the no-verdict rules that follow the round table: dispatch again; if three dispatches in a row return no verdict, stop and tell the user |
 | 124 | `timeout` returns 124 or 137 | as for exit 3 |
@@ -64,6 +65,7 @@ The next table applies to `reviewer-peer review`, after the picker has selected 
 | a deadline, then a hard kill | a stuck run blocks the turn |
 | keeps the transcript | a dead run and a slow run look the same |
 | exit 3 if a completed run's reply lacks a valid verdict | a failed review reads as a clean one |
+| if the prompt holds the coverage table, names on stderr each area that the reply does not report as `checked` or `not applicable` | an approval hides the areas nobody checked |
 | refuses an output path if its name, or the name at any step of its symlink chain, is `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CLAUDE.local.md`, in any case | the next run loads the verdict as instructions |
 | refuses an output that is the same file as `--diff`, `--prompt`, the other output, or a rules file that `collect_rules` in the wrapper lists | the review empties its own input or a rules file before the reviewer starts |
 

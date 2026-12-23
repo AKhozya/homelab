@@ -16,13 +16,33 @@ Core law: **lean ≠ lossy** — keep every why/gotcha/repro/date/SHA. Almost al
 - **Use**: periodic KB sweep; user says "cross-review memory/gotchas/skills", "dedup memory", "find stale gotchas", "do a KB hygiene pass".
 - **Not**: source-code/diff review (→ the `code-review` skill); a single known-file edit (just edit it).
 
+## Where the memories are
+
+First find where this repo's memories are. Outside this section, the skill describes the file case.
+
+| If | Then |
+|---|---|
+| the memory folder of the repo exists (`{MEMORY_DIR}` in `prompts/axis-prompts.md`) and the session has no memory tools for this repo | follow the skill as written |
+| the session has memory tools (`mcp__memory__*`) for this repo, as homelab does | make the changes in the next table |
+| neither | run only axes 4 and 6. Put the run line that "Output" asks for in your reply, and tell the user that no memory was checked |
+
+| In the file case | With memory tools |
+|---|---|
+| the finder prompt for axes 1, 2, 3, 5, 7 and 8 is the preamble and the axis block | paste the "Memory tools" block from `prompts/axis-prompts.md` between them, and use its second Axis 1 block |
+| Phase 1.5 dedupes by `file:line` | dedupe by the memory's path and the quoted line |
+| you grep the memories for a retired name | give the names to the Axis 2 finder |
+| `index-integrity.sh` and the `MEMORY.md` size target | skip both: the server keeps the index |
+| edits and `lossless-verify.sh OLD NEW` | change a line with `memory_str_replace`, in the main session: a subagent may not have that tool. If you shorten a memory, first check that the target holds every fact you remove |
+| delete or merge a file, `chezmoi forget` | remove a memory only if the user asks. List it as a proposal |
+| chezmoi sync of the memory folder | none: only skill edits go through `/chezmoi-sync` |
+
 ## How to run
 
 ### Phase 1 — Find (read-only agents, one per relevant axis — 8 axes total, scoped runs pick a subset)
 
 Dispatch ONE read-only agent per axis via the **Agent tool**, `subagent_type: general-purpose` (or `Explore` for pure find). Each returns `file:line + verdict` and makes **NO edits**. The reusable prompts live in `prompts/axis-prompts.md` (shared preamble + one block per axis — paste the preamble plus the axis block into each agent's prompt). Axes are independent and read-only → dispatch the chosen subset in one parallel batch.
 
-Axis 1's mechanical checks are scripted: run `scripts/index-integrity.sh [MEMORY_DIR]` first (deterministic orphans / dangling index links / broken `[[wiki-links]]`) and feed its output to the Axis-1 agent, which then does only the semantic dup + count-drift judgment.
+Axis 1's mechanical checks are scripted: run `scripts/index-integrity.sh <MEMORY_DIR>` first (deterministic orphans / dangling index links / broken `[[wiki-links]]`) and feed its output to the Axis-1 agent, which then does only the semantic dup + count-drift judgment.
 
 | # | Axis | Scope |
 |---|---|---|
