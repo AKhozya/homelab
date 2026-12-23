@@ -33,7 +33,7 @@ spec:
       # tells v3 to skip the rewrite.
       initContainers:
         - name: copy-client-build
-          image: ghcr.io/advplyr/audiobookshelf:3.0.0
+          image: ghcr.io/advplyr/audiobookshelf:3.0.1
           command:
             - sh
             - -c
@@ -58,7 +58,7 @@ spec:
               name: tmp
       containers:
         - name: audiobookshelf
-          image: ghcr.io/advplyr/audiobookshelf:3.0.0
+          image: ghcr.io/advplyr/audiobookshelf:3.0.1
           envFrom:
             - configMapRef:
                 name: audiobookshelf-configmap
