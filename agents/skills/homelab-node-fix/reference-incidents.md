@@ -87,19 +87,65 @@ Both services act on **ALL hosts**:
 | `node-maintenance-config.service` | `node-config.yml` across all hosts (push from the CP via SSH) |
 | `node-maintenance-sync.service` | `sync-from-git.sh`: if HEAD differs from the applied SHA, it runs `install.sh --sync-only`, then `systemctl start --wait node-maintenance-config.service` — a full all-host configuration run (~5 min, blocking) |
 
-So both the 10-min timer AND a manual sync apply to all 4 nodes at once. To stage one node at a time (verify before the next):
+If `main` differs from the last SHA the sync applied, either the 10-minute timer or a manual sync can apply the change to all 4 nodes at once. To change one node at a time, follow these steps. Steps 2, 4, 5 and 6 need root on the CP, so give the user the commands. Finish before Saturday 04:30 UTC. If the weekly timer misses that time, restoring it in step 6 can start the maintenance and reboot the CP.
 
-1. Stop the timers so the auto-heal can't race: `systemctl stop node-maintenance.timer node-maintenance-sync.timer node-maintenance-config.timer`. (`systemctl mask` FAILS — the units are real files in `/etc/systemd/system/`: "File already exists". `stop` + services already `disabled` suffices; just don't reboot mid-window.)
-2. Update the CP checkout WITHOUT triggering a heal. Do NOT run `install.sh --sync-only`: it runs `systemctl enable --now node-maintenance-config.timer`, which enables and starts the timer stopped in step 1. If that timer missed a 03:00/15:00 run, `Persistent=true` makes it start the all-host configuration run at once:
+1. Commit the change in the worktree. Do not merge it yet. Note the current `main`: `git fetch origin main && git rev-parse origin/main`. Step 3 calls it `<old-main>`.
+2. Stop the timers so the auto-heal can't race, then check that nothing is running:
+   ```bash
+   systemctl stop node-maintenance.timer node-maintenance-sync.timer node-maintenance-config.timer
+   systemctl is-active node-maintenance{,-sync,-config}.timer node-maintenance-{sync,config,phase1,phase2,rolling-restart}.service
+   ls /var/lib/node-maintenance/phase2-pending
+   ```
+   | If the output shows | Then |
+   |---|---|
+   | a timer that is `active` | run the whole block again. A sync that was already running can start `node-maintenance-config.timer` again (`install.sh --sync-only` enables it) |
+   | a service that is `active`, `activating` or `deactivating` | wait until it has finished, then run the whole block again |
+   | the file `phase2-pending` | a weekly maintenance run has not finished. Do not start. Restore the timers and resolve that run first (`/cluster-reboot`) |
+   | 8 lines, each `inactive` or `failed`, and `No such file or directory` for `phase2-pending` | go on with step 3 |
+
+   `systemctl mask` FAILS — the units are real files in `/etc/systemd/system/`: "File already exists". A stopped timer starts again if the CP reboots. If that happens before step 6, run step 2 again, then check which nodes already have the change.
+3. Merge the change: `~/.agents/skills/_shared/merge-worktree.sh <branch>`. Do not rely on its exit code alone. In the worktree, look at what reached `main`:
+   ```bash
+   git fetch origin main &&
+     echo "A: your version against main" && git diff --stat <branch> origin/main -- <the files you changed> &&
+     echo "B: main now against main in step 1" && git diff --stat <old-main> origin/main -- <the files you changed> &&
+     echo COMPARED
+   ```
+   | If | Then |
+   |---|---|
+   | the last line is not `COMPARED` | a command failed, so A and B prove nothing. Keep the timers stopped and run the block again |
+   | A is empty | `main` holds your version. Go on with step 4 |
+   | B is empty | nothing of the change is on `main`. Fix the cause and merge again, or close the PR so that nobody merges it later. After you close it, run the block again. If B is still empty, go to step 6 |
+   | both show files | `main` holds an earlier version of your change or someone else's edit. Read both diffs without `--stat`. Keep the timers stopped until you know which. Then merge the rest, or abandon the change (step 6) |
+
+4. Update the CP checkout WITHOUT triggering a heal. Do NOT run `install.sh --sync-only`: it runs `systemctl enable --now node-maintenance-config.timer`, which enables and starts the timer stopped in step 2. If that timer missed a 03:00/15:00 run, `Persistent=true` makes it start the all-host configuration run at once:
    ```bash
    export GIT_SSH_COMMAND="ssh -i /root/.ssh/homelab-deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=/etc/node-maintenance/github_known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
-   git -C /var/lib/node-maintenance/homelab fetch --depth=50 origin main
-   git -C /var/lib/node-maintenance/homelab reset --hard origin/main
-   rsync -a --delete /var/lib/node-maintenance/homelab/node-maintenance/ansible/ /etc/node-maintenance/ansible/
+   git -C /var/lib/node-maintenance/homelab fetch --depth=50 origin main &&
+     git -C /var/lib/node-maintenance/homelab reset --hard origin/main &&
+     rsync -a --delete /var/lib/node-maintenance/homelab/node-maintenance/ansible/ /etc/node-maintenance/ansible/ &&
+     git -C /var/lib/node-maintenance/homelab log -1 --oneline && echo INSTALLED
    ```
+   GitHub sometimes refuses the deploy key for a short time. If the last line is not `INSTALLED`, run the block again. Compare the printed SHA with `git rev-parse origin/main` on the Mac after a fetch.
    (plain `git fetch` as root fails `Permission denied (publickey)` — needs that deploy-key `GIT_SSH_COMMAND`. Clone lives at `/var/lib/node-maintenance/homelab`; installed copy at `/etc/node-maintenance/ansible`.)
-3. Apply per node, verify between each: `cd /etc/node-maintenance/ansible && ansible-playbook -D -i inventory.yml node-config.yml --limit <node> --tags <tag>` (prefix with `--check` for a dry-run first). Tag your new tasks so `--tags` scopes to just your change (skips firewall/etc). Before each check, compare the deployed files' hashes with the tree you intend to test. Memory `project_maintenance_schedules` has the 2026-10-02 case.
-4. Restore: `systemctl enable --now node-maintenance.timer node-maintenance-sync.timer node-maintenance-config.timer`. Next auto-heal is idempotent (`changed=0`).
+5. Apply per node, verify between each: `cd /etc/node-maintenance/ansible && ansible-playbook -D -i inventory.yml node-config.yml --limit <node> --tags <tag>` (prefix with `--check` for a dry-run first). Tag your new tasks so `--tags` scopes to just your change (skips firewall/etc). Before each check, compare the deployed files' hashes with the tree you intend to test. Memory `project_maintenance_schedules` has the 2026-10-02 case.
+6. Restore the timers, but only in one of these states, because an all-host run can start at once:
+
+   | State | Before you restore the timers |
+   |---|---|
+   | every node has the change and passes your check | nothing more |
+   | nothing of the change is on `main`, and its PR is closed | nothing more |
+   | you abandon a change that is on `main` | do the list below, in order |
+
+   To abandon a change that is on `main`:
+   1. Merge a revert. The timers stay stopped.
+   2. Run step 4 again until it prints `INSTALLED` with the SHA of the revert or a later one.
+   3. Repair each node that already had the change, and check it.
+
+   Then restore the timers:
+   ```bash
+   systemctl enable --now node-maintenance.timer node-maintenance-sync.timer node-maintenance-config.timer
+   ```
 
 Proven 2026-06-04 (DNS decoupling): `install.sh --sync-only` then started the config run itself, so it ran a full all-host heal that bypassed the intended staged W2→W1→CP rollout. Since `4aa51ae5` (2026-08-07), `install.sh --sync-only` no longer starts the config run. If HEAD differs from the applied SHA, the sync service starts the config run after `install.sh --sync-only`. See `[[gotcha_k3s_reboot_ordering]]`.
 

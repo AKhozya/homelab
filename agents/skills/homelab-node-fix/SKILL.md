@@ -87,8 +87,15 @@ If the fix would otherwise drift back on next ansible reapply, push it through t
    yamllint <file.yml>                # reads the repo's .yamllint.yaml, so run it from the worktree root
    shellcheck -S warning <file.sh>
    ```
-3. Commit in the worktree and merge through a PR with `~/.agents/skills/_shared/merge-worktree.sh` (`/gitops-workflow` step 3). Nobody can push to `main` directly.
-4. Trigger services (give user the commands — they need sudo):
+3. **Before you merge, choose the rollout.** A merge changes `main`. If `main` differs from the last SHA the sync applied, either the 10-minute timer or a manual sync can apply the change to all 4 nodes at once.
+
+   | If the change | Then |
+   |---|---|
+   | touches DNS, a NIC or anything else that can take a node or the cluster down | roll it out one node at a time. Skip steps 4 and 5. Follow reference-incidents.md § "Staged / single-node node-config changes" instead: it stops the timers before it merges |
+   | is safe on all nodes at once | go on with step 4 |
+
+4. Commit in the worktree and merge through a PR with `~/.agents/skills/_shared/merge-worktree.sh` (`/gitops-workflow` step 3). Nobody can push to `main` directly.
+5. Trigger services (give user the commands — they need sudo):
    ```bash
    ssh -p 65300 -t akhozya@gmk-k3s-control-plane \
      "sudo systemctl start node-maintenance-sync.service"     # git pull
@@ -97,9 +104,6 @@ If the fix would otherwise drift back on next ansible reapply, push it through t
    ```
 
 If you need to know when a node-maintenance timer runs, read reference-helpers.md § Maintenance schedules.
-
-### Staged / single-node node-config changes (DNS, NIC, anything load-bearing)
-If main's HEAD differs from the applied SHA, both the 10-min sync timer AND a manual sync heal **ALL 4 nodes at once** (`sync-from-git.sh` starts `node-maintenance-config.service` after `install.sh --sync-only`). To stage one node at a time: stop-timers → deploy-key fetch on CP → per-node `ansible-playbook --limit --tags` → restore timers. Full playbook (exact commands + why `mask` fails + deploy-key `GIT_SSH_COMMAND`): `reference-incidents.md` § "Staged / single-node node-config changes".
 
 ## Incident playbooks — load `reference-incidents.md`
 
