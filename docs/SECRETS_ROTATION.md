@@ -349,7 +349,7 @@ each consumer's app-side secret (Authentik has had no Redis since 2025-10-29):
 - Consumers: `apps/immich/immich-redis-url-secret.yaml` (key `redis-url`, `ioredis://<base64(json)>` — password embedded in the JSON) · `apps/paperless-ngx/paperless-env-secret.yaml` (key `PAPERLESS_REDIS`, a URL) · `apps/blocky/credentials-secret.yaml` (key `redis-password`; [Blocky DNS](#blocky-dns-redis-password-coordinated-rotation))
 
 If you rotate **`admin-password`**, stop here and follow [Rotating admin-password](#rotating-admin-password)
-instead. Do not edit either secret first. Steps 1 to 6 below are for the app users `immich`,
+instead. Do not edit either secret first. Steps 1 to 7 below are for the app users `immich`,
 `paperless` and `blocky`.
 
 ```bash
@@ -437,14 +437,32 @@ flux reconcile kustomization apps --timeout 60s
      all_restarted app=redis-replication
    ```
 
-   If `all_restarted` prints `NOT restarted`, a failover moved a role mid-way. Run the last three
-   lines again; `restart_old` skips the pods that are already done.
+   If `all_restarted` prints `NOT restarted`, a failover moved a role mid-way. If the chain stops for
+   this or any other reason, follow the row for step 5 in the table under step 7. When you run the
+   last three lines again, `restart_old` skips the pods that are already done.
 6. Restart each consumer (selector table under ROTATION PROCEDURES), then check its log:
 
    ```bash
    agents/skills/_shared/restart-workload.sh <namespace> <selector>
    kubectl logs -n <namespace> deployment/<deployment> --tail=20 | grep -i "redis\|error"
    ```
+7. Restart the sentinels after every run of step 5. The Redis pods get new IPs when they restart, and
+   the sentinels keep the old master IP until they restart too. Until then, automatic failover may
+   not work. First run the replication check under
+   [Rotating admin-password](#rotating-admin-password) until it shows a healthy state. Then run:
+
+   ```bash
+   command -v timeout && git fetch -q origin main && SHA=$(git rev-parse origin/main) &&
+     agents/skills/_shared/redis-restart.sh sentinel "$SHA"
+   ```
+
+   | If | Then |
+   |---|---|
+   | the script prints `settled:` | the sentinels follow the current master. This says nothing about which password each Redis pod accepts, or about the apps |
+   | the script says that `infrastructure-configs` has not applied the commit | reconcile again as in step 4, then rerun this block |
+   | the script stops for another reason | rerun only this block |
+   | step 5 stopped before it printed `every pod of app=redis-replication has restarted and is Ready` | one Redis pod may still accept only the old password. Run this step first, so that failover works. Then run the last three lines of step 5 again in the same shell. Complete step 6. Then repeat this step |
+   | step 6 stopped | run this step, then finish step 6 |
 
 #### Rotating admin-password
 
@@ -537,6 +555,8 @@ flux reconcile kustomization apps --timeout 60s
 #    file only at startup, and a Secret change does not roll the pods.
 agents/skills/_shared/restart-workload.sh blocky app=blocky
 kubectl logs -n blocky -l app=blocky --tail=20 | grep -iE "redis|error"
+
+# 8. Restart the sentinels: section 2, step 7
 ```
 
 ### 3. MySQL Password (Percona)
