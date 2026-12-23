@@ -1,4 +1,4 @@
-<!-- Source-sha256: b1c27dec60e9da80311484f764e7d9b55d367fde7d79259a242b276d0dfc48c5 -->
+<!-- Source-sha256: 2165e628dcfbf4a45457a9453e783f6bb7c70d5f8d45fee53609fb7d499d4b15 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.
@@ -82,11 +82,6 @@ If you need the evidence for the sentence-length rule, read `~/.claude/reference
 | another command needs the inherited stdin | append `</dev/null` to each command that needs no input. An appended `</dev/null` redirects only that command's stdin |
 
 If `rg` searches files, give it a path.
-
-## Parallel Bash
-
-- Sibling cancellation: if one parallel call exits non-zero, the harness cancels the calls beside it ("Sibling tool call errored"). If a fragile command's exit status matters, run it on its own, without `|| true`. If only its output matters, you may add `|| true` to it.
-- A remote command (SSH, kubectl exec, curl) is fragile. Do not batch it with an important command.
 
 ## SSH & GitHub
 

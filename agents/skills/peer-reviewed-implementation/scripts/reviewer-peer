@@ -9,9 +9,10 @@ set -euo pipefail
   # If you edit this script, run reviewer-peer-selfcheck (next to it) afterwards.
 
   # Keep equal to the review efforts in ~/.codex/AGENTS.md; a dotfiles pre-commit check compares them.
-  # The Claude value is also the self-review effort.
   codex_effort="medium"
-  claude_effort="high"
+  claude_effort="medium"
+  # If no peer is available, the author reviews its own change at the author's effort.
+  self_review_effort="high"
   # Reviews ignore the model in config.toml, so the Mac and the claude-telegram pod
   # review with the same model.
   codex_model="gpt-6.3-astra"
@@ -20,7 +21,11 @@ set -euo pipefail
   claude_model="claude-opus-5-6"
 
   effort_for() {
-    if [[ "$1" == codex ]]; then printf '%s\n' "$codex_effort"; else printf '%s\n' "$claude_effort"; fi
+    case "$1" in
+    codex) printf '%s\n' "$codex_effort" ;;
+    claude) printf '%s\n' "$claude_effort" ;;
+    *) printf '%s\n' "$self_review_effort" ;;
+    esac
   }
 
   picker_usage() {
@@ -83,7 +88,7 @@ Usage: reviewer-peer review --diff <file> --prompt <file> [options]
                       From 1 to 999999. Default: 600.
   --effort <level>    Codex: minimal, low, medium, high or xhigh.
                       Claude: low, medium, high, xhigh or max.
-                      Default: medium for Codex, high for Claude.
+                      Default: medium.
 
 Each flag may appear once.
 
@@ -833,7 +838,7 @@ next part until the end."
   fi
   if [[ "${1:-}" == efforts ]]; then
     [[ $# -eq 1 ]] || die "efforts takes no arguments"
-    printf '{"codex":"%s","claude":"%s","self-review":"%s"}\n' "$codex_effort" "$claude_effort" "$claude_effort"
+    printf '{"codex":"%s","claude":"%s","self-review":"%s"}\n' "$codex_effort" "$claude_effort" "$self_review_effort"
     exit 0
   fi
   picker_main "$@"
