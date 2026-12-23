@@ -1,41 +1,14 @@
 # Bash Scripting — Claude Code Bash-tool quirk catalog
 
-Loaded on demand from `bash-scripting/SKILL.md`. Each section = one Bash-tool symptom's full diagnosis + workaround + the real session bug that proved it. SKILL.md holds the symptom→section routing table; load this file when one of those symptoms fires. §1–3 and §6 are interactive-tool quirks (inside a `#!/usr/bin/env bash` script the normal rules apply); §4 applies in scripts too; §5 covers scripts that `/bin/bash` runs; §7 is the inverse — a tool that works interactively but fails in a script.
+Read the section that `SKILL.md` names for your symptom. Each one has the cause, the fix and the session that showed the problem. The last section says where each one applies.
 
-## 1. Multi-line loop `$var` un-expansion
-
-When passing a multi-line `for f in glob; do cmd "$f"; done` directly to the Bash tool, outer shell may leave `$f` un-expanded (`sed: $f: No such file or directory`). Wrap the loop in single-quoted `bash -c '...'` so the inner bash owns expansion:
-
-```bash
-bash -c '
-for f in ~/path/*.sh; do
-  sed -i.bak "s/^set -u$/set -euo pipefail/" "$f" && rm -f "${f}.bak"
-done
-'
-```
+Other files cite these section numbers, so keep them. Numbers 1 and 3 are not in use.
 
 ## 2. `!` prefix has NO TTY → interactive sudo impossible
 
 `! ssh -t ... sudo ...` fails with `sudo: a terminal is required to read the password`. The `!` prefix runs in a non-interactive subshell — no PTY allocation, even with `-t -t`.
 
-**Workarounds:**
-- Tell user to run in their own terminal app (Ghostty/iTerm).
-- OR inject password via `op` CLI: `! op read 'op://Personal/sudo-<host>/password' | ssh ... 'sudo -S <cmd>'`.
-
-## 3. Auto-classifier blocks combined Write + chmod + lint
-
-The Claude Code auto-mode classifier rejects a single Bash call that references a script written earlier in the SAME response with chmod or execute. Pattern that fails:
-
-```bash
-# In one Bash call after Write:
-chmod +x ~/.agents/skills/_shared/new.sh && shellcheck ~/.agents/skills/_shared/new.sh
-# → "Self-Modification of agent-loaded files without explicit user authorization"
-```
-
-**Workaround**: split into separate Bash calls:
-1. `Write` the script (one tool call)
-2. `shellcheck ...` (read-only — allowed)
-3. `chmod +x ...` (alone — allowed)
+**Fix**: an agent never runs sudo over SSH. For one command, give the user the `ssh -t` line to run in their own terminal app (Ghostty/iTerm). For more than that, write a script, copy it over with `scp`, and ask the user to run it.
 
 ## 4. `cmd | head -N` under `set -o pipefail` SIGPIPE-kills upstream
 
@@ -78,9 +51,9 @@ git -C /repo add f1 f2 && git -C /repo commit -m 'msg'
 
 **Rule**: when a Bash command contains `git commit`, emit it as ONE physical line — no `cd` prefix line, no `\`-continuation, no heredoc. Use `git -C <abs-repo>` (or `git -C <abs-worktree>`) for the directory. Hook also blocks heredoc bodies + AI markers (`Co-Authored-By: Claude`, `🤖`, `Claude Code`). See gitops-workflow §3.
 
-## 7. `rg` is a shell function — invisible to child scripts (inverse of §1–3 and §6)
+## 7. `rg` can be missing inside a script (inverse of §2 and §6)
 
-A tool that works in direct Bash-tool calls FAILS inside a script. `rg` is a shell function sourced from `~/.claude/shell-snapshots/snapshot-bash-*.sh` into the Bash-tool's shell — NOT a binary on PATH (`command -v rg` prints bare `rg`, no path; nothing at `/opt/homebrew/bin/rg`). Shell functions aren't exported to children, so a `bash x.sh` (how SKILL.md runs `scripts/*.sh`) gets `rg: command not found`. `fd` / `jq` / `yq` / `jc` ARE real binaries → fine in scripts; only `rg` is a function.
+A tool that works in direct Bash-tool calls can FAIL inside a script. `rg` is a Homebrew program at `/opt/homebrew/bin/rg`. A script that runs with a short PATH does not find it: `env -i PATH=/usr/bin:/bin bash -c 'command -v rg'` prints nothing. The other Homebrew tools can be missing for the same reason, but `grep` is always at `/usr/bin/grep`.
 
 **Rule**: in any `*.sh`, use `grep` / `grep -E` (always `/usr/bin/grep`), never `rg`. `rg` stays fine in direct Bash-tool one-liners. ERE maps cleanly: `rg -i 'a|b'` → `grep -iE 'a|b'`; `rg -o pat` → `grep -oE pat`; capture-replace `rg -r '$1'` → `grep -oE` + `sed`.
 
@@ -109,9 +82,10 @@ A test of Ctrl-C behaviour often sends SIGINT to a whole process group: `process
 
 ## What each section holds
 
-Each section in this file carries the full diagnosis + workaround + the real session bug. §1–3 and §6 are interactive-tool-only (in a script the normal rules apply); §4 applies in scripts too; §7 is the inverse — `rg` works interactively but is absent inside scripts.
-
 | Section | Applies |
 | --- | --- |
+| §2, §6 | to direct Bash-tool calls only |
+| §4 | to direct calls and to scripts |
 | §5 | to each script or command that `/bin/bash` runs |
+| §7 | to scripts only: `rg` works in a direct call |
 | §8 | to any process in the Bash tool's process group, a script that the tool starts included |

@@ -1,46 +1,86 @@
 # Build background and troubleshooting
 
-Read this when a local build stalls, when emulated test results look wrong, or when you need the reason behind a build step.
+Read this when GitHub Actions cannot build the image, when a local build stalls, when emulated test results look wrong, or when you need the reason behind a build step.
+
+## Local build and push
+
+The fallback for when the build workflow cannot run. The workflow and the required checks both run
+in the homelab repo, so look at homelab's runs, not the fork's (§ "CI jobs with zero steps").
+
+| If | Then |
+|---|---|
+| every homelab job ends with zero executed steps (a billing block) | stop before you build or push. The version-bump PR cannot merge, because its required checks cannot pass, and only the operator can change that. Tell the operator, and go on only after the checks can pass |
+| other homelab jobs run their steps, and only the build workflow fails | build on the Mac with the steps below |
+
+1. Pull the fork and run the fork's CI steps (SKILL.md § 2).
+2. Pick the version: the next patch above the higher of the deployed tag and the newest git tag. If a
+   Renovate PR is still open, the git tag is the higher one. Never reuse a version, because the push
+   overwrites the image that has it.
+
+   ```bash
+   git -C /Users/akhozya/source-code/homelab fetch --tags origin main
+   git -C /Users/akhozya/source-code/homelab show origin/main:apps/claude-telegram/deployment.yaml | grep -m1 'claude-telegram-bot:'
+   git -C /Users/akhozya/source-code/homelab tag -l 'claude-telegram-v*.*.*' --sort=-v:refname | awk 'NR==1'
+   ```
+3. Start Rancher and set `DOCKER_HOST` (SKILL.md § 3), then build amd64, under emulation on Apple silicon:
+
+   ```bash
+   cd /Users/akhozya/source-code/claude-telegram-bot
+   docker build --platform linux/amd64 \
+     --build-arg BUILD_TS=$(date -u +%Y%m%dT%H%M%SZ) \
+     -t ghcr.io/akhozya/claude-telegram-bot:<VERSION> .
+   ```
+
+   If a retry does not clear an `i/o timeout` on the base image, read § "BuildKit metadata stall".
+4. Run the in-image checks (SKILL.md § 3), then push. This needs `write:packages` (`gh auth status` to confirm).
+
+   ```bash
+   docker push ghcr.io/akhozya/claude-telegram-bot:<VERSION>
+   ```
+5. Deploy by hand (SKILL.md § 4). That section also says when to tag the merge commit.
+6. Check the running bot (SKILL.md § 5).
+
+## Tag a local build
+
+The workflow pushes the git tag itself, so tag only an image you built on the Mac. Tag the merge
+commit, not the primary tree's HEAD, because another PR can merge after yours. Push only the tag:
+
+```bash
+git -C /Users/akhozya/source-code/homelab -c tag.gpgsign=false \
+  tag -a claude-telegram-v<VERSION> -m "claude-telegram <VERSION>" <merge-commit-sha>
+git -C /Users/akhozya/source-code/homelab push origin claude-telegram-v<VERSION>
+```
+
+If you need the reason for this order, read reference-deploy.md § "Why tag after the merge".
 
 ## Why no compile step and why --frozen-lockfile
 
-No compile step: `package.json` has no `build` script and the image runs `src/index.ts`
-directly. `bun build --compile` belongs to the ClaudeBot macOS wrapper, not this release.
+The image has no compile step: `package.json` has no `build` script, and the image runs
+`src/index.ts` directly. The fork's CI and the host check in SKILL.md § 2 both run
+`bun build --compile` to check that the app bundles. Neither ships the resulting executable.
 
 `--frozen-lockfile` here, deliberately: it proves the committed lockfile is what CI would
 resolve. The Dockerfile uses `bun update` instead, so the image can float **past** the lock —
-which is exactly why step 4's in-image run is the authoritative one.
+which is exactly why the checks must also run inside the image (SKILL.md § 3).
 
 ## BuildKit metadata stall
 
 A retry does not always clear it. On 2026-08-13 two builds in a row died on the same line —
-`failed to resolve source metadata for docker.io/oven/bun:1.3-alpine ... dial tcp 98.84.245.6:443:
+`failed to resolve source metadata for docker.io/oven/bun:<tag> ... dial tcp 98.84.245.6:443:
 i/o timeout` — while `docker run alpine:3` pulled fine and reached the same registry from inside
 the VM. BuildKit's metadata HEAD is the part that hangs, not egress. Pull the base image by hand,
 then rebuild; the build then reads it from the local store and completes:
 
 ```bash
-docker pull --platform linux/amd64 oven/bun:1.3-alpine
+docker pull --platform linux/amd64 oven/bun:1.4-alpine   # not run here; use the tag in the Dockerfile's FROM lines
 ```
 
-## Emulated vs native test results (2026-08-07)
+## Emulated vs native test results
 
-Measured 2026-08-07 on an M-series Mac:
-
-  | where | result |
-  |---|---|
-  | host (arm64, native) | 526 run · 526 pass / 0 fail · 24s |
-  | in-image via `docker run --platform linux/amd64` | 479 run · **4-6 fail** · 74-93s |
-  | in-image, hook budget raised so the aborted files run | 526 run · **23+11 fail** (`Not connected`) · 105s |
-  | **in-cluster `kubectl exec` (real amd64)** | **526 run · 525 pass / 1 skip / 0 fail · 22s** |
-
-On 2026-10-17 the 1.32.20 image passed in full under the same emulation. Rancher Desktop
-was already running on the same Mac:
-
-  | where | result |
-  |---|---|
-  | in-image via `docker run --platform linux/amd64` | 536 run · 535 pass / 1 skip / 0 fail · 42s |
-  | in-cluster `kubectl exec` | 536 run · 535 pass / 1 skip / 0 fail · 22s |
+| Run on an M-series Mac | Emulated (`docker run --platform linux/amd64`) | In the cluster (`kubectl exec`) |
+|---|---|---|
+| 2026-08-07 | 4-6 of 479 failed. With a raised hook budget, all 526 ran and 34 failed (`Not connected`) | 526 run, 0 failed, 22s |
+| 2026-10-17, image 1.32.20 | 536 run, 0 failed, 42s | 536 run, 0 failed, 22s |
 
 Nobody has measured why the MCP failures stopped, so the in-cluster run stays the post-deploy gate.
 If an emulated run fails, compare each failing test with the in-cluster run. A test that also
@@ -53,8 +93,13 @@ On the host it passes, so host and image totals differ by one by design.
 
 ## CI jobs with zero steps
 
-A billing block creates runs, then every job dies with `steps: 0`. That zero-step count is
-the fastest tell.
+During a billing block GitHub still creates each run, but every job ends with zero executed steps.
+Run these two commands, then take the row that fits in the table under § "Local build and push".
+
+```bash
+gh run list --repo AKhozya/homelab --limit 3
+gh run view <id> --repo AKhozya/homelab --json jobs --jq '[.jobs[] | {name, steps: (.steps|length)}]'
+```
 
 ## Why the CI-built image needs the in-image checks
 

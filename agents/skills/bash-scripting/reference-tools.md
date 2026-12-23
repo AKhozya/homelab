@@ -1,28 +1,17 @@
 # Bash Scripting — installed tools to prefer
 
-Read this before you hand-roll JSON, YAML, CLI-output or file-search parsing in a script, to pick the installed tool for the job.
+Read this before you hand-roll JSON, YAML, CLI-output or file-search parsing in a script. It says which tools to keep out of a script, and holds traps in `yq`, `rg` and the macOS tools.
 
 ## Need → tool table
 
+`~/.claude/reference/tools.md` lists the installed tools by task, with example commands. This file adds what that list leaves out.
+
 | Need | Tool | Beats |
 |---|---|---|
-| JSON filter / transform | `jq` | `awk`/`sed` for JSON |
-| JSON flatten → grep | `gron` | manual `jq` paths |
-| YAML | `yq` (jq syntax) | `python -c yaml.load` |
-| YAML lint | `yamllint` | eyeballing |
-| CLI → JSON | `jc` — `ps aux \| jc --ps`, `df -h \| jc --df`, `lsof \| jc --lsof`, `mount \| jc --mount`, `dig X \| jc --dig` | awk/sed parsing |
-| Grep | `rg` interactively; **`grep -E` in scripts** (rg is a shell fn, absent from child-script PATH — `reference-bashtool-quirks.md` §7) | `grep -r` |
-| Find | `fd` | `find` (fd has sane defaults) |
-| Structural code search | `sg` (ast-grep) | regex for syntax-aware refactor |
-| Sed (simpler regex) | `sd` | `sed 's///'` for in-place |
-| Bench | `hyperfine` | `time` loops |
-| K8s schema | `kubeconform -strict` | server dry-run (offline + fast) |
+| Grep | `rg` interactively; **`grep -E` in scripts** (a script with a short PATH does not find `rg` — `reference-bashtool-quirks.md` §7) | `grep -r` |
+| DNS answer → JSON | `dig X \| jc --dig` | awk/sed parsing |
 | Format shell | `shfmt -i 2 -w` | manual indent |
-| Lint shell | `shellcheck` | nothing |
-| Secrets | `sops`, `age` | manual encryption |
 | Task runner | `just` | `make` for non-build |
-| Watch files | `watchexec` | `inotifywait` loops |
-| K8s multi-pod logs | `stern` | `kubectl logs --tail` loops |
 
 These tools are for interactive use only. Do not call them in a script:
 

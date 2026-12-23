@@ -1,6 +1,6 @@
 ---
 name: app-scaffold
-description: 'Use when adding or editing an app in the homelab K3s cluster: namespace bootstrap order, files outside apps/<app>/, pod-spec defaults, ingress middlewares, dual ingress (internal + Cloudflare Tunnel), NetworkPolicy, SOPS, Kyverno, image pinning, OIDC.'
+description: 'Use when adding or editing an app in the homelab K3s cluster: namespace bootstrap order, files outside apps/<app>/, pod-spec defaults, ingress middlewares, dual ingress (internal + Cloudflare Tunnel), NetworkPolicy, SOPS, Kyverno, image pinning, OIDC. Also when setting or raising CPU/memory requests or limits, on OOMKilled or CPU throttling, or when enabling HA (2+ replicas) on any homelab workload.'
 user-invocable: false
 ---
 
@@ -11,6 +11,8 @@ user-invocable: false
 - Adding new app under `apps/<app>/`
 - Modifying ingress, NetworkPolicy, secrets, or resource limits on existing app
 - Refactoring app deployment manifests
+- Setting or raising requests or limits, an OOM kill or CPU throttling, on any homelab workload → `reference-resources.md`
+- Running a homelab workload with 2 or more replicas → `reference-replicas.md`
 
 ## Required files per app
 
@@ -35,13 +37,13 @@ Canonical example: `apps/mealie/` (Postgres through PgBouncer, OIDC, Cloudflare 
 
 - **Middlewares** (set on every ingress, ordered):
   ```yaml
-  traefik.ingress.kubernetes.io/router.middlewares: traefik-redirect-https@kubernetescrd,traefik-security-headers@kubernetescrd,traefik-rate-limit-standard@kubernetescrd,traefik-csp@kubernetescrd
+  traefik.ingress.kubernetes.io/router.middlewares: traefik-redirect-https@kubernetescrd,traefik-security-headers@kubernetescrd,traefik-rate-limit-standard@kubernetescrd,traefik-csp-inline-enforced@kubernetescrd
   ```
 - **CSP** (`infrastructure/configs/traefik-middlewares/csp-middleware.yaml`):
 
   | Chain token | Policy | Use |
   |---|---|---|
-  | `traefik-csp` | inline tier since 2026-06-04: `script-src 'self' 'unsafe-inline'`, no `unsafe-eval` | default for a new app |
+  | `traefik-csp-inline-enforced` | `script-src 'self' 'unsafe-inline'`, no `unsafe-eval` | default for a new app. `traefik-csp` holds the same policy, but no ingress uses that name and `.claude/review-invariants.md` does not list it |
   | `traefik-csp-permissive-enforced` | adds `'unsafe-eval'` (eval/wasm) | only if the app needs eval or wasm |
   | `traefik-csp-strict-enforced` | also drops inline | to tighten |
 
@@ -110,13 +112,13 @@ Copy them from `apps/mealie/deployment.yaml`. Kyverno rows are Deny ValidatingPo
 ## Resource limits (Kyverno enforces)
 
 - **Every container** (init included) needs `resources.limits.{cpu,memory}` + `resources.requests.{cpu,memory}`. Kyverno `require-resource-limits` Enforce (post-2026-05-23) covers BOTH `containers[*]` and `=(initContainers)[*]`.
-- Init sizing numbers (busybox/alpine/curl req→lim) → `reference-app-patterns.md` § Init container sizing rule of thumb. General sizing → `/resource-sizing`.
+- Init sizing numbers (busybox/alpine/curl req→lim) → `reference-app-patterns.md` § Init container sizing rule of thumb. For any other sizing, and before you raise a limit on a running workload, read `reference-resources.md`: a raised limit that the namespace quota rejects can leave the app with no pod.
 - **`readOnlyRootFilesystem: true`** required → mount `/tmp` as `emptyDir` volume.
 - gunicorn app + RoRFS: set `GUNICORN_CMD_ARGS=--no-control-socket` (gunicorn ≥25.1.0 control-socket hang) → `reference-app-patterns.md` § gunicorn + readOnlyRootFilesystem.
 
 ## Probes — slow-starting apps need startupProbe
 
-Apps with cold-start >30s (Django+migrations, Rails+migrations, Spring Boot, Authentik server, Postgres bootstrap, Mongo replica): use `startupProbe`, NOT a bumped liveness `initialDelaySeconds` (tight value → CrashLoopBackOff on rolling updates while OLD pod stays healthy). Worked YAML + paperless incident (a36c8f31) → `reference-app-patterns.md` § Probes.
+Apps with cold-start >30s (Django+migrations, Rails+migrations, Spring Boot, Authentik server, Postgres bootstrap, Mongo replica): use `startupProbe`, NOT a bumped liveness `initialDelaySeconds` (tight value → CrashLoopBackOff on rolling updates while OLD pod stays healthy). Worked YAML + paperless incident (6cdc44a2) → `reference-app-patterns.md` § Probes.
 
 ## Image pinning
 
@@ -206,4 +208,3 @@ See `/gitops-workflow` for `fr` reconcile + verification flow.
 - `Bash(kubectl apply *--dry-run=server*)`
 - `Bash(kubectl get *)`
 - `Bash(git *)`
-- `mcp__flux-operator__get_kubernetes_resources`

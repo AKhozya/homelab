@@ -46,73 +46,37 @@ bash ~/.agents/skills/_shared/check-kyverno.sh --summary
 ```
 
 ## Phase 2 — checklist core
-1. **Skill stocktake + skill review/actualization pass** — over `~/.agents/skills/`; apply factual fixes, then `/chezmoi-sync` (method validated by the 2026-07-16 full skills review — read-only finder agents per axis, verify STALE against repo before editing, lossless-verify on relocations):
+1. **Skill review** — check every skill in `~/.agents/skills/` against the repo and the cluster, and correct the facts that changed. Start one read-only agent for each kind of check below. Before you edit, confirm against the repo that a claim is out of date. If you move text to another file, run `lossless-verify.sh`. Then run `/chezmoi-sync`:
    - **Mechanical**: `bash ~/.agents/skills/kb-hygiene/scripts/lint-skill-scripts.sh` (shellcheck + shfmt + rg-as-command) + `bash ~/.agents/skills/kb-hygiene/scripts/skill-sizes.sh` (FAT >1000w → relocate situational detail to `reference-*.md`, keep routing pointer in SKILL.md).
    - **Test suites**: run every skill test and require each to pass:
      `for t in $(find ~/.agents/skills -path '*/tests/test-*.sh' -not -path '*/node_modules/*'); do bash "$t" >/dev/null 2>&1 </dev/null && echo "PASS $t" || echo "FAIL $t"; done`
-   - **Skill leftovers on the pod**: run `~/.agents/skills/chezmoi-sync/scripts/pod-skill-leftovers.sh --wait` from the Mac (it needs `kubectl`). It reports skill paths that the pod holds but dotfiles does not manage, and audits the Linux block of `.chezmoiremove`. With `--wait`, it polls the pod's checkout about once a minute and runs the audit once the checkout reaches `origin/master`. It starts no poll after 40 minutes, and then runs the audit anyway.
-
-     | Step | What you do |
-     | --- | --- |
-     | when to start | after the last dotfiles push of item 1. Each push moves `origin`, and the wait's deadline does not move, so a push during the wait can end it with exit 2 |
-     | how to start or rerun | with `--wait`, in the background, because the wait can last more than 40 minutes and a foreground tool call ends after 10 minutes |
-     | during the wait | push nothing to dotfiles |
-     | when it ends | wait for the run to finish before you close item 1. Then take the first row of the Exit table that fits its exit status and output |
-     | if it still runs after 45 minutes | stop it, and record a failed check: the check did not finish within 45 minutes |
-
-     | Exit | What you do |
-     | --- | --- |
-     | if a rerun exits 0 or 1 | follow the row "if it exits 0 or 1" with the rerun's output |
-     | if a rerun exits 2 | its lists stay diagnostic too |
-     | if it exits 0 or 1 | if it exits 0, record a clean check. Present each list the check prints to the operator. Act on every row whose condition holds, not only the first. For example, a report with a conflict and an unmanaged folder needs both actions: present the conflict, and look for the dotfiles commit that deleted the unmanaged path |
-     | if it exits 2 and stderr holds `the pod's source is at <X>, not at <Y>` | record a failed check. Its lists stay diagnostic: make no edit from them. The pod's commit differed from the commit the Mac fetched. For example, the wait ended with the pod still behind, or the pod's sync sidecar pulled after the wait found a match. Run `kubectl logs -n claude-telegram -l app=claude-telegram -c sync --timestamps --since=35m --tail=-1`, and find the last `--- Sync <time> ---` line. If the next sync has finished, rerun |
-     | if it exits 2 otherwise | record a failed check. Its lists stay diagnostic: make no edit from them. Fix the cause and rerun |
-
-     | Result in a run that exits 0 or 1 | What you do |
-     | --- | --- |
-     | a conflict | present the line, the tracked target and what the home holds there. `.chezmoiignore` can keep the tracked target off a machine |
-     | an obstructed line | present the line, the tracked file and the home entry. If the home holds that file, the line does nothing; the operator decides whether to drop it |
-     | an unmanaged path | look for the dotfiles commit that deleted it, and present the path with that commit as history, or with no history. The present copy's origin stays unverified: a pod session can have installed it after the deletion. The operator decides: add a block line, declare it in `.chezmoiignore`, keep it, or remove it by hand |
-     | the ignored list | check that each entry is a current install that `.chezmoiignore` declares |
-     | the drop list | present each line. If the operator drops a line, that line no longer deletes its path. Another line, a global one included, can still delete it. A pattern, a link or `.chezmoiignore` can still stop chezmoi from restoring the path. After the next apply, check the path on the pod |
-     | the inspect list | check each line by hand |
-
-     The operator decides each block edit; `chezmoi-sync` makes it.
+   - **Skill leftovers on the pod**: this check finds skill paths that the pod holds but dotfiles does not manage, and audits the Linux block of `.chezmoiremove`.
+     1. Read reference-skill-review.md § "Skill leftovers on the pod". It says what to do with each exit code and each list, and which decisions the operator makes.
+     2. Finish every dotfiles push of item 1. Push nothing to dotfiles until this check ends.
+     3. Start `~/.agents/skills/chezmoi-sync/scripts/pod-skill-leftovers.sh --wait` on the Mac, in the background. It needs `kubectl`. It polls until the pod's checkout reaches `origin/master`, and then runs the audit. It starts no new poll after 40 minutes, but a poll that already runs may finish later. After that it runs the audit in any case.
    - **Descriptions**: frontmatter `description:` loads into EVERY session's system prompt — trim body-detail/history narration, but preserve ALL trigger phrases, "NOT for → sibling-skill" routing, and NEVER/ONLY safety rules. Touch only the description value, never other frontmatter keys (`metadata.triggers`, `user-invocable`).
-   - **Retirement propagation**: for anything retired/replaced since last review, `grep -ril "<name>" ~/.agents/skills` — the dominant skill-rot class (2026-07-16 run: trivy-operator ghosts in 3 skills, 3-node fleet claims in 4 skills after immich-vm joined).
+   - **Retirement propagation**: for anything retired/replaced since last review, `grep -ril "<name>" ~/.agents/skills` — the dominant skill-rot class.
    - If you edit a skill body, read reference-skill-review.md § Changelog narration and codification.
      Keep incident dates, SHAs and repro steps that change what the operator does.
    - **Upstream skills**: check `~/.agents/.skill-lock.json` — never hand-edit upstream-installed skills (update clobbers); findings there = report or uninstall.
    - Flag skills with no invocation in >3 months for retirement review.
-   - **Repo snapshot** (`agents/` in the homelab repo, a read-only copy of the published skills and rules). Run it in this review's task worktree, never in the main tree. If `scripts/sync-agents.sh` is absent, or the review is not running on the Mac, skip the step and say so in the report. Otherwise run `scripts/sync-agents.sh --check` and act on its exit code, or on the exit code of any `--update` a row below asks for:
-
-     If `--check` or `--update` exits 1, resolve every finding:
-
-     | Finding | Action |
-     |---|---|
-     | a list finding | update the allowlist in the repo, or the denylist in dotfiles and run `chezmoi-sync` |
-     | an allowlisted skill or helper mentions a denylisted helper | edit the mention in dotfiles, or move the skill to the denylist. Run `chezmoi-sync` after either. Never allowlist the helper: the denylist holds it back from publication |
-     | drift in `agents/` | run `--update` |
-     | the `CLAUDE.md` source changed | run `--update`, then hand-edit `CLAUDE.global.md` |
-     | the pod Codex model differs from the Mac's | `--update` cannot fix it. Make the `model` line in the Codex `config.toml` heredoc of `apps/claude-telegram/deployment.yaml` match the Mac's `~/.codex/config.toml` |
-     | a model finding that names one file: not valid TOML, no top-level model, or a heredoc count or terminator | repair the file the finding names |
-
-     Repeat until `--check` exits 0. Then run `git add -A agents`. If you edited the deployment, also stage `apps/claude-telegram/deployment.yaml`. Then commit through `/gitops-workflow`, with the Codex loop on `git diff --cached`.
-
-     If the exit code is 0, 2, 3, 4, 5 or 70, read reference-skill-review.md § `sync-agents.sh` exit codes other than 1.
-     If exit 3 or 4 shows that `origin/main` contains a forbidden file or term, decide on a history rewrite before the next push.
-2. **Subsystem-map verify** — the maps in `docs/subsystems/` carry structure/relations/gotchas only, per the content rules in `docs/subsystems/README.md`: NO image/chart versions, NO counts, NO changelog (that content was the drift treadmill — 17+ stale pins found 2026-07-16 before the rule). Pass = 1-2 agents checking each map's path anchors + relation claims against manifests (trust manifest over doc), plus a rule-violation grep: `rg -n '\b\d+\.\d+\.\d+' docs/subsystems/` (hits other than IPs/ports = drift back into versions). No live-cluster fact dump — nothing in the maps should need one.
+   - **Repo snapshot** (`agents/` in the homelab repo, a read-only copy of the published skills and rules). If `scripts/sync-agents.sh` is absent, or the review is not running on the Mac, skip the step and say so in the report. Otherwise:
+     1. Work in this review's task worktree, never in the main tree.
+     2. Run `scripts/sync-agents.sh --check`.
+     3. Take the row for its exit code in reference-skill-review.md § "`sync-agents.sh` exit 1" or § "`sync-agents.sh` exit codes other than 1". If a row asks for `--update`, take the row for that run's exit code too. The same sections cover the commit.
+     4. If exit 3 or 4 shows that `origin/main` contains a forbidden file or term, decide on a history rewrite before the next push.
+2. **Subsystem-map verify** — the maps in `docs/subsystems/` carry structure/relations/gotchas only, per the content rules in `docs/subsystems/README.md`: NO image/chart versions, NO counts, NO changelog. Pass = 1-2 agents checking each map's path anchors + relation claims against manifests (trust manifest over doc), plus a rule-violation grep: `rg -n '\b\d+\.\d+\.\d+' docs/subsystems/` (hits other than IPs/ports = drift back into versions). No live-cluster fact dump — nothing in the maps should need one.
 3. **Docs currency** — beyond the subsystem maps: ARCHITECTURE.md, HOMELAB_ANALYSIS platform facts, `docs/disaster-recovery/README.md`, `node-maintenance/README.md`, SECRETS_ROTATION. Spot-check dated claims, versions, counts, and schedules against live/repo; for anything retired or replaced THIS month, `git grep -il "<name>" docs/` and purge live-voiced references (same retirement-sweep method as the memory item below). Docs asserting something the cluster no longer does = highest-priority fix.
 4. **Code comment hygiene** — two lenses over repo comments (start from subsystems touched in the last month, `git log --since` file list):
    - *Stale*: claim-bearing comments (versions, schedules, counts, "temporary", "since <date>", "X does Y") cross-checked against the code and docs they describe — reason about which side is wrong; a comment contradicting reality gets fixed or deleted in the same worktree.
-   - *AI-slop*: captain-obvious comments (restating the next line), over-verbose multi-paragraph prose where one line carries the constraint. Keep only comments stating what the code can't show (why, gotcha, external coupling); delete the rest.
+   - *Restatements and padding*: follow the `comment-sweep` skill, which says what earns a comment its place and what never to cut.
 5. **Over-engineering sweep** — read the script/tooling surface (`node-maintenance/**`, `scripts/**`, `.claude/hooks/`) for code that does more than its job needs: options nobody passes, wrappers around one call, hand-rolled logic an installed tool already does. Triage findings against GitOps conventions; drop nits that fit homelab patterns. See gap-note on scope before acting.
-6. **Memory/KB health (light — full pass = `/kb-hygiene`)** — dominant rot class is staleness, esp. RETIREMENTS NOT PROPAGATED (2026-07-13: 6 files still gave one retired gate as current advice):
+6. **Memory/KB health (light — full pass = `/kb-hygiene`)** — dominant rot class is staleness, esp. RETIREMENTS NOT PROPAGATED:
    - `bash ~/.agents/skills/kb-hygiene/scripts/index-integrity.sh <memory-dir>` — 0 orphans/dangling expected.
    - `wc -c <memory-dir>/MEMORY.md` — the read limit is 24.4KB. If the index is over 17.1KB, trim it line by line with the fact-coverage method in `~/.agents/skills/kb-hygiene/reference/authoring-guidance.md`.
    - Retirement sweep: for anything retired/replaced THIS month (gate, procedure, workload, role), `grep -ril "<name>" <memory-dir> ~/.agents/skills`. Mark each obsolete instruction as superseded.
    - Compare 3-5 versions or counts in the memories with the repo (`installed_plugins.json`, role count, image tags). Replace each with a pointer to the authoritative file, even if it still matches.
-   - Corpus feels prose-heavy or >6 months since full pass → run `/kb-hygiene` (last full: 2026-07-13 run 6).
+   - Run `/kb-hygiene` if its last full run is more than 6 months old, or if the notes have grown into long prose that is hard to scan. Memory `reference_kb_hygiene_review` lists the past runs.
 7. **Worktree-guard marker** — `ls -la <repo>/.claude/.allow-main-edits 2>/dev/null`; older than a day → delete (stale marker = guard silently down; 3-week guard-down incident 2026-07-04, memory `reference_worktree_isolation`).
 
 ## Phase 3 — pending sweep + upstream re-checks

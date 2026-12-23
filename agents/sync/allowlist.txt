@@ -10,14 +10,12 @@ claude-telegram-release
 cluster-reboot
 cluster-roll
 cluster-stale-cleanup
-cnpg-full-roll
 comment-sweep
 context-layer-architect
 db-operations
 db-primary-pin
 gitops-verify
 gitops-workflow
-ha-enablement
 homelab-monthly-review
 homelab-node-fix
 homelab-yaml-validate
@@ -31,7 +29,6 @@ mutation-testing
 networkpolicy-helper
 peer-reviewed-implementation
 pii-scrub
-resource-sizing
 secrets-rotation
 worktree-cleanup
 _shared/alert-cascade-check.sh

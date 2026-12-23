@@ -257,7 +257,12 @@ If you write or edit Markdown, apply these rules:
 
 **Write for someone new to the subject.** Use plain, natural English in all text that a person reads, chat replies and scripts included. This includes spoken text: interview answers, call scripts, and narration that a person or a synthetic voice speaks in a video. The user reads it to rehearse, and a listener cannot read a sentence twice.
 
-If the text is for use outside the session, load the `avoid-ai-writing` skill (`~/.agents/skills/avoid-ai-writing/SKILL.md`). Apply it before you give the draft to the user or send it yourself. If the skill is missing, tell the user. Text for use outside the session includes:
+If the text is for use outside the session, load the `avoid-ai-writing` skill (`~/.agents/skills/avoid-ai-writing/SKILL.md`). Apply it before you give the draft to the user or send it yourself. If the skill is missing, tell the user. If the text is under about 300 words, use this short form of the skill, even though the skill says to read its whole pattern list:
+
+1. Save the text to a file and run `node ~/.agents/skills/avoid-ai-writing/scripts/detect.js --file <file> --context general --source-mode rendered-markdown`.
+2. For each pattern the script reports, read its section in the skill's `references/patterns.md`.
+
+Text for use outside the session includes:
 
 - an email
 - a PR description, an issue, or a comment on either

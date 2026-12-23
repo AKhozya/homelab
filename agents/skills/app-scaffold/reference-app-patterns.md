@@ -29,7 +29,7 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Reference: paperless-ngx incident 2026-05-23 (init=98s, liveness initialDelaySeconds=60 → CrashLoop). Commit a36c8f31.
+Reference: paperless-ngx incident 2026-05-23 (init=98s, liveness initialDelaySeconds=60 → CrashLoop). Commit 6cdc44a2.
 
 ## Init container sizing rule of thumb
 
@@ -39,7 +39,7 @@ Fires when: setting `resources` on `initContainers[*]` (Kyverno `require-resourc
 - alpine + wget + unzip = 50m/64Mi req → 500m/256Mi lim
 - curl health-wait loop = 10m/16Mi req → 50m/32Mi lim
 
-See `/resource-sizing` for full sizing guidance.
+See `reference-resources.md` for all other sizing.
 
 ## OIDC/SSO
 

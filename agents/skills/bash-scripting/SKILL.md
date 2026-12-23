@@ -1,6 +1,6 @@
 ---
 name: bash-scripting
-description: "Use when writing or editing any bash/shell script (.sh, .bash, a shebang file) or a multi-line bash snippet meant to persist, and for Claude Code Bash-tool quirks (! prefix has no TTY for sudo, auto-classifier blocks combined write+chmod+lint, multi-line $var loops need a bash -c wrap). Enforces set -euo pipefail and quoting. Prefers installed brew tools over hand-rolled parsing. Gates commits on shellcheck + shfmt. Catches SC2015, unquoted globs, cd-and-cmd, ls|grep, /tmp/$$, missing trap cleanup, SIGPIPE under pipefail."
+description: "Use when writing or editing any bash/shell script (.sh, .bash, a shebang file) or a multi-line bash snippet meant to persist, and for Claude Code Bash-tool quirks (! prefix has no TTY for sudo, a newline blocks git commit, rg missing inside a script). Enforces set -euo pipefail. Prefers installed brew tools over hand-rolled parsing. Gates commits on shellcheck + shfmt. Catches SC2015, unquoted globs, cd-and-cmd, ls|grep, /tmp/$$, missing trap cleanup, SIGPIPE under pipefail."
 user-invocable: false
 ---
 
@@ -20,15 +20,6 @@ Relax only with explicit local override:
 - `set +e; ...; set -e` — bounded section needing failure passthrough
 - `set -u` only — if script intentionally relies on unset-var defaults (rare)
 
-## Quoting / structure
-
-- Always quote expansions: `"$var"`, `"${arr[@]}"`, `"$(cmd)"`, `"${var:-default}"`
-- `[[ ]]` not `[ ]` (regex, glob, no word-split surprises)
-- `$()` not backticks
-- `(( ))` for integer arithmetic
-- `mktemp` not `/tmp/$$` (predictable, race-prone)
-- Trap cleanup: `trap 'rm -rf "$TMP"' EXIT INT TERM`
-
 ## Anti-patterns (catch in review)
 
 | Bad | Why | Fix |
@@ -39,12 +30,13 @@ Relax only with explicit local override:
 | `cat X \| jq` | UUOC; also `cd && git` violates safe-bash allow | `jq '.' X` |
 | `cd dir && cmd` | breaks safe-bash allow patterns; hangs | `git -C dir cmd` or pass `--cwd`/`-C` |
 | `/tmp/$$` | predictable, race condition | `mktemp` |
+| a temp file or folder with no cleanup trap | it stays on disk after an error or a Ctrl-C, and it can hold a secret | `tmp=$(mktemp -d)`, then on the next line `trap 'rm -rf "$tmp"' EXIT`. In bash, the EXIT trap also runs when SIGINT or SIGTERM ends the script. Do not add `INT TERM` to that trap: the script can then carry on after the signal |
 | `wget X` no fallback | silent fail | `wget -qO- X \|\| { echo fail >&2; exit 1; }` |
 | `if [ $? -eq 0 ]` | brittle | `if cmd; then` directly |
 | `for f in $(ls)` | breaks on spaces/newlines | `for f in *.sh` or `find -print0 \| while IFS= read -r -d ''` |
 | `read line < file` no `-r` | mangles backslashes | `read -r line` always |
 | trap leak between iterations | cleanup runs once at EXIT | combine cleanup, set `trap '' EXIT` to disable when needed |
-| `sudo -n cmd` over SSH | non-interactive sudo fails → pam_faillock counter ticks toward lockout | Output command to user with `ssh -t`; never run via Bash tool. See `/homelab-node-fix` for the SSH+TTY pattern. |
+| `sudo -n cmd` over SSH | non-interactive sudo fails → pam_faillock counter ticks toward lockout | An agent never runs sudo over SSH. Give the user the `ssh -t` command to run in their own terminal, or a script for anything longer than one command. See `/homelab-node-fix` |
 | `kubectl … -o json \| jq '.items[]…'` as a safety check | `jq` exits 0 on empty input, so a failed read looks like "none" (the permissive answer) | shape-check first: `jq -e 'type == "object" and (.items \| type) == "array"'` (memory `gotchas.md` "`jq` exits 0 on EMPTY input"; `_shared/restart-workload.sh` `json_list_ok`) |
 | a predicate function relying on `set -e` | if `if`, `!`, or a non-final position in an `&&`/`\|\|` list tests a function's status, errexit is off for its whole body, so a read error falls through to "not blocked" | `if ! var="$(…)"; then return <blocked>; fi` on every call |
 | a helper that `exit`s, called as `var="$(helper)"` | `exit` ends only the substitution subshell, never the caller. If Bash ignores errexit for the caller, the caller carries on with whatever `var` captured | check the assignment's status: `if ! var="$(helper)"; then …; fi` |
@@ -72,8 +64,8 @@ Memory `gotcha_shell_test_harness` has all 13 traps and their incidents.
 
 ## Prefer brew-installed tools (check with `command -v`)
 
-In a script, search with `grep -E`, not `rg`: `rg` is a shell function here and is absent from a child script's PATH.
-If you need to choose a tool for JSON, YAML, CLI output, search, lint or format, read reference-tools.md. It also lists the tools that work only interactively.
+In a script, search with `grep -E`, not `rg`: `rg` is a Homebrew program, and a script that runs with a short PATH does not find it.
+If you need to choose a tool for JSON, YAML, CLI output, search, lint or format, read `~/.claude/reference/tools.md`. For the tools that you must not call in a script, and for traps in `yq`, `rg` and the macOS tools, read reference-tools.md.
 
 ## Pre-commit gate (run BOTH, both must exit 0)
 
@@ -91,13 +83,11 @@ If you write a script, read reference-bashtool-quirks.md § "What each section h
 
 | Symptom | Section (`reference-bashtool-quirks.md` §) |
 |---|---|
-| Multi-line `for f in glob` loop leaves `$f` un-expanded (`sed: $f: No such file`) | §1 Multi-line loop `$var` un-expansion → wrap in `bash -c '...'` |
-| `! ssh -t ... sudo ...` → "a terminal is required" (no TTY) | §2 `!` prefix has NO TTY → run in own terminal or `op read` inject |
-| Single Bash call with Write+chmod+lint blocked ("Self-Modification") | §3 Auto-classifier → split into Write / shellcheck / chmod calls |
+| `! ssh -t ... sudo ...` → "a terminal is required" (no TTY) | §2 `!` prefix has NO TTY → the user runs it in their own terminal |
 | `$()` captures empty / `set -e` silent kill on `cmd \| head -N` (SIGPIPE) | §4 `head -N` SIGPIPE under pipefail → use `awk 'NR<=N'` (redis-master.sh bug) |
 | `mapfile: command not found`, `declare: -A: invalid option` or `bad substitution` from a script | §5 macOS `/bin/bash` is bash 3.2 → `#!/usr/bin/env bash` |
 | `git commit` Bash call blocked on a newline / `cd`-then-commit two-liner | §6 `git-commit-style.sh` blocks newline → one physical line, `git -C` |
-| `rg: command not found` inside a `bash x.sh` script (yet `rg` works in direct Bash-tool calls) | §7 `rg` is a shell function → use `grep`/`grep -E` in scripts |
+| `rg: command not found` inside a script (yet `rg` works in direct Bash-tool calls) | §7 a short PATH does not hold `rg` → use `grep`/`grep -E` in scripts |
 | a test that sends SIGINT to its own process group interrupts the Bash-tool call | §8 start the target as its own group leader (`spawn(..., { detached: true })`), wait for its ready line, then signal that group |
 
 ## Loops / parallel
@@ -117,27 +107,7 @@ If you write a script, read reference-bashtool-quirks.md § "What each section h
 - `3` missing required resource (file, secret, cluster object)
 - `≥10` domain-specific failure
 
-## Heredocs
-
-- `<<EOF` (interpolated) vs `<<'EOF'` (literal — preferred for code/templates).
-- Use `<<-EOF` only with leading tabs (not spaces).
-
-## Logging
-
-```bash
-log() { printf '[%s] %s\n' "$(date -u +'%FT%TZ')" "$*" >&2; }
-log "starting reconcile"
-```
-- stderr for logs/diagnostics. stdout for data only (so piping works).
-
 ## Reference
 
 - ShellCheck wiki: `https://www.shellcheck.net/wiki/SC<NNNN>`
 - `man bash` POSIX vs bash extensions — bash extensions OK in `#!/usr/bin/env bash`, not in `#!/bin/sh`.
-
-## When NOT bash
-
-- >100 lines + state machines → Python/Go
-- Complex JSON shaping → `jc`+`jq` pipeline; if still hard, Python
-- Concurrent producers/consumers, retries with backoff, structured logging → Python/Go
-- Anything called as a long-running daemon → not bash

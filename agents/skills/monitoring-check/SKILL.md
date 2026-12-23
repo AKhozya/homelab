@@ -30,7 +30,7 @@ bash ~/.agents/skills/_shared/vmalert-state.sh            # --quiet for problems
 **Test the EXACT expr live before commit (audit script only checks metric/job existence, not that the expr FIRES right):** query it via `/api/v1/query` — healthy state → empty (no false-fire); prove the firing direction by running the `==0`/threshold against a sibling counter that is currently 0 (e.g. `controller_runtime_reconcile_errors_total{...}==0` returns `0`, so the filter matches when value is 0); confirm absent-series → empty (no double-fire with a broader `up==0` alert like ScrapeTargetDown). 2026-06-15 `072eeaac` `VMOperatorReconcileStalled` (operator up but reconcile loop stalled) shipped this way — see memory `gotcha_vmalert_flux_metrics`.
 
 Never put a raw threshold on a cumulative counter or gauge (`_total`, redis `slowlog_length`): once tripped it fires for ever. Alert on `increase(m[24h])` or `delta` instead.
-If you query vmalert or VMSingle by hand, read `reference-cases.md` § "Gotchas baked into the alert scripts" first (control characters, `ALERTS{}` lag, cumulative counters).
+If you query vmalert or VMSingle by hand, read `reference-cases.md` § "Traps that the alert scripts handle" first (control characters, `ALERTS{}` lag, cumulative counters).
 
 ## VictoriaMetrics Health
 ```bash
@@ -69,12 +69,8 @@ Watch for `vm_persistentqueue_bytes_pending` > 10MB + log lines `dial tcp4: look
 ~/.agents/skills/_shared/restart-workload.sh monitoring app.kubernetes.io/name=vmagent
 ```
 
-Not `rollout restart`: the bot's ServiceAccount lost workload `patch` on 2026-08-06 (RBAC cannot
-express "only the restartedAt annotation", so the grant meant rewriting the whole pod template).
-Not a bare `delete pod -l …` either — that deletes every replica at once and bypasses any PDB, and
-`rollout status` afterwards is not a gate, because deleting a pod does not bump the Deployment
-generation, so it reports the PREVIOUS rollout complete and returns 0 while the replacement is still
-pending.
+Not `rollout restart` (the bot may not patch workloads) and not a bare `delete pod -l …` (it
+deletes every replica at once). The header of `restart-workload.sh` gives the full reasons.
 Operators on a workstation can still use `rollout restart`.
 
 Key lesson: ~95% of "alert won't clear" after a fix = VMAgent stuck queue OR metric staleness window (cadence numbers + full probe list: `reference-cases.md` § "2026-05-16 UFW incident").
@@ -148,9 +144,4 @@ Any other service or port returns 403 for the bot. The operator's `kubectl exec 
 
 Before you judge a VMSingle memory, series, alert, Popeye or Kyverno number, read `reference-cases.md` § "Baselines".
 For Popeye, compare the trend between runs, not the absolute score.
-For series counts, compare numbers from the same gauge: the older baseline used a different one.
-
-## Tools Allowed
-- `Bash(kubectl *)`
-- `Bash(curl *)`
-- `Read`
+For series counts, compare numbers from the gauge that the baseline names.

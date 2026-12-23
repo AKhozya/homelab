@@ -14,27 +14,11 @@ Core law: **lean ≠ lossy** — keep every why/gotcha/repro/date/SHA. Almost al
 ## When to use / not
 
 - **Use**: periodic KB sweep; user says "cross-review memory/gotchas/skills", "dedup memory", "find stale gotchas", "do a KB hygiene pass".
-- **Not**: source-code/diff review (→ the `code-review` skill); a single known-file edit (just edit it).
+- **Not**: source-code/diff review (→ a code review; in Claude Code, the built-in `code-review` skill); a single known-file edit (just edit it).
 
 ## Where the memories are
 
-First find where this repo's memories are. Outside this section, the skill describes the file case.
-
-| If | Then |
-|---|---|
-| the memory folder of the repo exists (`{MEMORY_DIR}` in `prompts/axis-prompts.md`) and the session has no memory tools for this repo | follow the skill as written |
-| the session has memory tools (`mcp__memory__*`) for this repo | make the changes in the next table |
-| neither | run only axes 4 and 6. Put the run line that "Output" asks for in your reply, and tell the user that no memory was checked |
-
-| In the file case | With memory tools |
-|---|---|
-| the finder prompt for axes 1, 2, 3, 5, 7 and 8 is the preamble and the axis block | paste the "Memory tools" block from `prompts/axis-prompts.md` between them, and use its second Axis 1 block |
-| Phase 1.5 dedupes by `file:line` | dedupe by the memory's path and the quoted line |
-| you grep the memories for a retired name | give the names to the Axis 2 finder |
-| `index-integrity.sh` and the `MEMORY.md` size target | skip both: the server keeps the index |
-| edits and `lossless-verify.sh OLD NEW` | change a line with `memory_str_replace`, in the main session: a subagent may not have that tool. If you shorten a memory, first check that the target holds every fact you remove |
-| delete or merge a file, `chezmoi forget` | remove a memory only if the user asks. List it as a proposal |
-| chezmoi sync of the memory folder | none: only skill edits go through `/chezmoi-sync` |
+Find the repo's memory folder first (`{MEMORY_DIR}` in `prompts/axis-prompts.md`). If the folder does not exist, run only axes 4 and 6. Put the run line that "Output" asks for in your reply, and tell the user that no memory was checked.
 
 ## How to run
 
@@ -51,11 +35,19 @@ Axis 1's mechanical checks are scripted: run `scripts/index-integrity.sh <MEMORY
 | 3 | memory ↔ skills | `memory/*.md` vs skill `.md`/`.sh` |
 | 4 | skill `.sh` captain-obvious comments | `skills/**/*.sh` |
 | 5 | memory/gotchas ↔ **repo truth** | vs `docs/`, the repo's `AGENTS.md`, both `CLAUDE.md` (the global one with the `~/.codex/AGENTS.md` it imports, and `~/.claude/reference/` if it exists), `.claude/review-invariants.md` (repo authoritative; memory copy = drift-risk) |
-| 6 | skills ↔ CLAUDE.md (with `~/.codex/AGENTS.md` and `~/.claude/reference/` if it exists) + skill specs | operationalize = keep vs re-declare = dup; shipped+surpassed specs in the repo's plan dir (homelab `docs/plans/`) = archivable |
+| 6 | skills ↔ CLAUDE.md (with `~/.codex/AGENTS.md` and `~/.claude/reference/` if it exists) + skill specs | operationalize = keep vs re-declare = dup; shipped+surpassed specs in the repo's plan dir (homelab `docs/plans/`, which git ignores) = report them; the user decides whether to delete them |
 | 7 | gotchas ↔ skills | most operational memory, most echoed — don't skip (user-flagged axis) |
 | 8 | prose bloat + doesn't-belong | memory-corpus runs: per-file prose-density + RELOCATE (changelog restatements vs HISTORY, dead work, generic knowledge). Validated run 6 — expect most files OK; wins concentrate in session-journal project files |
 
-**Scoped runs are valid** — the ask sets the axis subset: memory-only sweep = axes 1/2/3/5/7/8 (run 6); skills-only = 3/4/6/7 (runs 3-4); MEMORY.md over its size target (soft 17.1KB / hard 24.4KB read limit) = the index-compaction recipe in `reference/authoring-guidance.md` (run 5), no fan-out needed. Also grep the corpus for anything RETIRED that month — retirement-not-propagated is the dominant rot class (run 6: one retired gate live-voiced in 6 files).
+**Choose the axes that match the request:**
+
+| If the user asks for | Run |
+|---|---|
+| memory only | axes 1, 2, 3, 5, 7 and 8 |
+| skills only | axes 3, 4, 6 and 7 |
+| a smaller `MEMORY.md`, or the index is over its size target (17.1KB; sessions read only the first 24.4KB) | no axis. Follow the index recipe in `reference/authoring-guidance.md`. Before you shorten any line, read `~/.claude/reference/memory-index.md` |
+
+In each of these runs, also search the notes for anything retired that month. Notes that still describe a retired thing as current are the most common fault: in run 6, six files did so for one retired gate.
 
 Axis 4's mechanical lint is scripted: run `scripts/lint-skill-scripts.sh [SKILLS_ROOT]`, whose checks `reference-scripts.md` lists. The Axis-4 agent then judges only comments that restate the code.
 
@@ -88,11 +80,11 @@ Never hardcode skill word counts: they drift. Run `scripts/skill-sizes.sh`.
 Before you run a script, read `reference-scripts.md` for its flags, exit codes and checks.
 If you edit `index-integrity.sh` or `lint-skill-scripts.sh`, run its test in `scripts/tests/`. If a subagent writes a file, run `scripts/tag-leak-sweep.sh` on it.
 
-All `set -euo pipefail`, `shellcheck`/`shfmt` clean. grep/sed/find, plus `jq` to read the skill lock — `rg` is a shell function in this env, absent from non-interactive script PATH.
+All `set -euo pipefail`, `shellcheck`/`shfmt` clean. grep/sed/find, plus `jq` to read the skill lock — `rg` is a Homebrew program, and a script that runs with a short PATH does not find it.
 
 ## Pointers
 
 - `prompts/axis-prompts.md` — the 8 read-only find-agent prompts (shared preamble + per-axis block; axis 8 overrides the preamble output contract).
-- `reference/authoring-guidance.md` — caveman-for-files, token-efficiency lens, KEEP-BOTH heuristics, verdict→action map, the traps.
+- `reference/authoring-guidance.md` — full sentences in instruction files, token-efficiency lens, KEEP-BOTH heuristics, verdict→action map, the traps.
 - `scripts/` — see § Scripts (index-integrity, skill-sizes, lossless-verify, tag-leak-sweep, lint-skill-scripts, tests/).
 - Memory `[[reference_kb_hygiene_review]]` — run history + spec origin (run 1: 2026-06-01).

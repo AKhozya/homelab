@@ -15,7 +15,7 @@ have. A fetch with an explicit refspec, such as the `git fetch origin main` that
 Measured 2026-08-08 (release 1.32.2): 6m20s wall, of which the image pull was 22.8s. The rest
 is `chezmoi-init` — hard-reset of the dotfiles checkout, `chezmoi apply`, then nine plugin
 marketplaces. `--timeout=240s` and even `300s` expired on a healthy deploy. The `kubectl rollout status`
-command in SKILL.md step 6 therefore waits 480s. The earlier "~90s" figure predates the plugin set. The Deployment sets `strategy: Recreate`, so the
+command in SKILL.md § 5 therefore waits 480s. The earlier "~90s" figure predates the plugin set. The Deployment sets `strategy: Recreate`, so the
 old pod is already gone and the gap is real downtime.
 
 ## Model and effort background

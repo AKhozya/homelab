@@ -63,6 +63,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: databases
+          podSelector:  # same list item as namespaceSelector: both must match
+            matchLabels:
+              cnpg.io/cluster: main-postgres
       ports:
         - protocol: TCP
           port: 5432  # PostgreSQL
@@ -88,6 +91,9 @@ egress:
       - namespaceSelector:
           matchLabels:
             kubernetes.io/metadata.name: databases
+        podSelector:  # same list item as namespaceSelector: both must match
+          matchLabels:
+            cnpg.io/cluster: main-postgres
     ports:
       - protocol: TCP
         port: 5432
@@ -158,7 +164,7 @@ spec:
   egress:
     - to:                                    # DNS — baseline excludes Jobs, so repeat it here
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-      ports: [{protocol: UDP, port: 53}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]   # TCP: answers too large for UDP
     - to:                                    # the one app it provisions, CONTAINER port
         - podSelector: {matchLabels: {app: <app>}}
       ports: [{protocol: TCP, port: <container-port>}]

@@ -23,13 +23,9 @@ The finder verdicts map to these fixes. Every action preserves substance (why/SH
 - **Shrink-to-pointer only after grepping the target.** Before replacing a memory copy with "see X", grep X and confirm it holds EVERY fact you're about to drop. A dropped fact may be memory-only (e.g. `prune_nas_file`/`prune_nas_dir` were NOT in BACKUP_STRATEGY.md) — if so, add it to the canonical doc first, then shrink.
 - **Cross-pointer both ways; trim only the redundant copy.** Add skill→memory and memory→skill links. Never trim a why or a SHA — only the restated mechanics.
 
-## caveman-for-files (principles yes, grammar no)
+## Full sentences in instruction files
 
-The chat-mode caveman compression does NOT transfer wholesale to instruction files.
-
-- **Caveman GRAMMAR — NO** for SKILL.md / CLAUDE.md / review-invariants / any control-flow file. Dropped articles + fragments create ambiguity, and ambiguity = re-derivation on every read × cluster blast radius. Global CLAUDE.md already states it: "Caveman governs chat, not files."
-- **Caveman PRINCIPLES — YES.** Anti-fluff, lean structure, tables over prose, no decorative emoji, keep substance. "Codify carefully" beats "caveman the files."
-- The real savings is **structural** (relocate detail, tables, cut restatement), not grammatical. Pure-recall notes (gotchas quick-refs) tolerate telegraphic phrasing; instruction/decision files do not.
+Write SKILL.md, CLAUDE.md, review-invariants and any other instruction or decision file in full sentences: a dropped word can make a rule ambiguous. Pure-recall notes, such as gotcha quick-refs, may be telegraphic.
 
 ## token-efficiency lens (these files load into context repeatedly)
 
@@ -55,11 +51,18 @@ The chat-mode caveman compression does NOT transfer wholesale to instruction fil
 ## MEMORY.md index compaction recipe (validated run 5, 2026-07-13: 20.7KB→16.8KB, Codex SHIP)
 
 The index is loaded every session — soft target ≤17.1KB, hard read-limit 24.4KB. When over:
+
+0. **Read `~/.claude/reference/memory-index.md` before you shorten any line, and follow it.** It says which standing orders may leave the index, and it has a fresh subagent check that none is lost. If that file is missing, keep every standing order on its line, with its conditions.
 1. **Per-line fact-coverage check BEFORE trimming**: for each line >450B, write the line to a temp file and run `lossless-verify.sh <line-file> <its-topic-file>` — mechanically proves every SHA/command/port/flag already lives in the topic file. Expect false LOSTs: the self-referencing filename (a file never names itself) and formatting variants (`:56634` vs "port 56634", `custom:true` vs `custom: true`) — grep variants before calling a fact index-only.
 2. A fact found NOWHERE → relocate to the topic file FIRST, then trim.
-3. Trim to a recall hook (~300B): title + date + status + searchable gotcha keywords. Drop narrative + SHAs (they live in the topic file). Never drop the one keyword you'd grep for during an incident.
-3a. **Count BYTES, not characters, and assert the cap inside the rewrite script.** `→`, `—`, `×`, `≠` and curly quotes are 3 bytes each in UTF-8, so a character-counted trim under-delivers — two passes on 2026-08-07 missed the target that way. Have the script `sys.exit()` when any rewritten line exceeds the cap: it then writes NOTHING and names the offenders (7 of 27 on that run), instead of silently landing over target. Pick the cap with headroom — a 300B cap landed 6 bytes under a 17,100B target, which the next entry breaks; 290B left 455B.
-4. Gate: `lossless-verify.sh OLD-index NEW-index <all-topic-files>` (union coverage) + prose-fact spot-greps + peer diff review.
+3. Shorten each line to about 290 bytes.
+   - Keep the title, the date, the status, and the words someone would search for during an incident.
+   - Keep every standing order that step 0 keeps on the line. If an order does not fit, let the line run long.
+   - Drop the story and the SHAs. The topic file has them.
+4. **Count bytes, not characters, and check the limit inside the script that rewrites the index.** `→`, `—`, `≠` and curly quotes take 3 bytes each in UTF-8, so a limit in characters leaves the file too big. That happened twice on 2026-08-07.
+   - If a rewritten line is over the limit, and it is not one that runs long for a standing order, the script calls `sys.exit()`, writes nothing and prints the line. On that run it printed 7 of 27 lines.
+   - Choose a limit that leaves room for the next entries. With 300 bytes per line, the file ended 6 bytes under the 17,100-byte target. With 290, it ended 455 bytes under.
+5. Gate: `lossless-verify.sh OLD-index NEW-index <all-topic-files>` (union coverage) + prose-fact spot-greps + peer diff review.
 Bonus finding class: the same fact pinned in index + topic file + repo with 3 DIFFERENT values (claude-telegram image 1.27.8/1.27.4/1.27.13) — version pins in memory ALWAYS drift; point at the authoritative repo file instead. It recurred on 2026-08-07 (index `1.32.0` vs repo `1.32.1`), so treat a version number in memory as a finding on sight.
 
 **A grep COUNT is not evidence. Two ways it lied on 2026-08-07:**

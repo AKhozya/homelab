@@ -25,7 +25,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
 
 3. **Research and Spike**
    - Read the relevant code and docs before choosing the implementation.
-   - Spike only load-bearing unknowns.
+   - Test every item that is not ✅ verified with a spike, as steps 1 and 2 of
+     [reference-plan.md](reference-plan.md) say.
    - Update the plan when research changes scope, risk, or file targets.
 
 4. **Pre-Implementation Review**
@@ -37,9 +38,10 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      with `scripts/reviewer-peer review`, in the form for your family
      that `reference-review-dispatch.md` gives. Pass no `--effort`: the wrapper
      uses the `effort` the picker prints.
+   - If the picker returns `self-review`, state that fallback.
    - If the picker cannot find a peer, the user waives review or the dispatch
      fails, follow the [fallback rules](reference-review-dispatch.md#what-the-exit-code-means).
-   - Load the `receiving-code-review` / `receive-review` skill when available.
+   - Load the `receiving-code-review` skill when available.
    - If a peer reviews the plan, follow [Receiving findings](#receiving-findings).
    - If two rounds in a row find the same class of defect, apply the
      root-cause rule in step 7.
@@ -87,7 +89,7 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      `--effort`.
    - If the picker cannot find a peer, the user waives review or the dispatch
      fails, follow the [fallback rules](reference-review-dispatch.md#what-the-exit-code-means).
-   - Process findings through `receiving-code-review` / `receive-review`.
+   - Process findings through `receiving-code-review`.
    - If a peer reviews the code, follow [Receiving findings](#receiving-findings).
    - A finding in this round and a finding in the last round are the same class
      of defect if one underlying cause explains both. If you accept the findings
@@ -131,19 +133,3 @@ in `~/.codex/AGENTS.md` says which disputes go to the council and when. To run
 it, follow [The council](reference-round-table.md#the-council). If the table
 calls for another review, send the peer each open dispute with its evidence
 and each unverified finding with the evidence still needed.
-
-## Agent-Neutral Reading
-
-Older skills may say `Claude`, `Claude Code`, or `Codex` even when the current
-agent is different. Treat those as adapter names unless the instruction depends
-on a specific CLI, backend, transcript source, auth path, or file location.
-
-For peer review, independence matters. Resolve it with
-`scripts/reviewer-peer`; use the returned `effort` value. If it returns
-`self-review`, state that fallback.
-
-## No-Drift Rule
-
-Put reusable workflows in shared skills, preferably `~/.agents/skills`. Do not
-maintain separate Claude and Codex copies. If duplication is unavoidable, mark
-one source of truth and add a mechanical drift check.
