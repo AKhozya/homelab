@@ -36,6 +36,10 @@
 # Only exits 0, 1 and 8 mean this run moved the branch or wrote the shared
 # index. A pre-commit hook that fails can still have changed working-tree files.
 #
+# After a push to master on GitHub, the script also prints a line if the CI run of the
+# previous tip did not succeed or the script could not read its result. The line does not
+# change the exit status.
+#
 # The script builds the commit from a private index, so other sessions' staged
 # and unstaged changes stay out of it, and it moves the branch only with a
 # compare-and-swap. It runs .githooks/pre-commit through `git hook run`; other
@@ -329,6 +333,39 @@ list() {
   done
 }
 
+# This reads the run of the previous tip, because waiting for this push's own run would hold up
+# every sync. Nothing here changes the exit status, because the push has already succeeded.
+ci_report() {
+  local old=$1 url slug say_ci run status result link
+  # A push starts validate.yaml on master only.
+  [ "$branch" = master ] || return 0
+  g cat-file -e "$old:.github/workflows/validate.yaml" 2>/dev/null || return 0
+  url=$(g remote get-url --push "$remote" 2>/dev/null) || return 0
+  case $url in
+  https://github.com/?* | ssh://git@github.com/?* | git@github.com:?*) slug=${url#*github.com?} ;;
+  *) return 0 ;;
+  esac
+  slug=${slug%.git}
+  say_ci="commit-push: CI before this push ($(g rev-parse --short "$old")):"
+  if ! command -v gh >/dev/null || ! command -v timeout >/dev/null; then
+    printf '%s not read, because gh or timeout is missing\n' "$say_ci"
+    return 0
+  fi
+  run=$(GH_PROMPT_DISABLED=1 timeout -k 5 15 gh run list -R "$slug" --workflow validate.yaml \
+    --branch master --commit "$old" --limit 1 --json status,conclusion,url \
+    --jq '.[] | [.status, .conclusion, .url] | join(" ")' </dev/null 2>/dev/null) || {
+      printf '%s not read, because gh failed or did not answer in 15 seconds\n' "$say_ci"
+      return 0
+    }
+  read -r status result link <<<"$run"
+  case "$status $result" in
+  " ") printf '%s GitHub has no run for it\n' "$say_ci" ;;
+  "completed success") ;;
+  "completed "*) printf '%s %s %s\n' "$say_ci" "$result" "$link" ;;
+  *) printf '%s not finished yet\n' "$say_ci" ;;
+  esac
+}
+
 push_out=$tmp/push.out
 rc=0
 # A plain push accepts any fast-forward, so a remote rewound to an older commit would get
@@ -350,6 +387,7 @@ case $flag in
 " ")
   printf 'commit-push: pushed %s to %s %s:\n' "$summary" "$remote" "$branch"
   g log --format='%H %h %s' "$summary" | list
+  if old=$(g rev-parse -q --verify "${summary%%..*}^{commit}"); then ci_report "$old" || true; fi
   ;;
 "*")
   printf 'commit-push: created %s on %s at %s\n' "$branch" "$remote" "$oid"

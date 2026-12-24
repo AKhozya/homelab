@@ -89,7 +89,7 @@ Run each line as its own command and read its exit status. Then follow § "Skill
 | 2 | usage error, or `HEAD` is not on a branch | fix the call |
 | 3 | a file is refused or matches nothing, or the change reaches a path you did not name (a file that became a folder) | fix the list of files |
 | 4 | nothing to commit in the named files | check the list of files |
-| 5 | a git step failed, or the pre-commit hook failed or is missing, or the commit failed | if the last line says `the unsigned retry failed too`, show the operator the whole output and wait. Otherwise read the last line and fix the cause |
+| 5 | a git step failed, or the pre-commit hook failed or is missing, or the commit failed | if the last line says `the unsigned retry failed too`, show the operator the whole output and wait. Otherwise read the last line and fix the cause. If it says that the pre-commit hook failed, the lines above it give the cause |
 | 6 | another session moved or switched the branch, or has a merge, cherry-pick, revert or rebase in progress; or HEAD does not name the `--expect-branch` branch; or the branch is not at the `--expect-tip` commit | wait until that session is done. If you passed `--expect-branch`, read the branch again, and run the script again only if HEAD names the branch you mean to commit to. If you passed `--expect-tip`, fetch again, and run the script again only if the local and upstream tips match, passing that tip. Otherwise run it again after the wait |
 | 8 | committed and pushed, but the shared index entry of a named file was left as it was | show the operator the lines that name each file, and wait before you stage anything |
 
@@ -102,10 +102,31 @@ After exits 2 to 6, this run has not moved the branch or written the shared inde
 | `pushed <old>..<new>` and a list | the list is what the push sent |
 | `created <branch>` and a list | the push created the branch. The list is an estimate from the local remote-tracking refs |
 | `the push sent no commits` | the remote already had the commit |
+| `CI before this push (<commit>): …` | follow § "CI" |
 
 | Case | Observed |
 | --- | --- |
 | 2026-12-07 push, range `7fe940d..6a3ebd4` | `6a3ebd4` was this session's; `c790df0` was another session's memory commit |
+
+### CI
+
+The `validate` workflow checks each push to `master`:
+
+- a secret scan
+- shellcheck and shfmt
+- the skill links
+- the fast test suites, if the push changes a file outside `docs/` and `dot_claude/private_projects/`, or the run before it did not succeed
+
+After a push, `commit-push.sh` reads the run of the commit that `master` was at before. If that run succeeded, the script prints nothing.
+
+| `CI before this push (<commit>):` | Then |
+| --- | --- |
+| `failure <link>`, or another result with a link | first wait for this push's own run: another session may have fixed the cause already. If this push's run fails too, run `gh run view -R AKhozya/dotfiles <id>` and read the annotations. If they say that GitHub did not start the job (a failed payment or a spending limit), tell the operator that nothing checks `master`. Otherwise fix the cause, or tell the operator |
+| `GitHub has no run for it` | tell the operator: nothing checked that commit |
+| `not finished yet` | go on |
+| `not read, because …` | go on. If the reason is a missing tool, tell the operator |
+
+Find this push's run with `gh run list -R AKhozya/dotfiles --workflow validate.yaml --branch master --commit <full commit id> --limit 1`. GitHub needs a few seconds to create the run. If the list is empty, repeat the lookup for up to one minute. If it stays empty, tell the operator that GitHub lists no run for this push. Otherwise wait for the run with `gh run watch -R AKhozya/dotfiles <id> --exit-status`.
 
 **If the push must carry only your commit**, pass `--expect-tip <commit>`, where `<commit>` is the upstream tip you fetched and found equal to the local tip:
 
@@ -138,6 +159,8 @@ Read the name with `git symbolic-ref -q HEAD` and remove `refs/heads/`. `git sym
 - **Plugin marketplace timestamps**: `.claude/plugins/known_marketplaces.json` `lastUpdated` drifts every session. Skip unless plugins changed.
 - **`.chezmoiignore` linux-side**: excludes mac-only files (Library, Brewfile, ghostty, starship.toml, .ssh, source-code, macos-defaults.sh) — don't track those for linux nodes.
 - **Secret leak**: `.githooks/pre-commit` scans the staged changes with gitleaks and refuses the commit if it finds what looks like a secret. Take the secret out. If it is not a secret, add a `gitleaks:allow` comment to the line, or an allowlist entry to `.gitleaks.toml`.
+- **`.githooks/pre-commit` also runs shellcheck and shfmt** on each script that the commit adds or changes, through `.githooks/lint-shell.sh`, which CI runs too. A finding refuses the commit, and so does a missing linter.
+- **CI installs the latest shellcheck, shfmt and gitleaks from Homebrew.** If CI reports a finding that the Mac does not, run `brew upgrade <tool>`.
 - **A new skill needs a homelab publish decision.** homelab's `scripts/sync-agents.sh` stops on a skill folder that neither homelab's `agents/sync/allowlist.txt` nor `~/.config/sync-agents/denylist.txt` names. If you add a skill folder under `~/.agents/skills`, ask the user which list it goes in. homelab is public, so read the skill before you add it to the allow list.
 - **A deleted skill file stays on Linux machines** unless a line of `.chezmoiremove` covers it. `commit-push.sh` runs `skill-removal-hint.sh`, which suggests Linux block lines for the operator. It never edits the block and never stops the push. Follow § "Skill-removal hint".
 - **A deleted memory file stays on Linux machines too**, the Telegram bot included. Follow § "Deleted memory files".
@@ -201,22 +224,18 @@ Any NEW or substantively CHANGED script/skill logic (`.sh`, `.py`, hook, SKILL.m
 1. **Lint matrix** — every touched file type, all must pass:
    | Type | Gate |
    |---|---|
-   | `.sh`, `.bash`, or a file with no dot in its name whose shebang runs bash (CI's rule) | `shellcheck` and the CI version of shfmt (below) |
+   | `.sh`, `.bash`, or a file with no dot in its name whose shebang runs bash (CI's rule) | `shellcheck` and shfmt (below) |
    | `.py` | `uv run --with ruff ruff check` |
    | YAML | `yamllint` (K8s YAML → `/homelab-yaml-validate`) |
    | JSON | `jq empty <file>` |
    | TOML | `taplo check` |
    | `.js`/`.ts` | `node --check` / `bunx tsc --noEmit` if tsconfig present |
 
-   From the root of the dotfiles source tree you are syncing, read the formatter tag with `tag=$(yq -er '.env.SHFMT_VERSION' .github/workflows/validate.yaml)`. Compare it with `shfmt --version` after removing a leading `v` from each. Use the first row that applies.
-
-   | If | Then |
-   | --- | --- |
-   | The tag lookup fails | Report the error and stop before committing. |
-   | The versions match | Run `shfmt -i 2 -d "$file"` on each touched shell file. |
-   | shfmt is missing or the versions differ | Run `go run "mvdan.cc/sh/v3/cmd/shfmt@v${tag#v}" -i 2 -d "$file"`. Go may need network access. |
+   Run `shfmt -i 2 -d "$file"` on each touched shell file. The Mac and CI both take the latest shellcheck and shfmt from Homebrew.
 
    If the formatter reports a diff, apply it with the same formatter using `-w`, then rerun `-d`. If it reports an error, stop before committing and report the error.
+
+   If you change a script or a test, run `bash tests/run-fast.sh` in the source tree before the push. CI runs the same command. The script leaves out the suites in its `SLOW` list. If one of those covers your change, run it by name: `bash tests/run-fast.sh <suite>`.
 
 2. **Peer static review** — resolve the opposite-family reviewer with `peer-reviewed-implementation/scripts/reviewer-peer`, and take the action `peer-reviewed-implementation` (step 7) gives for its return value, `self-review` included. The review is file-reads only. Report the result of each check that ran (lint matrix, tests), and name each check you skipped. Ask for a verdict in one message. Include intent + tested behaviors in the prompt.
 3. First follow the round table in `~/.codex/AGENTS.md` (heading "Round table"): cover the unchecked areas, then read the round outcome. That heading also says how to count a finding you dispute and when to call the council. If the round table calls for fixes, verify each finding against the code. If a finding is unclear, ask about it before you fix anything. If a finding is incorrect or asks for an unnecessary change, record why you dispute it. Fix the rest in severity order and re-test each fix. If the round table calls for another round, re-review the change since the last round, with each open finding, its disposition and the current text of the lines it cites.

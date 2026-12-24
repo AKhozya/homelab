@@ -71,8 +71,10 @@ If you need to choose a tool for JSON, YAML, CLI output, search, lint or format,
 
 ```bash
 shellcheck script.sh
-shfmt -d script.sh    # diff against canonical; -w to fix
+shfmt -i 2 -d script.sh    # -w instead of -d fixes the file
 ```
+
+**Without `-i`, shfmt expects tabs**, so `shfmt -d` passes a script with tabs that a repo with spaces refuses. Use the width the repo uses: dotfiles, skills included, uses `-i 2`. If the repo's scripts use tabs, leave `-i` out.
 
 SC info-level rules are NOT cosmetic. SC2015 in particular is a real bug.
 
