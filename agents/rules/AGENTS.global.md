@@ -100,6 +100,18 @@ These rules apply to every change, however small. Most concern code; the rules o
 - **A check must fail if its setup failed.** If a check reads what a setup step makes, first check that the step ran and succeeded. A stub that never ran leaves the same empty log as a clean run. A failed `sort` can leave the same empty output as no difference. Either way the check passes for the wrong reason.
 - **A grep hit does not prove which section it sits in.** Attribute the hit before you state it: `~/.agents/skills/_shared/md-sections.sh find <file> <needle>` prints each line that holds the needle, with the heading of its section.
 - **Inspect what a subagent wrote.** Its own self-check does not count. A check that searches only for the expected text can pass while the file ends in stray text, such as tool-call closing tags. Read the end of the file (`tail`) and search for stray tags before you trust or commit it.
+- **Put the proofs where the user reviews the change.** Proofs are:
+  - the command and the result of each check you ran, and the commit that holds exactly the code it tested, if there is one;
+  - if a user can see the change, a picture or output from before and after;
+  - what you did not check.
+
+  Before you publish or post a proof, look in it for credentials and private data. If you find any, remove it and look again. If you cannot make the proof safe, leave it out and tell the user. Then take the first row that fits:
+
+  | If | Then |
+  | --- | --- |
+  | you run as Percy, the user's Slack bot | follow `box/CLAUDE.md` in Percy's repo. Post the proofs in the Slack thread. If there is a PR, post them there too |
+  | the change has a GitHub PR | follow the `pr-artifacts` skill (`~/.agents/skills/pr-artifacts/SKILL.md`) |
+  | anything else | give them in your reply. If you open a PR for the change later, publish them there too |
 
 ## Shell
 

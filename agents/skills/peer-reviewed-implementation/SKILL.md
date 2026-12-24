@@ -55,6 +55,9 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
    - Run focused checks first.
    - Broaden checks only when the change touches shared behavior or release
      surfaces.
+   - Save the proofs during verification. "Put the proofs where the user reviews
+     the change" under "Verification" in `~/.codex/AGENTS.md` lists them. Step 8
+     publishes them.
    - Follow the mutation-testing rule in "Verification" in `~/.codex/AGENTS.md`
      for new or changed tests and existing tests used to verify this change.
    - If the change touches a CI gate, run the gate's own step body once per
@@ -128,6 +131,10 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      | OK to merge | everything else |
 
      If a later push changes the answer, update the section.
+   - Publish the proofs from step 6, with or without a pull request. "Put the
+     proofs where the user reviews the change" in `~/.codex/AGENTS.md` says
+     where. If something that a check covers has changed since the check ran,
+     run it again before you publish its result.
 
 ## Receiving findings
 

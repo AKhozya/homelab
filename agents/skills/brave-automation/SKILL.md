@@ -1,6 +1,6 @@
 ---
 name: brave-automation
-description: Use for GitHub PR attachments, or when browser automation is needed (claude-in-chrome / mcp__claude-in-chrome__* tools, driving a web UI, authed admin pages) or when the extension reports "Browser extension is not connected" — this machine's automation browser is Brave, not Chrome.
+description: Use to attach a file to a GitHub PR if it is neither a picture nor a video (a ZIP, for example), or when browser automation is needed (claude-in-chrome / mcp__claude-in-chrome__* tools, driving a web UI, authed admin pages) or when the extension reports "Browser extension is not connected" — this machine's automation browser is Brave, not Chrome.
 ---
 
 # Brave Browser Automation
@@ -36,6 +36,12 @@ open -a "Brave Browser" && sleep 5
 Retry `tabs_context_mcp` once. Still dead → stop and report (extension genuinely broken); no restart loop.
 
 ## Attach a file to a GitHub PR
+
+| File | Way |
+| --- | --- |
+| picture or video | the `pr-artifacts` skill, step 2 (inspect) and step 3 (`gh pr edit --attach`) |
+| Markdown report or HTML page | the `pr-artifacts` skill |
+| anything else, such as a ZIP | the browser, as below |
 
 If the user asks for an attachment, check the destination repository and its audience. Inspect the selected file for credentials or personal data outside the request. If the file contains raw logs, scan them. If the audience or contents fall outside the request, ask the user before uploading. Open the requested PR in Brave and attach the file in the comment composer. If the extension cannot operate the file chooser or is unavailable, use the native Mac file picker through Computer Use if that tool is available and permitted for the task. Leave the attached file out of Git.
 
