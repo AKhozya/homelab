@@ -142,6 +142,11 @@ H_ORC_WRAP='ORCHESTRATOR_AUTH_USER=orchestrator; ORCHESTRATOR_AUTH_PASSWORD=$(<"
 H_CURL_WRAP='p=$(<"/etc/orchestrator/orchestrator-users-secret/orchestrator") || exit 1; exec curl -s --fail -w "\n%{http_code}" -u "orchestrator:$p" "http://127.0.0.1:3000$1"'
 # shellcheck disable=SC2089 # the quotes belong to the SQL text
 H_STATE_SQL="SELECT @@read_only, @@super_read_only, IFNULL((SELECT IF(HOST = '', '?', HOST) FROM performance_schema.replication_connection_configuration WHERE CHANNEL_NAME = ''), '-'), IFNULL((SELECT SERVICE_STATE FROM performance_schema.replication_connection_status WHERE CHANNEL_NAME = ''), '-'), IFNULL((SELECT SERVICE_STATE FROM performance_schema.replication_applier_status WHERE CHANNEL_NAME = ''), '-'), IFNULL(NULLIF(REPLACE(@@gtid_executed, CHAR(10), ''), ''), '-'), (SELECT COUNT(*) FROM performance_schema.replication_connection_configuration WHERE CHANNEL_NAME <> ''), IFNULL(NULLIF(REPLACE((SELECT LAST_ERROR_MESSAGE FROM performance_schema.replication_connection_status WHERE CHANNEL_NAME = ''), CHAR(9), ' '), ''), '-')"
+# The lost-transactions query around the old primary's GTID set.
+# shellcheck disable=SC2089 # the quotes belong to the SQL text
+H_LOST_SQL_A="SELECT IFNULL(NULLIF(REPLACE(GTID_SUBTRACT('"
+# shellcheck disable=SC2089
+H_LOST_SQL_B="', @@gtid_executed), CHAR(10), ''), ''), '-')"
 # Every read a snapshot or a move may make, quoted as the stub kubectl logs it in kubectl.argv,
 # with the pod number replaced by N.
 # The harness's own copy of the script's replication query, so a change to either fails.
@@ -164,6 +169,8 @@ qline() {
     /etc/haproxy/mysql/haproxy.cfg
   qline -n databases exec main-mysql-mysql-N -c mysql -- bash -c "$H_IN_POD" in-pod /etc/mysql/mysql-users-secret/root \
     -uroot -N -B -e "$H_STATE_SQL"
+  qline -n databases exec main-mysql-mysql-N -c mysql -- bash -c "$H_IN_POD" in-pod /etc/mysql/mysql-users-secret/root \
+    -uroot -N -B -e "${H_LOST_SQL_A}GTIDS$H_LOST_SQL_B"
   qline -n databases get endpointslices -l kubernetes.io/service-name=main-mysql-mysql-primary -o json
   qline -n databases get clusters.postgresql.cnpg.io main-postgres -o json
   qline -n databases exec main-postgres-N -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -F '|' -c "$STUB_PG_SQL"
@@ -194,9 +201,11 @@ fi
 STUB_REAL_PERL=$REAL_PERL
 STUB_REAL_SLEEP="$(command -v sleep)"
 STUB_STATE_SQL=$H_STATE_SQL
+STUB_LOST_SQL_A=$H_LOST_SQL_A
+STUB_LOST_SQL_B=$H_LOST_SQL_B
 # shellcheck disable=SC2090 # the fake mysql compares the exported text, quotes included
 export PATH="$STUBS:$ROOT/bin:$PATH" KUBECONFIG=/nonexistent STUB_REAL_TIMEOUT STUB_REAL_PERL STUB_REAL_SLEEP \
-  STUB_STATE_SQL STUB_PG_SQL
+  STUB_STATE_SQL STUB_LOST_SQL_A STUB_LOST_SQL_B STUB_PG_SQL
 for c in kubectl flock timeout id systemctl; do
   if [[ "$(command -v "$c")" != "$STUBS/$c" ]]; then
     echo "stub $c is not first on PATH; refusing to run" >&2
@@ -278,7 +287,8 @@ new_env() {
 }
 
 # stage_move forward|back: the takeover's reply, and the stub answers after the takeover ("taken")
-# and after each HAProxy delete ("del1", "del2"), for a move from main-mysql-mysql-0 to
+# and after each HAProxy delete ("del1", "del2"), the reply to the downtime of the old primary, and
+# the new primary's answer that it lacks no transaction (the old one has no answer), for a move from main-mysql-mysql-0 to
 # main-mysql-mysql-1 (forward) or back. "taken": orchestrator names the new master, the SQL rows
 # swap roles and the primary Service lists the new master; the pods and HAProxy lists stay as they
 # were. After each delete, that HAProxy pod has a new UID and its list names the old master. A key
@@ -290,6 +300,10 @@ stage_move() {
     new_w=0 old_w=1 pods=pods-back ref=''
   fi
   sed "s/^main-mysql-mysql-1\./main-mysql-mysql-$new_w./" "$FIX/takeover-reply.txt" >"$T/k/orc-takeover.out"
+  # The real client answers begin-downtime and the takeover in the same form, host:port.
+  sed "s/^main-mysql-mysql-1\./main-mysql-mysql-$old_w./" "$FIX/takeover-reply.txt" >"$T/k/orc-downtime.out"
+  rm -f "$T/k"/lost?.out
+  printf -- '-\n' >"$T/k/lost$new_w.out"
   rm -rf "$T/k/taken" "$T/k/del1" "$T/k/del2"
   for s in taken del1 del2; do
     mkdir "$T/k/$s"
@@ -392,7 +406,8 @@ use_refreshed() {
 snapshots() { count '^kubectl get nodes -o json$' "$STUB_LOG"; }
 # fs_state: the names and checksums of the markers and the results files.
 fs_state() { find "$MARK" "$T/log/results" -mindepth 1 -print -type f -exec cksum {} + 2>/dev/null | sort; }
-# changes: kubectl calls that are not exactly an allowed read, a takeover tried inside a pod, and
+# changes: kubectl calls that are neither exactly an allowed read nor the downtime of the old
+# primary, which expires by itself and which downtime_calls counts; a takeover tried inside a pod, and
 # 1 more if the last run_sw changed a marker or a results file. A move's takeover counts twice,
 # once as a kubectl call and once inside the pod, so a full move counts 5: the takeover twice,
 # two deletes, and the results file. takeover_calls and delete_calls count each kind exactly.
@@ -400,7 +415,9 @@ changes() {
   local n=0
   if [[ -f $T/k/kubectl.argv ]]; then
     n=$(sed -E -e 's/^(-n databases exec main-mysql-(orc|mysql|haproxy))-[0-9]+ /\1-N /' \
-      -e 's/^(-n databases exec main-postgres)-[0-9]+ /\1-N /' "$T/k/kubectl.argv" |
+      -e 's/^(-n databases exec main-postgres)-[0-9]+ /\1-N /' \
+      -e "s/(GTID_SUBTRACT\\\\\(\\\\')[^']*(\\\\')/\1GTIDS\2/" "$T/k/kubectl.argv" |
+      grep -v ' orc -c begin-downtime -i ' |
       grep -cvxF -f "$READS_ALLOW")
   fi
   n=$((n + $(count 'takeover' "$T/k/pod-argv")))
@@ -409,6 +426,7 @@ changes() {
 }
 # takeover_calls, delete_calls: kubectl calls that run a takeover, or delete a pod.
 takeover_calls() { count 'graceful-master-takeover-auto' "$T/k/kubectl.argv"; }
+downtime_calls() { count ' -c begin-downtime ' "$T/k/kubectl.argv"; }
 # count_pre PATTERN: stub log lines before the takeover that match the extended regex; the reads
 # of steps 5.8-5.10 come after it.
 count_pre() {
@@ -427,19 +445,19 @@ expect_moved() {
   chk "$1: from= and to=" "$from $to" "$(field from) $(field to)"
   chk "$1: 5 changes (the takeover twice, two deletes, the results file)" 5 "$(changes)"
   chk "$1: no Postgres read during the move" "0 0" "$(pg_cluster_reads) $(pg_execs)"
-  chk "$1: one takeover call, two deletes" "1 2" "$(takeover_calls) $(delete_calls)"
+  chk "$1: one downtime call, one takeover call, two deletes" "1 1 2" "$(downtime_calls) $(takeover_calls) $(delete_calls)"
   chk_true "$1: the results file holds the stdout bytes" cmp -s "$T/out" "$(results_file)"
   chk_true "$1: no stop marker of this run" test ! -e "$MARK/$NM_RUN_ID"
   chk "$1: metric 0" 0 "$(metric active)"
 }
 # expect_post_stop NAME STEP FROM TO TAKEOVERS DELETES: exit 20 postcondition at STEP; the marker
-# kept with the bytes it had at the takeover (STUB_TRACE must be on); no moved line; metric 1.
+# kept with the bytes it had at the downtime call (STUB_TRACE must be on); no moved line; metric 1.
 expect_post_stop() {
   expect_result "$1" 20 stop postcondition
   chk "$1: step, from= and to=" "$2 $3 $4" "$(field step) $(field from) $(field to)"
   chk "$1: takeover and delete calls" "$5 $6" "$(takeover_calls) $(delete_calls)"
   chk_true "$1: the marker is kept" test -f "$MARK/$NM_RUN_ID"
-  chk "$1: the marker is unchanged since the takeover" "$(marker_sum_at_takeover)" "$(marker_sum)"
+  chk "$1: the marker is unchanged since the downtime call" "$(marker_sum_at_downtime)" "$(marker_sum)"
   chk "$1: no moved line in the results file" 0 "$(count '^result=moved ' "$(results_file)")"
   chk "$1: metric 1" 1 "$(metric active)"
   chk_true "$1: the log names the stop at $2" grep -q " step=$2 decision=stop reason=\"postcondition: " "$T/log/runs/$NM_RUN_ID.log"
@@ -468,8 +486,8 @@ trace_events() {
     /^kubectl .*graceful-master-takeover-auto/ { printf "T[%s] ", st; next }
     /^kubectl delete / { printf "D[%s] ", st; next }' "$STUB_LOG" | sed 's/ $//'
 }
-marker_sum_at_takeover() {
-  awk '/^fs / { s = $3; sub(/^sum=/, "", s); next } /^kubectl .*graceful-master-takeover-auto/ { print s; exit }' "$STUB_LOG"
+marker_sum_at_downtime() {
+  awk '/^fs / { s = $3; sub(/^sum=/, "", s); next } /^kubectl .* -c begin-downtime / { print s; exit }' "$STUB_LOG"
 }
 # stage_post STAGE KEY SH: in STAGE, KEY answers as by default and then runs SH.
 stage_post() {
@@ -4049,6 +4067,228 @@ t_move_back() {
     "$(tr '\n' '|' <"$T/k/deletes.log" 2>/dev/null)"
 }
 
+# gtid_fx N SET STAGE...: the caller names the stages, so a set can grow between two polls.
+gtid_fx() {
+  local f
+  for f in "${@:3}"; do
+    f="$T/k/$f/sql$1.out"
+    awk -F '\t' -v OFS='\t' -v g="$2" '{ $6 = g; print }' "$f" >"$T/k/gtid.tmp" && mv "$T/k/gtid.tmp" "$f"
+  done
+}
+GTID_A=aab958e1-dacd-11f0-8e57-269c53001087:1-47040120:mysqlsh:1-4
+GTID_OLDER=aab958e1-dacd-11f0-8e57-269c53001087:1-47040119:mysqlsh:1-4
+GTID_B=aab958e1-dacd-11f0-8e57-269c53001087:1-47040120,9347c6d8-dacd-11f0-8104-c213a6123a07:1-9
+# argv_line TEXT: the line numbers in kubectl.argv of the calls that hold TEXT.
+argv_line() { grep -nF -- "$1" "$T/k/kubectl.argv" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $//'; }
+
+# The move downtimes the old primary directly before the takeover, and compares the old primary's
+# GTID set in the new one after every other state read. The two servers hold different sets, so a
+# swapped set or pod fails. The old primary gains a transaction after the last HAProxy delete, so
+# the test catches code that reuses an earlier set.
+t_move_downtime_and_compare() {
+  local dir name old new w o at last
+  for dir in forward back; do
+    name="move_downtime_and_compare: $dir"
+    move_env
+    old=0 new=1 w=$W o=1
+    if [[ $dir == back ]]; then
+      use_refreshed ""
+      stage_move back
+      old=1 new=0 w=worker-node o=0
+    fi
+    gtid_fx $old "$GTID_OLDER" taken del1
+    gtid_fx $old "$GTID_A" del2
+    gtid_fx $new "$GTID_B" taken del1 del2
+    run_sw mysql-move "$w"
+    expect_moved "$name" main-mysql-mysql-$old main-mysql-mysql-$new
+    chk "$name: the downtime of the old primary, through the takeover's orc pod" \
+      "$(qline -n databases exec main-mysql-orc-$o -c orchestrator -- bash -c "$H_ORC_WRAP" orc -c begin-downtime \
+        -i main-mysql-mysql-$old.main-mysql-mysql.databases:3306 -o db-switchover -r graceful-switchover -u 240s)" \
+      "$(grep -F ' -c begin-downtime ' "$T/k/kubectl.argv")"
+    at=$(argv_line ' -c begin-downtime ')
+    chk "$name: the takeover is the next call" "$((at + 1))" "$(argv_line ' -c graceful-master-takeover-auto ')"
+    chk "$name: the new primary compares the old primary's set" \
+      "$(qline -n databases exec main-mysql-mysql-$new -c mysql -- bash -c "$H_IN_POD" in-pod \
+        /etc/mysql/mysql-users-secret/root -uroot -N -B -e "$H_LOST_SQL_A$GTID_A$H_LOST_SQL_B")" \
+      "$(grep -F GTID_SUBTRACT "$T/k/kubectl.argv")"
+    last=$(argv_line 'SELECT\ @@read_only')
+    chk_true "$name: the comparison comes after the last state read" test "$(argv_line GTID_SUBTRACT)" -gt "${last##* }"
+    chk_true "$name: the log says that postcondition 7 holds" \
+      grep -q "step=final-check note=\"postcondition 7 holds: main-mysql-mysql-$new has every transaction of main-mysql-mysql-$old\"" "$T/log/runs/run-A.log"
+  done
+  move_env
+  export DBSW_TAKEOVER_WAIT=100
+  run_sw mysql-move "$W"
+  expect_moved "move_downtime_and_compare: a longer takeover bound"
+  chk "move_downtime_and_compare: the downtime outlasts a longer takeover bound" 1 "$(count ' -u 280s $' "$T/k/kubectl.argv")"
+}
+
+# If orchestrator does not confirm the downtime, the takeover does not start, and the one request
+# is not repeated.
+t_downtime_fails() {
+  local name body bound at
+  while IFS='|' read -r name body; do
+    move_env
+    trace_on
+    printf '%b' "$body" >"$T/k/orc-downtime.out"
+    run_sw mysql-move "$W"
+    expect_post_stop "downtime_fails: $name" takeover main-mysql-mysql-0 "" 0 0
+    chk "downtime_fails: $name, one request" 1 "$(downtime_calls)"
+    chk_true "downtime_fails: $name, the reason" grep -q 'the downtime reply does not name main-mysql-mysql-0' "$T/out"
+  done <<'CASES'
+an empty reply|
+the replica|main-mysql-mysql-1.main-mysql-mysql.databases:3306\n
+trailing text|main-mysql-mysql-0.main-mysql-mysql.databases:3306 done\n
+a second line|main-mysql-mysql-0.main-mysql-mysql.databases:3306\ndone\n
+port 3307|main-mysql-mysql-0.main-mysql-mysql.databases:3307\n
+a NUL byte|main-mysql-mysql-0.main-mysql-mysql.databases:3306\0done\n
+a NUL byte for the newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306\0
+no newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306
+a carriage return|main-mysql-mysql-0.main-mysql-mysql.databases:3306\r\n
+a blank second line|main-mysql-mysql-0.main-mysql-mysql.databases:3306\n\n
+CASES
+  move_env
+  trace_on
+  printf 'auth orchestrator:%s\n' "$ORC_PW" >"$T/k/orc-downtime.err"
+  printf '1\n' >"$T/k/orc-downtime.rc"
+  run_sw mysql-move "$W"
+  expect_post_stop "downtime_fails: exit 1 after its reply" takeover main-mysql-mysql-0 "" 0 0
+  chk "downtime_fails: exit 1, one request" 1 "$(downtime_calls)"
+  chk_true "downtime_fails: exit 1, the reason names the status" \
+    grep -q 'cannot downtime main-mysql-mysql-0 in orchestrator: status 1; the takeover did not start"$' "$T/out"
+  chk "downtime_fails: exit 1, no password in the output or the log" 0 \
+    "$(cat "$T/out" "$T/err" "$T/log/runs/run-A.log" | grep -cF -- "$ORC_PW")"
+  # The takeover's own bound cuts a stalled request.
+  move_env
+  trace_on
+  export DBSW_TAKEOVER_WAIT=1
+  touch "$T/k/orc-downtime.stall"
+  # shellcheck disable=SC2016 # shell text for move_direct
+  move_direct "$CUT_RUN"'
+    run_bounded() {
+      if [[ " $* " == *" begin-downtime "* ]]; then
+        printf "%s\n" "$1" >"$T/cut-in"
+        cut_run "$@"
+      else
+        real_run_bounded "$@"
+      fi
+    }'
+  expect_post_stop "downtime_fails: a stalled request" takeover main-mysql-mysql-0 "" 0 0
+  bound=$(step_bound takeover)
+  chk "downtime_fails: a stalled request got the takeover bound" "${bound:-none}" "$(cat "$T/cut-in" 2>/dev/null)"
+  chk_true "downtime_fails: the request stalled" test -e "$T/k/stall.ready"
+  chk_true "downtime_fails: the watcher ended the request" test -e "$T/cut-fired"
+  chk_true "downtime_fails: a stalled request, the reason names status 124" grep -q ' in orchestrator: status 124; ' "$T/out"
+  release_stalls
+  # With the default bound, the request gets 15 s of it.
+  move_env
+  # shellcheck disable=SC2016 # shell text for move_direct
+  move_direct 'eval "real_$(declare -f run_bounded)"
+    run_bounded() {
+      if [[ " $* " == *" begin-downtime "* ]]; then printf "%s %s\n" "$1" "$(epoch)" >"$T/dt-bound"; fi
+      real_run_bounded "$@"
+    }'
+  expect_moved "downtime_fails: the default bound"
+  { read -r bound at <"$T/dt-bound"; } 2>/dev/null || true
+  chk_true "downtime_fails: the request's bound is at most 15 s ahead (${bound:-none}, at ${at:-none})" \
+    test "$((${bound:-0} - ${at:-0}))" -le 15
+  chk_true "downtime_fails: and at least 10 s" test "$((${bound:-0} - ${at:-0}))" -ge 10
+  # The time runs out at the request, or between the request and the takeover.
+  for name in begin-downtime graceful-master-takeover-auto; do
+    move_env
+    trace_on
+    # shellcheck disable=SC2016 # shell text for move_direct
+    move_direct 'eval "real_$(declare -f run_bounded)"
+      run_bounded() {
+        if [[ " $* " == *" '"$name"' "* ]]; then real_run_bounded 1 "${@:2}"; else real_run_bounded "$@"; fi
+      }'
+    expect_result "downtime_fails: no time left at $name" 20 stop postcondition
+    chk "downtime_fails: no time left at $name, no takeover" 0 "$(takeover_calls)"
+    chk_true "downtime_fails: no time left at $name, the reason" grep -q 'no time left to start the takeover"$' "$T/out"
+  done
+}
+
+# Someone else's downtime on the primary would be overwritten, so the move does not start.
+t_writer_downtimed() {
+  local name prog fq0=main-mysql-mysql-0.main-mysql-mysql.databases
+  move_env
+  orc_inst "" "$fq0" '.IsDowntimed = true | .DowntimeReason = "maintenance"'
+  run_sw mysql-move "$W"
+  expect_skip "writer_downtimed" bad-start-state
+  chk_true "writer_downtimed: the reason" grep -q 'the writer main-mysql-mysql-0 is downtimed in orchestrator' "$T/out"
+  chk "writer_downtimed: no wait" 1 "$(snapshots)"
+  move_env
+  use_refreshed ""
+  stage_move back
+  orc_inst "" "$FQ1" '.IsDowntimed = true'
+  run_sw mysql-move worker-node
+  expect_skip "writer_downtimed: main-mysql-mysql-1 is the writer" bad-start-state
+  move_env
+  orc_inst "" "$fq0" '.IsDowntimed = true'
+  run_sw mysql-move worker-node
+  expect_result "writer_downtimed: a no-op does not read it" 0 no-op no-op
+  move_env
+  orc_inst "" "$fq0" '.IsDowntimed = true'
+  run_sw mysql-check "$W"
+  expect_result "writer_downtimed: mysql-check does not read it" 10 skip primary-on-worker
+  while IFS='|' read -r name prog; do
+    move_env
+    jq --arg h "$fq0" "$prog" "$FIX/orc-cluster.json" >"$(fx orc-cluster).out"
+    run_sw mysql-move "$W"
+    expect_skip "writer_downtimed: $name" cannot-read
+    chk_true "writer_downtimed: $name, the reason" grep -q "records for the writer $fq0:3306, want 1" "$T/out"
+  done <<'CASES'
+no record|map(select(.Key.Hostname != $h))
+two records|. + map(select(.Key.Hostname == $h))
+CASES
+}
+
+# A transaction that only the old primary holds, or an answer that cannot rule one out, stops the
+# move before the worker reboots.
+t_lost_transactions() {
+  local name body want lost
+  for lost in aab958e1-dacd-11f0-8e57-269c53001087:51813526 \
+    9347c6d8-dacd-11f0-8104-c213a6123a07:7-9,aab958e1-dacd-11f0-8e57-269c53001087:51813526; do
+    move_env
+    trace_on
+    printf '%s\n' "$lost" >"$T/k/lost1.out"
+    run_sw mysql-move "$W"
+    expect_post_stop "lost_transactions: $lost" final-check main-mysql-mysql-0 main-mysql-mysql-1 1 2
+    chk_true "lost_transactions: $lost, the reason names them" \
+      grep -q "postcondition 7: main-mysql-mysql-0 holds transactions that main-mysql-mysql-1 lacks: $lost; do not restart main-mysql-mysql-0 " "$T/out"
+  done
+  while IFS='|' read -r name body; do
+    move_env
+    trace_on
+    printf '%b' "$body" >"$T/k/lost1.out"
+    run_sw mysql-move "$W"
+    expect_post_stop "lost_transactions: $name" final-check main-mysql-mysql-0 main-mysql-mysql-1 1 2
+    chk_true "lost_transactions: $name, the reason" \
+      grep -q 'postcondition 7 not checked: cannot read the transactions that main-mysql-mysql-1 lacks"$' "$T/out"
+  done <<'CASES'
+an empty reply|
+a blank line|\n
+NULL|NULL\n
+an error text|ERROR 1772\n
+CASES
+  move_env
+  trace_on
+  printf '1\n' >"$T/k/lost1.rc"
+  run_sw mysql-move "$W"
+  expect_post_stop "lost_transactions: the query fails" final-check main-mysql-mysql-0 main-mysql-mysql-1 1 2
+  # The old primary's set goes into SQL text, so an unusable one is never sent.
+  for want in - "x') OR ('1"; do
+    move_env
+    trace_on
+    gtid_fx 0 "$want" taken del1 del2
+    run_sw mysql-move "$W"
+    expect_post_stop "lost_transactions: the old set $want" final-check main-mysql-mysql-0 main-mysql-mysql-1 1 2
+    chk_true "lost_transactions: the old set $want, the reason" \
+      grep -q 'postcondition 7 not checked: cannot read the GTID set of main-mysql-mysql-0"$' "$T/out"
+    chk "lost_transactions: the old set $want is not sent" 0 "$(count GTID_SUBTRACT "$T/k/kubectl.argv")"
+  done
+}
+
 # A reverse move that the guard ends after the takeover: an exit 3 before step 5.8 (MV_STEP=endpoint).
 # The line must carry from= the old writer, main-mysql-mysql-1, and to= the pod the takeover reply
 # names, main-mysql-mysql-0, so a guard that takes either from the forward fixture fails.
@@ -4072,9 +4312,9 @@ t_takeover_times_out() {
   trace_on
   export DBSW_TAKEOVER_WAIT=1
   touch "$T/k/orc-takeover.stall"
-  # The takeover runs with cut_run: a 60 s real timeout, and a watcher that sends SIGALRM to the
-  # stub's timeout process once the takeover has stalled and the clock has reached the limit the
-  # script chose. The wrapper records that limit and changes nothing.
+  # The takeover runs with cut_run, whose watcher ends it once it has stalled and the clock has
+  # reached the limit the script chooses. The wrapper records that limit. It changes only the bound of
+  # the downtime request: if the machine is busy, that request can use up the 1 s.
   # shellcheck disable=SC2016 # shell text for move_direct
   move_direct "$START_TRACE$CUT_RUN"'
     run_bounded() {
@@ -4084,6 +4324,7 @@ t_takeover_times_out() {
         printf "%s\n" "$RUN_RC" >"$T/cut-rc"
         return 0
       fi
+      if [[ " $* " == *" begin-downtime "* ]]; then set -- "$DBSW_DEADLINE_AT" "${@:2}"; fi
       real_run_bounded "$@"
     }'
   expect_post_stop "takeover_times_out" takeover main-mysql-mysql-0 "" 1 0
@@ -4322,7 +4563,7 @@ t_results_append_fails() {
     "$(field step) $(field from) $(field to)"
   chk "results_append_fails: 1 takeover, 2 deletes" "1 2" "$(takeover_calls) $(delete_calls)"
   chk_true "results_append_fails: marker kept" test -f "$MARK/run-A"
-  chk "results_append_fails: the marker is unchanged since the takeover" "$(marker_sum_at_takeover)" "$(marker_sum)"
+  chk "results_append_fails: the marker is unchanged since the downtime call" "$(marker_sum_at_downtime)" "$(marker_sum)"
   chk "results_append_fails: no moved line" 0 "$(count '^result=moved ' "$(results_file)")"
   chk "results_append_fails: metric 1" 1 "$(metric active)"
 }
@@ -5217,8 +5458,9 @@ CASES
 # The first time WHEN holds, it sends SIG to the script: the topmost ancestor whose command line
 # holds /files/db-switchover.sh, because the script's subshells share its command line. WHEN is
 # "marker" (this run's marker exists), "moved" (the results file holds a moved line) or a stage
-# name, "takeover" (this run's marker exists and the metric says 1: the stub call after step 5.6 is
-# the takeover) or "any" (only a wrapper calls it, at its own event; the stubs do not). At that moment it records the marker's cksum ($T/kill-sum), the names in $T/tmp
+# name, "downtime" (this run's marker exists and the metric says 1: the stub call after step 5.6 is
+# the downtime request), "takeover" (the stub has counted the downtime request: the next call is the
+# takeover) or "any" (only a wrapper calls it, at its own event; the stubs do not). At that moment it records the marker's cksum ($T/kill-sum), the names in $T/tmp
 # ($T/kill-tmp), and the PID and command line of the nearest ancestor that is a stub ($T/kill-stub,
 # $T/kill-stub-cmd), and writes "KILL <sig> <pid>" to the stub log.
 kill_on() {
@@ -5226,7 +5468,8 @@ kill_on() {
 [ -e '$T/kill-sent' ] && exit 0
 case '$2' in
 marker) [ -f '$MARK/$NM_RUN_ID' ] || exit 0 ;;
-takeover) [ -f '$MARK/$NM_RUN_ID' ] && grep -q '_stop_active 1$' '$METRIC' 2>/dev/null || exit 0 ;;
+downtime) [ -f '$MARK/$NM_RUN_ID' ] && grep -q '_stop_active 1$' '$METRIC' 2>/dev/null || exit 0 ;;
+takeover) [ -e '$T/k/orc-downtime.count' ] || exit 0 ;;
 any) ;;
 moved) grep -q '^result=moved ' '$T/log/results/$NM_RUN_ID.log' 2>/dev/null || exit 0 ;;
 *) [ "\$(cat '$T/k/stage' 2>/dev/null)" = '$2' ] || exit 0 ;;
@@ -5332,7 +5575,8 @@ expect_unplanned() {
 
 # A stub call after the marker write sends the signal; the handler records it, and the call ends
 # at the next checkpoint. "marker" is the metric lock of step 5.6: the publication completes
-# (metric 1) and the step-5.6 checkpoint acts. "takeover" is the takeover itself, which returns 0
+# (metric 1) and the step-5.6 checkpoint acts. "downtime" is the downtime request: it completes, and
+# the checkpoint before the takeover acts. "takeover" is the takeover itself, which returns 0
 # with a valid reply, so to= names the new master. "taken" is the first read of step 5.8: that
 # poll succeeds, so the checkpoint at the first HAProxy poll acts. "del1" and "del2" are the first
 # pod-list read after each HAProxy delete; after del2 the next checkpoint is the final check's.
@@ -5353,6 +5597,7 @@ t_unplanned_exit_after_marker() {
     chk "$name: takeover and delete calls" "$((${#to} > 0)) $dels" "$(takeover_calls) $(delete_calls)"
   done <<'CASES'
 TERM marker move-metric - 0 1
+TERM downtime takeover - 0 1
 TERM takeover takeover main-mysql-mysql-1 0 1
 TERM taken haproxy main-mysql-mysql-1 0 1
 INT del1 haproxy main-mysql-mysql-1 1 1
@@ -5660,6 +5905,7 @@ sw_checkpoints() {
     cat <<'EOT'
 move_marker cmd_mysql_move MV_STEP=move-metric
 move_publish move_publish return
+move_downtime move_downtime run_bounded
 move_takeover move_takeover run_bounded
 move_takeover cmd_mysql_move MV_STEP=endpoint
 move_endpoint_wait move_endpoint_wait poll=$((poll
@@ -6338,7 +6584,7 @@ t_signal_sweep() {
   SW_COUNT=''
   t0=$(now)
   sweep_shard_init signal_sweep
-  sw_path moved 40 1 move_marker write_marker move_publish move_takeover hap_delete move_cleanup sig_check
+  sw_path moved 40 1 move_marker write_marker move_publish move_downtime move_takeover hap_delete move_lost_check move_cleanup sig_check
   sw_path rollback 10 1 move_marker write_marker move_publish
   sw_path row5 1000000 last move_cleanup finish_recorded
   echo "signal_sweep: commands:runs per path:$SW_COUNT${SWEEP_SHARD+; shard $SWEEP_SHARD}; $(($(now) - t0)) s" >&2
@@ -7411,6 +7657,7 @@ move_env() {
 expect_skip() {
   expect_result "$1" 10 skip "$2"
   chk "$1: 0 changes" 0 "$(changes)"
+  chk "$1: 0 downtime calls" 0 "$(downtime_calls)"
 }
 
 t_primary_elsewhere_noop() {
@@ -7875,13 +8122,13 @@ t_orc_pod_on_worker_uses_other() {
   run_sw mysql-move "$W"
   expect_moved "orc_pod_on_worker_uses_other: proceeds"
   chk "orc_pod_on_worker_uses_other: no exec into main-mysql-orc-0 on $W" 0 "$(count '^kubectl -n databases exec main-mysql-orc-0 ' "$STUB_LOG")"
-  chk "orc_pod_on_worker_uses_other: 7 reads from main-mysql-orc-1" 7 "$(count_pre '^kubectl -n databases exec main-mysql-orc-1 ')"
-  chk "orc_pod_on_worker_uses_other: the takeover and two master reads through main-mysql-orc-1" 10 "$(count '^kubectl -n databases exec main-mysql-orc-1 ' "$STUB_LOG")"
+  chk "orc_pod_on_worker_uses_other: 7 reads and the downtime through main-mysql-orc-1" 8 "$(count_pre '^kubectl -n databases exec main-mysql-orc-1 ')"
+  chk "orc_pod_on_worker_uses_other: then the takeover and two master reads through main-mysql-orc-1" 11 "$(count '^kubectl -n databases exec main-mysql-orc-1 ' "$STUB_LOG")"
   move_env
   pod_set "" main-mysql-orc-1 '(.status.conditions[] | select(.type == "Ready") | .status) = "False"'
   run_sw mysql-move "$W"
   expect_moved "orc_pod_on_worker_uses_other: a not-Ready pod is skipped"
-  chk "orc_pod_on_worker_uses_other: reads from main-mysql-orc-2" 7 "$(count_pre '^kubectl -n databases exec main-mysql-orc-2 ')"
+  chk "orc_pod_on_worker_uses_other: 7 reads and the downtime through main-mysql-orc-2" 8 "$(count_pre '^kubectl -n databases exec main-mysql-orc-2 ')"
   chk "orc_pod_on_worker_uses_other: the takeover through main-mysql-orc-2" 1 "$(count '^kubectl -n databases exec main-mysql-orc-2 .*graceful-master-takeover-auto' "$STUB_LOG")"
   move_env
   pod_set "" main-mysql-orc-1 '.spec.nodeName = "worker-node-2"'
@@ -9352,7 +9599,7 @@ TESTS=(
   t_move_headroom_boundary t_deadline_keeps_writer t_snapshot_pod_list_retry t_orc_master_lines
   t_read_failure_hides_reply t_catchup_late_resume t_changes_sees_argv t_reply_trailing_newlines
   t_poll_interval_validation t_poll_interval t_catchup_bound_computed
-  t_move_ok t_move_back t_guard_reverse_fields t_takeover_times_out t_takeover_reports_old_writer t_takeover_reply_malformed
+  t_move_ok t_move_back t_move_downtime_and_compare t_downtime_fails t_writer_downtimed t_lost_transactions t_guard_reverse_fields t_takeover_times_out t_takeover_reports_old_writer t_takeover_reply_malformed
   t_takeover_hides_reply t_results_unwritable_before_move t_marker_write_fails
   t_move_metric_publish_fails t_move_metric_publish_fails_keeps_other_marker
   t_rollback_publication_count t_metric_lock_held_before_takeover t_results_append_fails

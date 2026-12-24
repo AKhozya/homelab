@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-24 — Lost MySQL write during a planned move, and its fix
+
+The reboot run moved the MySQL primary from `main-mysql-mysql-1` to `main-mysql-mysql-0`. The move reported success, but one heartbeat row stayed only on the old primary. After its node rebooted, that pod crash-looped with `local data is ahead of the primary`, and phase 2 skipped `worker-node-2`.
+
+| Item | Detail |
+|---|---|
+| Cause | orchestrator's 1 s repair loop (`RecoverNonWriteableMaster`, on by default in the operator) made the old primary writable again during the takeover: openark/orchestrator#1457 |
+| Repair | an agent replayed the missing row on the primary under its original GTID, with the operator's approval. The replica then rejoined |
+| Fix | `mysql-move` puts the old primary in orchestrator downtime before the takeover, as the Percona operator does in its own switchovers. After the takeover it checks that the new primary has every transaction of the old one, and stops before the reboot if not. See `node-maintenance/README.md` § How a move avoids losing writes |
+| Proof | in a local copy (Percona Server 8.4.13-13.1, orchestrator 3.2.6-19, a write every 50 ms), 24 of 44 moves without the downtime lost a write or failed, and 0 of 38 with it |
+
 ### 2026-12-24 — n8n removed
 
 The operator no longer uses n8n. All three of its workflows were inactive and its execution table was empty.
