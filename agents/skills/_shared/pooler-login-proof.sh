@@ -28,7 +28,7 @@ since="$1"
 shift
 # PgBouncer's own timestamp format; plain string comparison orders it.
 cutoff="$(date -u -v-60S '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -u -d '60 seconds ago' '+%Y-%m-%d %H:%M:%S')"
-# User names can hold digits (n8n), so the extraction class is [a-z0-9_-].
+# User names can hold digits, so the extraction class is [a-z0-9_-].
 events="$(kubectl logs -n databases -l cnpg.io/poolerName=main-postgres-rw-pooler \
   --since-time="$since" --tail=-1 --all-containers |
   sed -n -E 's/.*"timestamp":"([0-9-]+ [0-9:]+)[^"]*".*C-0x[0-9a-f]+: ([a-z0-9_-]+)\/([a-z0-9_-]+)@([0-9.]+):([0-9]+) (login attempt|closing because: [^"(]*).*/\1|\3|\4:\5|\6/p')"

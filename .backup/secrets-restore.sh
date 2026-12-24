@@ -136,7 +136,6 @@ kubectl apply -f "${BACKUP_DIR}/secrets/authentik-db-user.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/immich-db-user.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/linkwarden-db-user.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/mealie-db-user.json"
-kubectl apply -f "${BACKUP_DIR}/secrets/n8n-db-user.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/paperless-db-user.json"
 [ -f "${BACKUP_DIR}/secrets/blocky-db-user.json" ] && kubectl apply -f "${BACKUP_DIR}/secrets/blocky-db-user.json"
 
@@ -171,12 +170,6 @@ kubectl create namespace home-assistant --dry-run=client -o yaml | kubectl apply
 kubectl apply -f "${BACKUP_DIR}/secrets/home-assistant-admin-credentials.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/home-assistant-secrets.json"
 echo "   ✅ Home Assistant"
-
-# N8N
-kubectl create namespace n8n --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f "${BACKUP_DIR}/secrets/n8n-env.json"
-kubectl apply -f "${BACKUP_DIR}/secrets/n8n-user-credentials.json"
-echo "   ✅ N8N"
 
 # Mealie
 kubectl create namespace mealie --dry-run=client -o yaml | kubectl apply -f -
@@ -339,7 +332,6 @@ echo "   4. Verify applications are accessible:"
 echo "      - https://grafana.h0melab.work"
 echo "      - https://authentik.h0melab.work"
 echo "      - https://immich.h0melab.work"
-echo "      - https://n8n.h0melab.work"
 echo "      - https://paperless.h0melab.work"
 echo "      - https://linkwarden.h0melab.work"
 echo "      - https://stirling.h0melab.work"

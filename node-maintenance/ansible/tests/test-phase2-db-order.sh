@@ -126,11 +126,9 @@ r=$(task_index "$A/$REPF" '.' 'Post-reboot node check (log_martians and static d
 check "$REPF holds the post-reboot node check" eq "$r" 0
 check "$REPF: the post-reboot node check has no when" no_when "$A/$REPF" ".[0]"
 
-n8n=$(task_index "$A/$SUMF" '.' 'Read n8n readiness for the summary')
 bt=$(task_index "$A/$SUMF" '.' 'Build Telegram summary message')
-check "$SUMF: the n8n read, then the summary ($n8n $bt)" test "$n8n $bt" = "0 1"
-check "$SUMF: the n8n read carries the switch" has_gate "$A/$SUMF" ".[0]"
-check "$SUMF: the summary has no when" no_when "$A/$SUMF" ".[1]"
+check "$SUMF holds the summary" eq "$bt" 0
+check "$SUMF: the summary has no when" no_when "$A/$SUMF" ".[0]"
 
 # The include: the driver runs on the CP.
 check "$INC: the driver task is first and delegates to localhost" \

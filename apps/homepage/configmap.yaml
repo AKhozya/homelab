@@ -106,13 +106,6 @@ data:
             namespace: audiobookshelf
             app: audiobookshelf
             podSelector: "app=audiobookshelf"
-        - N8N:
-            icon: n8n.png
-            href: https://n8n.h0melab.work
-            description: Workflow automation
-            namespace: n8n
-            app: n8n
-            podSelector: "app=n8n"
 
     - Infrastructure:
         - Home Assistant:

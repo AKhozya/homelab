@@ -8,16 +8,6 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "n8n via GitHub releases to filter pre-releases",
-      "managerFilePatterns": ["/^apps\\/n8n\\/deployment\\.yaml$/"],
-      "matchStrings": ["image:\\s*n8nio/n8n:(?<currentValue>[^\\s]+)"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "n8n-io/n8n",
-      "extractVersionTemplate": "n8n@(?<version>.*)",
-      "versioningTemplate": "semver-coerced"
-    },
-    {
-      "customType": "regex",
       "description": "CNPG Cluster imageName (CRD field not detected by kubernetes manager)",
       "managerFilePatterns": ["/cluster\\.yaml$/"],
       "matchStrings": ["imageName:\\s*(?<depName>[^:]+):(?<currentValue>[^\\s]+)"],
@@ -219,19 +209,6 @@
       "matchPackageNames": ["mysql"],
       "matchFileNames": ["**/mysql-backup-cronjob.yaml"],
       "allowedVersions": "/^8\\.4\\./"
-    },
-    {
-      "description": "Disable Docker detection for n8n - using custom GitHub releases manager",
-      "matchPackageNames": ["n8nio/n8n"],
-      "matchFileNames": ["**/n8n/**"],
-      "matchDatasources": ["docker"],
-      "enabled": false
-    },
-    {
-      "description": "Ignore n8n pre-releases from GitHub releases datasource",
-      "matchPackageNames": ["n8n-io/n8n"],
-      "matchDatasources": ["github-releases"],
-      "ignoreUnstable": true
     },
     {
       "description": "Wait 3 days before proposing a patch update for an app under apps/, to give upstream time to pull or re-tag a bad release. No automerge: the owner reviews and merges each Renovate PR",

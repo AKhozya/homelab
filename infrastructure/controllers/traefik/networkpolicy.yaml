@@ -126,13 +126,6 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: n8n
-      ports:
-        - protocol: TCP
-          port: 5678
-    - to:
-        - namespaceSelector:
-            matchLabels:
               kubernetes.io/metadata.name: paperless-ngx
       ports:
         - protocol: TCP

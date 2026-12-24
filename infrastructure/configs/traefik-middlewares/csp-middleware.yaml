@@ -56,7 +56,7 @@ spec:
   headers:
     customResponseHeaders:
       # Permissive enforced CSP: script-src 'self' 'unsafe-inline' 'unsafe-eval'. An app opts in explicitly.
-      # Users: authentik, linkwarden, n8n (expression eval), stirling-pdf (PDF wasm), browser-confirmed
+      # Users: authentik, linkwarden, stirling-pdf (PDF wasm), browser-confirmed
       # 2026-06-04; also immich, home-assistant, pricebuddy, uptime-kuma, which need eval or wasm.
       # Audiobookshelf v3 uses it too: its comic reader compiles unrar.wasm, and the inline tier
       # blocked that compile in a browser probe on 2026-12-21.

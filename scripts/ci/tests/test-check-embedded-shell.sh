@@ -71,7 +71,7 @@ home=apps/homepage/deployment.yaml
 trivy=monitoring/configs/trivy-scan/cronjob.yaml
 immich=apps/immich/release.yaml
 pvc=infrastructure/configs/backup/pvc-backup-cronjob.yaml
-n8n=apps/n8n/user-provision-script.yaml
+obsidian=apps/obsidian/init-script.yaml
 mealie=apps/mealie/user-provision-script.yaml
 action=.github/actions/install-yq/action.yml
 sh_file=scripts/ci/vm-version-check.sh
@@ -81,7 +81,7 @@ incident_line='UPDATE_TYPE=$(echo "$PR_TITLE" | grep -iq "major" && echo "major"
 home_head=$'            - sh\n            - -c\n            - |\n              set -eu\n'
 trivy_sh_line=$'                  rc=0\n'
 immich_line='echo "Waiting for Database CRD to create ${DB_DATABASE_NAME}..."'
-n8n_line='echo "Starting n8n user provisioning..."'
+obsidian_line='echo "Starting CouchDB database initialization..."'
 action_line='chmod +x "$HOME/.local/bin/yq"'
 
 new_repo
@@ -189,16 +189,16 @@ edit "$mealie" $'    #!/bin/bash\n' $'    #!/bin/bash\n    grep -q x <<<"$HOME"\
 expect "a here-string in a ConfigMap script with a bash shebang passes" 0 ""
 
 new_repo
-edit "$n8n" "    $n8n_line" "    grep -q x <<<\"\$HOME\""$'\n'"    $n8n_line"
-expect "a here-string in a ConfigMap script with a sh shebang fails" 1 "::error file=$n8n::document 0, data.provision-user.sh"
+edit "$obsidian" "    $obsidian_line" "    grep -q x <<<\"\$HOME\""$'\n'"    $obsidian_line"
+expect "a here-string in a ConfigMap script with a sh shebang fails" 1 "::error file=$obsidian::document 0, data.init.sh"
 
 new_repo
-edit "$n8n" "  provision-user.sh: |" "  provision-user.bash: |"
-edit "$n8n" "    $n8n_line" "    grep -q x <<<\"\$HOME\""$'\n'"    $n8n_line"
-expect "a ConfigMap key ending in .bash is read, in its shebang's dialect" 1 "::error file=$n8n::document 0, data.provision-user.bash"
+edit "$obsidian" "  init.sh: |" "  init.bash: |"
+edit "$obsidian" "    $obsidian_line" "    grep -q x <<<\"\$HOME\""$'\n'"    $obsidian_line"
+expect "a ConfigMap key ending in .bash is read, in its shebang's dialect" 1 "::error file=$obsidian::document 0, data.init.bash"
 
 new_repo
-edit "$n8n" "    $n8n_line" $'    f() { local x=1; echo "$x"; }\n    f\n'"    $n8n_line"
+edit "$obsidian" "    $obsidian_line" $'    f() { local x=1; echo "$x"; }\n    f\n'"    $obsidian_line"
 expect "local in a sh script passes (SC3043 is off)" 0 ""
 
 new_repo
@@ -245,7 +245,7 @@ new_repo
 edit "$home" $'            - sh\n            - -c\n' $'            - env\n            - sh\n            - -c\n'
 expect "a shell behind a wrapper fails, with its file and path" 1 "::error file=$home::document 0, spec.template.spec.initContainers.0 has sh or bash with a c option after another program"
 
-new_repo "$n8n" "$mealie"
+new_repo "$obsidian" "$mealie"
 expect "no inline script fails" 1 "found no inline sh -c or bash -c script"
 
 new_repo

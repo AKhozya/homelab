@@ -64,7 +64,7 @@ plain copies of the age key and a few tokens: every secret a full rebuild needs.
 | Critical infrastructure | the SOPS age key, which decrypts everything else; the Cloudflare API token (cert-manager DNS-01); the Cloudflare tunnel credentials and config |
 | Monitoring | Grafana admin credentials; the Alertmanager Telegram bot token |
 | Databases | Redis passwords; the PostgreSQL admin and every app database user; the MySQL cluster secrets and app credentials (Uptime Kuma, PriceBuddy) |
-| Apps | Authentik, Immich, Home Assistant, n8n, Linkwarden, Mealie, Paperless-NGX, Audiobookshelf, Uptime Kuma, Stirling-PDF, HomeHub, PriceBuddy, Blocky, claude-telegram, Obsidian, CouchDB (Obsidian sync) |
+| Apps | Authentik, Immich, Home Assistant, Linkwarden, Mealie, Paperless-NGX, Audiobookshelf, Uptime Kuma, Stirling-PDF, HomeHub, PriceBuddy, Blocky, claude-telegram, Obsidian, CouchDB (Obsidian sync) |
 | Backup replication | the NAS rsync credentials; the Telegram bot token for backup failure alerts |
 
 ## Automated data backups
@@ -75,7 +75,7 @@ CronJobs run the data backups. [BACKUP_STRATEGY.md](../BACKUP_STRATEGY.md) has t
 |---|---|---|---|
 | PostgreSQL | daily 03:00 | `/mnt/k8s-storage/backups/postgres/` on worker-node | until the copy to the NAS; 30 days there |
 | CouchDB | daily 03:05 | `/mnt/k8s-storage/backups/couchdb/` | until the copy to the NAS; 30 days there |
-| App volumes (14 PVCs) | daily 03:10 | `/mnt/k8s-storage/backups/pvc/` | until the copy to the NAS; 30 days there |
+| App volumes (13 PVCs) | daily 03:10 | `/mnt/k8s-storage/backups/pvc/` | until the copy to the NAS; 30 days there |
 | MySQL | daily 03:15 | `/mnt/k8s-storage/backups/mysql/` | until the copy to the NAS; 30 days there |
 | Immich library | Sunday 03:00 | `immich-backup` on worker-node-2 pulls the library from the NAS, writes a tar and checksum to `/mnt/extra-storage/immich-backup/` and a copy to the NAS `akhozya-pool1` pool | 2 of each (about 61 GB uncompressed) |
 | Copy to the NAS | daily 03:30 | NAS (`backup-replication` Step 4b prunes it) | 30 days; Immich keeps 2 |
@@ -342,6 +342,9 @@ if scp -P 65300 -r "akhozya@worker-node:/tmp/${TS:?}" /tmp/ &&
   # covered and none is invented. One failed database does not stop the others.
   for DUMP in "/tmp/$TS"/*.dump; do
     DB=$(basename "$DUMP" .dump)
+    # Archives from before 2026-12-25 hold n8n.dump, but the cluster no longer has that database.
+    # If the NAS holds no archive that old, delete this skip.
+    if [ "$DB" = n8n ]; then echo "Skipping $DB (removed app)"; continue; fi
     echo "Restoring $DB -> $PRIMARY..."
     kubectl exec -i -n databases "$PRIMARY" -- \
       pg_restore -U postgres -d "$DB" -c --if-exists < "$DUMP" || FAILED="$FAILED $DB"
@@ -601,7 +604,7 @@ kubectl exec -n databases couchdb-couchdb-0 -c couchdb -- \
 
 #### App volumes (PVCs)
 
-The `pvc-backup` CronJob covers **14** PVCs across 10 namespaces. Nothing needs a lookup table:
+The `pvc-backup` CronJob covers **13** PVCs across 9 namespaces. Nothing needs a lookup table:
 local-path names each volume directory `<pv-uuid>_<namespace>_<pvc-name>`, and the owning workload
 can be read from the PVC, so the restore finds both itself. A hardcoded name becomes wrong as soon
 as a PVC is recreated.
@@ -881,7 +884,6 @@ kubectl get ingress -A
 # - https://immich.h0melab.work
 # - https://linkwarden.h0melab.work
 # - https://paperless.h0melab.work
-# - https://n8n.h0melab.work
 ```
 
 ## What comes back, and how
@@ -890,7 +892,7 @@ kubectl get ingress -A
 |---|---|
 | Flux, after bootstrap | every Kubernetes manifest (Deployments, Services, Ingresses), every Helm release, NetworkPolicies, RBAC, ConfigMaps, alert rules, Grafana dashboards, Loki and Alloy |
 | The secret backup scripts, before Flux | the SOPS age key (without it Flux cannot decrypt anything), the app secrets that `.backup/secrets-backup.sh` lists (Secrets it does not list, such as `executor-env`, exist only as SOPS files in Git and come back with Flux), the OIDC secrets for Authentik sign-in (7 apps and Grafana), database credentials, infrastructure secrets (Cloudflare), monitoring credentials, backup replication credentials |
-| The data backups on the NAS, using the procedures above | every PostgreSQL app database; MySQL `homeassistant`, `uptimekuma`, `pricebuddy`; CouchDB `obsidian-personal`; the 14 PVCs; the Immich library |
+| The data backups on the NAS, using the procedures above | every PostgreSQL app database; MySQL `homeassistant`, `uptimekuma`, `pricebuddy`; CouchDB `obsidian-personal`; the 13 PVCs; the Immich library |
 | By hand, after Flux | Executor. Its volume has no backup, and on an empty volume the owner guard keeps the pod from starting. Rebuild it with "Rebuild" in `apps/executor/README.md`; every client signs in again |
 | By hand, once | DNS A records for `*.h0melab.work`, only if the node IPs changed. Firewall rules need nothing: the Ansible role applies them in step 1. |
 

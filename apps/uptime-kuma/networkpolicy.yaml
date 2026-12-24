@@ -74,8 +74,6 @@ spec:
         - protocol: TCP
           port: 5000        # HomeHub
         - protocol: TCP
-          port: 5678        # N8N
-        - protocol: TCP
           port: 5984        # CouchDB (Obsidian)
         - protocol: TCP
           port: 53          # DNS TCP (Blocky probes)

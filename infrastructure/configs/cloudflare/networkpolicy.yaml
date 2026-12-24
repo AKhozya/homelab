@@ -112,13 +112,6 @@ spec:
       ports:
         - protocol: TCP
           port: 2283
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: n8n
-      ports:
-        - protocol: TCP
-          port: 5678
     # Executor, for a Workers VPC Service; no tunnel hostname (apps/executor)
     - to:
         - namespaceSelector:

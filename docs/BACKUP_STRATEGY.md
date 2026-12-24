@@ -40,10 +40,10 @@ All times are UTC. Every backup job runs on `worker-node` and writes under
 
 | Data | Backed up |
 |---|---|
-| PostgreSQL | every app database: authentik, blocky, immich, linkwarden, mealie, n8n, paperless |
+| PostgreSQL | every app database: authentik, blocky, immich, linkwarden, mealie, paperless |
 | MySQL | homeassistant, uptimekuma, pricebuddy |
 | CouchDB | obsidian-personal |
-| App volumes | the 14 PVCs in `CRITICAL_PVCS` (`infrastructure/configs/backup/pvc-backup-cronjob.yaml`): `audiobookshelf/audiobookshelf-{audiobooks,podcasts,config,metadata}`, `home-assistant/home-assistant-data-pvc`, `homehub/homehub-data-pvc`, `linkwarden/linkwarden-data`, `linkwarden/meilisearch-data`, `mealie/mealie-data-pvc`, `n8n/n8n-data-pvc`, `paperless-ngx/paperless-data-pvc`, `pricebuddy/pricebuddy-storage`, `rustdesk/rustdesk-data`, `stirling-pdf/stirling-pdf-configs-pvc` |
+| App volumes | the 13 PVCs in `CRITICAL_PVCS` (`infrastructure/configs/backup/pvc-backup-cronjob.yaml`): `audiobookshelf/audiobookshelf-{audiobooks,podcasts,config,metadata}`, `home-assistant/home-assistant-data-pvc`, `homehub/homehub-data-pvc`, `linkwarden/linkwarden-data`, `linkwarden/meilisearch-data`, `mealie/mealie-data-pvc`, `paperless-ngx/paperless-data-pvc`, `pricebuddy/pricebuddy-storage`, `rustdesk/rustdesk-data`, `stirling-pdf/stirling-pdf-configs-pvc` |
 | Immich library | the whole library, about 61 GB, weekly. The library lives on the NAS, not in a PVC. |
 | Secrets | the SOPS age key, the Cloudflare tokens, every database credential, every app secret, the OIDC secrets, the NAS and Telegram credentials |
 | Everything else | Git: every manifest, ConfigMap, NetworkPolicy and RBAC rule, and the SOPS-encrypted secrets |
@@ -79,7 +79,7 @@ From the 2026-05-22 audit:
 
 | Step | Does |
 |---|---|
-| 1 | Checks each type's newest backup: age, tar listing, a minimum size per engine, and the SHA-256 if a `.sha256` file exists. For PVCs it checks every archive, requires each one's `.sha256`, and requires 14 archives. If a type fails, the copy leaves it out and its source stays. If every type fails, the run stops before any copy. |
+| 1 | Checks each type's newest backup: age, tar listing, a minimum size per engine, and the SHA-256 if a `.sha256` file exists. For PVCs it checks every archive, requires each one's `.sha256`, and requires 13 archives. If a type fails, the copy leaves it out and its source stays. If every type fails, the run stops before any copy. |
 | 2 | Copies to the NAS with rsync, without `--delete`, so the NAS keeps history |
 | 3 | Checks that each backup arrived on the NAS |
 | 4 | Deletes the source copies on worker-node for the types that passed step 1 and that step 3 confirmed |

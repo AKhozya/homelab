@@ -1,6 +1,6 @@
 # Homelab
 
-This repo runs a 4-node **K3s** cluster at home with **18 self-hosted apps**. Every resource in the
+This repo runs a 4-node **K3s** cluster at home with **17 self-hosted apps**. Every resource in the
 cluster is declared here, and [Flux](https://fluxcd.io/) applies what this repo says. The cluster is
 the owner's production: there is no staging copy, so a merge to `main` goes live.
 
@@ -47,7 +47,7 @@ flowchart TB
             GRAF["Grafana"]
             LOKI["Loki + Alloy"]
         end
-        APPS["18 self-hosted apps"]
+        APPS["17 self-hosted apps"]
     end
     REPO -.->|each push| CI
     REPO --> FLUX
@@ -113,7 +113,6 @@ flowchart TB
 | [Obsidian](apps/obsidian) | Notes sync (CouchDB LiveSync) | Productivity |
 | [Linkwarden](apps/linkwarden) | Bookmark and link archive | Productivity |
 | [Mealie](apps/mealie) | Recipe manager and meal planner | Productivity |
-| [n8n](apps/n8n) | Workflow automation | Automation |
 | [Homepage](apps/homepage) | Services dashboard | Dashboard |
 | [HomeHub](apps/homehub) | Family start page | Dashboard |
 | [Stirling-PDF](apps/stirling-pdf) | PDF toolkit | Utility |
@@ -124,7 +123,7 @@ flowchart TB
 | [claude-telegram](apps/claude-telegram) | Telegram bot for ops alerts and control | Ops |
 | [Executor](apps/executor) | MCP gateway: one endpoint and one set of API keys for AI clients | Ops |
 
-Nine apps are also reachable from the internet through the Cloudflare Tunnel; the rest are LAN-only.
+Eight apps are also reachable from the internet through the Cloudflare Tunnel; the rest are LAN-only.
 LAN traffic goes through Traefik. Tunnel traffic skips Traefik and goes straight to each app's
 Service, so Traefik's middleware (security headers, rate limits, CSP) applies to LAN traffic only.
 
@@ -169,7 +168,7 @@ Flux deploys whatever reaches `main`. A check blocks a deploy only if a rule on 
 
 ```
 .
-├── apps/               18 self-hosted apps, one directory each
+├── apps/               17 self-hosted apps, one directory each
 ├── infrastructure/     operators, ingress and policy (controllers); databases, certs and policies (configs)
 ├── monitoring/         metrics, logs, dashboards and alerts
 ├── clusters/           Flux entry point: the Kustomization graph and bootstrap

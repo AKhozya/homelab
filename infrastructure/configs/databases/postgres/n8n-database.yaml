@@ -8,4 +8,4 @@ spec:
     name: main-postgres
   name: n8n
   owner: n8n
-  ensure: present
+  ensure: absent

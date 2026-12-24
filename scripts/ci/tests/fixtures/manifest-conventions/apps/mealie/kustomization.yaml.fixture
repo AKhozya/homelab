@@ -1,19 +1,19 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: n8n
+namespace: mealie
 resources:
   - namespace.yaml
   - serviceaccount.yaml
+  - deployment.yaml
   - service.yaml
   - storage.yaml
-  - deployment.yaml
-  - user-provision-script.yaml
   - networkpolicy.yaml
-  - user-provision-job-networkpolicy.yaml
+  - user-provision-script.yaml
   - ingress.yaml
   - certificate.yaml
-  - n8n-env-secret.yaml
-  - n8n-user-credentials.yaml
+  - mealie-env-secret.yaml
+  - mealie-user-credentials-secret.yaml
+  # OIDC config is in mealie-env-secret.yaml (OIDC_CLIENT_SECRET env var)
   - user-provision-job.yaml
 
 components:

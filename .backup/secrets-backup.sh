@@ -11,7 +11,14 @@ TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
 echo "🔐 Backing up ALL secrets from cluster for disaster recovery..."
 
-mkdir -p "${BACKUP_DIR}/secrets"
+# No -p, so mkdir fails if the directory exists: the archive takes the whole directory, and a
+# leftover would carry secrets of removed apps into it.
+if ! mkdir "${BACKUP_DIR}/secrets"; then
+  echo "❌ ERROR: could not create ${BACKUP_DIR}/secrets. If it exists, another run may be using it," >&2
+  echo "   or a restore or a failed run left it. If no run is active and you no longer need it," >&2
+  echo "   delete it, then run this script again." >&2
+  exit 1
+fi
 
 # =============================================================================
 # CRITICAL - SOPS Age Key (must be first, needed to decrypt everything else)
@@ -68,7 +75,6 @@ kubectl get secret authentik-db-user -n databases -o json > "${BACKUP_DIR}/secre
 kubectl get secret immich-db-user -n databases -o json > "${BACKUP_DIR}/secrets/immich-db-user.json"
 kubectl get secret linkwarden-db-app-user -n databases -o json > "${BACKUP_DIR}/secrets/linkwarden-db-user.json"
 kubectl get secret mealie-db-user -n databases -o json > "${BACKUP_DIR}/secrets/mealie-db-user.json"
-kubectl get secret n8n-db-user -n databases -o json > "${BACKUP_DIR}/secrets/n8n-db-user.json"
 kubectl get secret paperless-db-user -n databases -o json > "${BACKUP_DIR}/secrets/paperless-db-user.json"
 kubectl get secret blocky-db-user -n databases -o json > "${BACKUP_DIR}/secrets/blocky-db-user.json" 2>/dev/null || echo "   ⚠️  No databases/blocky-db-user"
 
@@ -99,10 +105,6 @@ kubectl get secret immich-redis-url -n immich -o json > "${BACKUP_DIR}/secrets/i
 # Home Assistant
 kubectl get secret home-assistant-admin-credentials -n home-assistant -o json > "${BACKUP_DIR}/secrets/home-assistant-admin-credentials.json"
 kubectl get secret home-assistant-secrets -n home-assistant -o json > "${BACKUP_DIR}/secrets/home-assistant-secrets.json"
-
-# N8N
-kubectl get secret n8n-env -n n8n -o json > "${BACKUP_DIR}/secrets/n8n-env.json"
-kubectl get secret n8n-user-credentials -n n8n -o json > "${BACKUP_DIR}/secrets/n8n-user-credentials.json"
 
 # Mealie
 kubectl get secret mealie-env -n mealie -o json > "${BACKUP_DIR}/secrets/mealie-env.json"
@@ -282,13 +284,13 @@ echo "   🌐 Cloudflare API token, tunnel credentials & management token"
 echo "   📊 Grafana & Telegram (monitoring)"
 echo "   🗄️  Databases:"
 echo "      - Redis passwords (admin/immich/paperless/blocky) + ACL secret (HA)"
-echo "      - PostgreSQL admin & app users (7 apps incl. blocky)"
+echo "      - PostgreSQL admin & app users (6 apps incl. blocky)"
 echo "      - PostgreSQL CNPG cluster-managed (main-postgres-app/-replication/-pooler/-ca/-server)"
 echo "      - MySQL root & app credentials (3 apps)"
 echo "      - MySQL Percona internal (internal-main-mysql)"
 echo "   📱 All application secrets:"
 echo "      - Authentik, Immich (incl. REDIS_URL), Home Assistant"
-echo "      - N8N, Mealie, Paperless-NGX"
+echo "      - Mealie, Paperless-NGX"
 echo "      - Audiobookshelf, Uptime Kuma, Stirling PDF"
 echo "      - HomeHub, LinkWarden, PriceBuddy, CouchDB (Obsidian)"
 echo "      - Blocky (credentials + DB user)"

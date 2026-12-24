@@ -11,7 +11,7 @@ To report a security problem privately to the owner, use "Report a vulnerability
 
 | Area | State |
 |---|---|
-| Internet access | The published apps are reachable only through a Cloudflare Tunnel, which the cluster opens from the inside; the home router forwards no ports. Nine hostnames are published; the rest of the apps are LAN-only. On the nodes themselves, every incoming firewall rule names a source, so no port accepts traffic from any address. One routed rule on worker-node-2 has no source; it names a destination (see [Node firewall](#node-firewall)). |
+| Internet access | The published apps are reachable only through a Cloudflare Tunnel, which the cluster opens from the inside; the home router forwards no ports. Eight hostnames are published; the rest of the apps are LAN-only. On the nodes themselves, every incoming firewall rule names a source, so no port accepts traffic from any address. One routed rule on worker-node-2 has no source; it names a destination (see [Node firewall](#node-firewall)). |
 | Sign-in | Authentik, passkey-first since 2026-06-05. Seven apps and Grafana use it through OIDC (the app hands sign-in to Authentik); Homepage sits behind Authentik forward-auth. |
 | Admission | 13 Kyverno policies, all `Deny`, plus Pod Security Standards on every app namespace. |
 | Network inside the cluster | Each app's NetworkPolicy lists the connections its pods may make and accept; any other connection to or from those pods is blocked. Kyverno's `require-networkpolicy` policy rejects a workload in an app namespace that has no NetworkPolicy. |
@@ -33,10 +33,9 @@ headers, CSP (the rules for what a page may load) and rate limits apply only to 
 | `couchdb` | Obsidian sync | Cloudflare Access service token at the edge, then CouchDB's own password |
 | `authentik` | Authentik | Authentik itself; no edge check |
 | `audiobooks`, `immich`, `linkwarden`, `mealie`, `paperless`, `stirling` | those apps | Authentik, through OIDC; no edge check |
-| `n8n` | n8n | n8n's own user accounts; no edge check |
 
 [ARCHITECTURE.md](ARCHITECTURE.md#traffic-flow-two-ways-in) records why each hostname has or lacks
-an edge check. Every sign-in page in the last three rows faces the internet, so a bug in one of
+an edge check. Every sign-in page in the last two rows faces the internet, so a bug in one of
 them is exposed to the internet, not only to the LAN. That is an accepted cost.
 
 ## Sign-in
@@ -71,8 +70,6 @@ including the TOTP and email recovery paths, is reachable from the internet.
 | Audiobookshelf | OIDC | set in the app's web UI, not in Git |
 | Home Assistant | OIDC | on, for one emergency account |
 | Homepage | forward-auth: Traefik asks Authentik before it passes each request on | — |
-
-n8n has no SSO, because SSO is a paid n8n feature; its own user accounts apply.
 
 ### If Authentik is down
 

@@ -464,7 +464,7 @@ spec:
 
     # The gap PodPhaseNotRunning leaves: a pod stays phase=Running while its Ready
     # condition is false, so it is pulled from Service endpoints and serves nothing.
-    # n8n sat in this state for ~8h on 2026-07-25 (HTTP 503, DB pool dead).
+    # One app sat in this state for ~8h on 2026-07-25 (HTTP 503, DB pool dead).
     #
     # Not named PodNotReady: the phase alert above had that name until 2026-07-26, so
     # reusing it would mix two meanings in alert history and match old silences.
@@ -1312,7 +1312,7 @@ spec:
           limit (current: 600 req/min + 300 burst)."
 
     - alert: RateLimitAPIClientsBlocked
-      expr: sum(rate(traefik_service_requests_total{code="429",exported_service=~".*n8n.*|.*immich.*"}[5m])) by (exported_service) > 0.3
+      expr: sum(rate(traefik_service_requests_total{code="429",exported_service=~".*immich.*"}[5m])) by (exported_service) > 0.3
       for: 5m
       labels:
         severity: warning

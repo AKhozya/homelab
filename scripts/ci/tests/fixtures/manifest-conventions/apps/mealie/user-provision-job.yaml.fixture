@@ -1,0 +1,103 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mealie-user-provision
+  namespace: mealie
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: mealie-user-provision  # require-labels (Kyverno); distinct from app=mealie so app-scoped NetworkPolicies don't match this Job
+    spec:
+      serviceAccountName: mealie
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      priorityClassName: homelab-standard
+      # PSS Baseline (not Restricted): Job needs root to install apt packages
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: user-provision
+          image: python:3.15.3-slim
+          command: ["/bin/bash", "/scripts/provision-user.sh"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          env:
+            - name: MEALIE_USER_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-user-credentials
+                  key: email
+            - name: MEALIE_USER_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-user-credentials
+                  key: username
+            - name: MEALIE_USER_FULLNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-user-credentials
+                  key: fullname
+            - name: MEALIE_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-user-credentials
+                  key: password
+            - name: POSTGRES_SERVER
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-env
+                  key: POSTGRES_SERVER
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-env
+                  key: POSTGRES_PORT
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-env
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-env
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: mealie-env
+                  key: POSTGRES_DB
+          volumeMounts:
+            - name: provision-script
+              mountPath: /scripts
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false  # Job installs packages (apt, pip) - needs write access
+            runAsNonRoot: false  # PSS Baseline: needs root for apt-get install
+            runAsUser: 0
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]  # Required for apt-get install
+      volumes:
+        - name: provision-script
+          configMap:
+            name: mealie-user-provision-script
+            defaultMode: 0755
+        - name: tmp
+          emptyDir: {}

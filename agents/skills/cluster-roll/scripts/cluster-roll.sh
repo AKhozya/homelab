@@ -112,7 +112,6 @@ TIER_APPS=(
   "immich:deploy/immich-server"
   "immich:deploy/immich-machine-learning"
   "paperless-ngx:deploy/paperless-ngx"
-  "n8n:deploy/n8n"
   "mealie:deploy/mealie"
   "homepage:deploy/homepage"
   "homehub:deploy/homehub"

@@ -22,7 +22,6 @@ dates and procedures for each class of secret.
 | `immich-db-user` (ns `databases`) + `immich-db-password` (ns `immich`) | Immich | 2026-10-02 | 2027-03-31 | High |
 | `linkwarden-db-app-user` (file `linkwarden-app-user-secret.yaml`) | Linkwarden | 2026-10-02 | 2027-03-31 | Medium |
 | `mealie-db-user` | Mealie | 2026-10-02 | 2027-03-31 | Medium |
-| `n8n-db-user` | N8N | 2026-10-02 | 2027-03-31 | High |
 | `paperless-db-user` | Paperless-NGX | 2026-10-02 | 2027-03-31 | Medium |
 | `authentik-db-user` | Authentik | 2026-10-02 | 2027-03-31 | Critical |
 | `blocky-db-user` | Blocky (queryLog) | 2026-12-22 | 2027-06-20 | Low |
@@ -64,13 +63,10 @@ requests return 401 (see the Standard section).
 | Secret Name | App | Type | Last Rotated | Next Rotation | Priority |
 |-------------|-----|------|--------------|---------------|----------|
 | `authentik` (key `AUTHENTIK_SECRET_KEY`) | Authentik | Django Secret | 2026-10-02 | 2027-03-31 | High |
-| `n8n-env` (key `N8N_ENCRYPTION_KEY`) | N8N | Encryption Key | Never* | N/A | Critical |
-| `executor-env` (key `EXECUTOR_ENCRYPTION_KEY`) | Executor | Encryption Key | 2026-12-12 (created) | only with a rebuild** | High |
+| `executor-env` (key `EXECUTOR_ENCRYPTION_KEY`) | Executor | Encryption Key | 2026-12-12 (created) | only with a rebuild* | High |
 | `executor-env` (key `BETTER_AUTH_SECRET`) | Executor | Auth secret | 2026-12-12 (created) | 2027-03-31 | Medium |
 
-\* **N8N encryption key NEVER rotated** — encrypts all workflow credentials
-
-\** Executor encrypts the upstream API keys it stores with `EXECUTOR_ENCRYPTION_KEY` (design spec, section 7). Change it only together with the rebuild in `apps/executor/README.md`, which enters every upstream key again; today that is the Exa key alone. A change without a rebuild has not been tested.
+\* Executor encrypts the upstream API keys it stores with `EXECUTOR_ENCRYPTION_KEY` (design spec, section 7). Change it only together with the rebuild in `apps/executor/README.md`, which enters every upstream key again; today that is the Exa key alone. A change without a rebuild has not been tested.
 
 `BETTER_AUTH_SECRET` is Better Auth's signing secret. What a change does to sessions and OAuth grants has not been tested: plan for the owner and every client to sign in again.
 
@@ -177,7 +173,7 @@ If the secret is empty or missing, the workflow's `Require FLUX_UPDATE_TOKEN` st
 ## ROTATION SCHEDULES
 
 ### Standard (180 Days) — single cadence for all scheduled rotations
-- DB passwords: Immich, Authentik, N8N, Home Assistant, Mealie, Paperless, Linkwarden, Uptime Kuma, PriceBuddy, Blocky
+- DB passwords: Immich, Authentik, Home Assistant, Mealie, Paperless, Linkwarden, Uptime Kuma, PriceBuddy, Blocky
 - Redis: Immich, Paperless, Blocky, HA admin (`redis-acl-secret` rotates with `redis-passwords`)
 - OIDC client secrets (Authentik provider + app-side)
 - CouchDB admin. After the three files deploy, delete the CouchDB pods one at a time. If the new
@@ -201,7 +197,6 @@ If the secret is empty or missing, the workflow's `Require FLUX_UPDATE_TOKEN` st
 
 ### Never Rotate
 - User login passwords (HomeHub, Grafana admin, Audiobookshelf admin)
-- N8N encryption key (breaks encrypted workflow credentials)
 - Cloudflare tunnel token (only if compromised)
 - Age key for SOPS (only if compromised)
 - vmsingle `deleteAuthKey` (`monitoring/configs/victoria-metrics/vmsingle-auth-secret.yaml`): vmsingle reads it from a mounted file to protect `/api/v1/admin/tsdb/delete_series`. No script, skill or app sends it. Rotate it only if compromised
@@ -212,7 +207,7 @@ If the secret is empty or missing, the workflow's `Require FLUX_UPDATE_TOKEN` st
 
 **Restarting app pods.** Do not use `kubectl rollout restart` on a Flux-managed workload. Flux's
 drift correction removes the `restartedAt` annotation it adds, so the old pod keeps running on the
-old secret (n8n, recorded in `d6d67c20`). Delete the pods instead. `agents/skills/_shared/restart-workload.sh`
+old secret (recorded in `d6d67c20`). Delete the pods instead. `agents/skills/_shared/restart-workload.sh`
 deletes one pod at a time and waits until the workload is Ready again before the next, so a
 two-replica app keeps serving. It is not for databases, although nothing in it stops you; Redis
 has its own restart step in section 2.
@@ -227,7 +222,6 @@ has its own restart step in section 2.
 | Immich | `immich` | `app.kubernetes.io/name=server` | 1 |
 | Linkwarden | `linkwarden` | `app=linkwarden` | 1 |
 | Mealie | `mealie` | `app=mealie` | 1 |
-| N8N | `n8n` | `app=n8n` | 1 |
 | Paperless-NGX | `paperless-ngx` | `app=paperless-ngx` | 1 |
 | PriceBuddy | `pricebuddy` | `app=pricebuddy` | 1 |
 | Stirling PDF | `stirling-pdf` | `app=stirling-pdf` | 1 |
@@ -640,8 +634,7 @@ Immich, Audiobookshelf and Cloudflare Access do not use steps 3-5. Done 2026-10-
 | Audiobookshelf | `/config/absdatabase.sqlite`, `settings` row `server-settings`, JSON field `authOpenIDClientSecret` | no `sqlite3` binary in the image: `node -e` from `/app` with the app's own `sqlite3` module, then restart; the row still held the new value after the restart |
 | Cloudflare Access | Zero Trust dashboard: Integrations → Identity providers → Authentik → Client secret | the agent puts a new value on the clipboard (`pbcopy`), opens the edit form and empties the field; the operator pastes and saves (an agent must not type a secret into a web form); the agent PATCHes provider 50; the operator clicks **Test**. On 2026-10-02 a paste into the unemptied field gave `Invalid client secret` in the Authentik log; emptying it first fixed it |
 
-The provider PKs are in the `PK=` comment in step 2. n8n has no provider: its free version has no
-OIDC.
+The provider PKs are in the `PK=` comment in step 2.
 
 ---
 

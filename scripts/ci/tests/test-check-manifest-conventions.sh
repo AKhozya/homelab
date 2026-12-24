@@ -98,19 +98,19 @@ expect "HelmRelease with unlimited retries (-1) passes" 0 "" helmrelease_remedia
 
 # Deployment
 new_repo
-edit apps/n8n/deployment.yaml "revisionHistoryLimit: 2" "revisionHistoryLimit: 3"
+edit apps/mealie/deployment.yaml "revisionHistoryLimit: 2" "revisionHistoryLimit: 3"
 expect "Deployment with revisionHistoryLimit 3 fails" 1 "has 3" deployment_revision_history
 
 new_repo
-edit apps/n8n/deployment.yaml "revisionHistoryLimit: 2" "revisionHistoryLimit: 1"
+edit apps/mealie/deployment.yaml "revisionHistoryLimit: 2" "revisionHistoryLimit: 1"
 expect "Deployment with revisionHistoryLimit 1 fails" 1 "has 1" deployment_revision_history
 
 new_repo
-edit apps/n8n/deployment.yaml "revisionHistoryLimit: 2" 'revisionHistoryLimit: "2"'
+edit apps/mealie/deployment.yaml "revisionHistoryLimit: 2" 'revisionHistoryLimit: "2"'
 expect "Deployment with the string \"2\" fails" 1 "has 2" deployment_revision_history
 
 new_repo
-edit apps/n8n/deployment.yaml "  revisionHistoryLimit: 2"$'\n' ""
+edit apps/mealie/deployment.yaml "  revisionHistoryLimit: 2"$'\n' ""
 expect "Deployment without revisionHistoryLimit fails" 1 "has none" deployment_revision_history
 
 new_repo
@@ -155,7 +155,7 @@ edit "$flux" "  - gotk-sync.yaml" $'  - gotk-sync.yaml\n  - other-namespace.yaml
 add clusters/flux-system/other-namespace.yaml $'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: source-controller\n  namespace: other\nspec:\n  revisionHistoryLimit: 2\n  template:\n    spec: {}\n'
 expect "a same-named Deployment in another namespace does not confuse the lookup" 0 "checked 4, failed 0" deployment_revision_history
 
-new_repo apps/n8n/deployment.yaml clusters/flux-system/gotk-components.yaml
+new_repo apps/mealie/deployment.yaml clusters/flux-system/gotk-components.yaml
 expect "a Flux controller fails if the kustomization is missing" 1 "$unpatched" deployment_revision_history
 
 new_repo
@@ -168,12 +168,12 @@ expect "a hand-written Deployment in clusters/flux-system is checked" 1 "extra n
 
 # Job
 new_repo
-edit apps/n8n/user-provision-job.yaml "  ttlSecondsAfterFinished: 86400"$'\n' ""
-expect "Job without a TTL fails" 1 "n8n-user-provision needs ttlSecondsAfterFinished" job_ttl_and_force
+edit apps/mealie/user-provision-job.yaml "  ttlSecondsAfterFinished: 86400"$'\n' ""
+expect "Job without a TTL fails" 1 "mealie-user-provision needs ttlSecondsAfterFinished" job_ttl_and_force
 
 new_repo
-edit apps/n8n/user-provision-job.yaml "kustomize.toolkit.fluxcd.io/force: enabled" "kustomize.toolkit.fluxcd.io/force: disabled"
-expect "Job without force: enabled fails" 1 "n8n-user-provision needs" job_ttl_and_force
+edit apps/mealie/user-provision-job.yaml "kustomize.toolkit.fluxcd.io/force: enabled" "kustomize.toolkit.fluxcd.io/force: disabled"
+expect "Job without force: enabled fails" 1 "mealie-user-provision needs" job_ttl_and_force
 
 # Middleware
 new_repo
@@ -182,11 +182,11 @@ expect "rate-limit Middleware without period fails" 1 "without period" ratelimit
 
 # Kustomization
 new_repo
-edit apps/n8n/kustomization.yaml $'\nresources:' $'\ncommonLabels:\n  team: x\nresources:'
+edit apps/mealie/kustomization.yaml $'\nresources:' $'\ncommonLabels:\n  team: x\nresources:'
 expect "kustomization with commonLabels fails" 1 "commonLabels, namePrefix or nameSuffix" kustomization_fields
 
 new_repo
-edit apps/n8n/kustomization.yaml $'\nresources:' $'\nnameSuffix: -x\nresources:'
+edit apps/mealie/kustomization.yaml $'\nresources:' $'\nnameSuffix: -x\nresources:'
 expect "kustomization with nameSuffix fails" 1 "commonLabels, namePrefix or nameSuffix" kustomization_fields
 
 new_repo
@@ -323,25 +323,25 @@ add apps/other/config.yaml $'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name:
 expect "a ConfigMap without the grafana_dashboard label is not a dashboard" 0 "" vendored_selectors
 
 # Guards
-new_repo apps/n8n/deployment.yaml
+new_repo apps/mealie/deployment.yaml
 expect "a gate that checks zero objects fails" 1 "checked 0 objects" helmrelease_remediation
 
-new_repo apps/n8n/user-provision-job.yaml
-edit apps/n8n/user-provision-job.yaml $'\nkind: Job\n' $'\nkind: "Job" # quoted\n'
+new_repo apps/mealie/user-provision-job.yaml
+edit apps/mealie/user-provision-job.yaml $'\nkind: Job\n' $'\nkind: "Job" # quoted\n'
 expect "a quoted kind with a comment still counts" 0 "checked 1, failed 0" job_ttl_and_force
 
-new_repo apps/n8n/user-provision-job.yaml
+new_repo apps/mealie/user-provision-job.yaml
 add apps/extra/flow-job.yaml '{"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "flow"}, "spec": {"ttlSecondsAfterFinished": 60}}'
 expect "a count that differs from the kind: lines fails" 1 "but grep finds" job_ttl_and_force
 
-new_repo apps/n8n/user-provision-job.yaml
+new_repo apps/mealie/user-provision-job.yaml
 add apps/extra/broken.yaml $'kind: Job\nmetadata: [unclosed\n'
 expect "an unparseable YAML file is a setup error" 2 "::error file=apps/extra/broken.yaml::yq could not parse" job_ttl_and_force
 
-new_repo apps/n8n/user-provision-job.yaml node-maintenance/ansible/phase1.yml
+new_repo apps/mealie/user-provision-job.yaml node-maintenance/ansible/phase1.yml
 expect "a YAML list document (an Ansible playbook) is skipped" 0 "checked 1, failed 0" job_ttl_and_force
 
-new_repo apps/n8n/user-provision-job.yaml
+new_repo apps/mealie/user-provision-job.yaml
 rm -rf "$case_dir/.git"
 expect "a failed git ls-files is a setup error" 2 "setup: git ls-files failed" job_ttl_and_force
 
@@ -349,7 +349,7 @@ shim=$work/bin
 mkdir -p "$shim"
 printf '#!/usr/bin/env bash\nif [ "$1" = grep ]; then echo "fatal: forced by the test" >&2; exit 128; fi\nexec %q "$@"\n' "$(command -v git)" >"$shim/git"
 chmod +x "$shim/git"
-new_repo apps/n8n/user-provision-job.yaml
+new_repo apps/mealie/user-provision-job.yaml
 PATH="$shim:$PATH" expect "a failed git grep is a setup error" 2 "setup: git grep failed with exit 128" job_ttl_and_force
 
 echo "passed $pass, failed $fail"
