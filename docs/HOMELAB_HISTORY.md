@@ -25,7 +25,7 @@ The operator no longer uses n8n. All three of its workflows were inactive and it
 | Item | Result |
 |---|---|
 | App | this change deletes `apps/n8n/`, and Flux then deletes the namespace. That deletes the PVC and its data too: `prune: disabled` on the PVC stops only Flux, not the namespace deletion |
-| Database | CNPG drops the `n8n` database and role through `ensure: absent`. A second PR then removes both entries and the `n8n-db-user` Secret. If one PR removed the entries at once, CNPG would leave the database and the role behind |
+| Database | CNPG dropped the `n8n` database and role through `ensure: absent` (PR #1892). The drop first failed with `being accessed by other users`, because PgBouncer still held idle connections. A later CNPG retry succeeded. A second PR then removed both entries and the `n8n-db-user` Secret. If one PR removed the entries at once, CNPG would leave the database and the role behind |
 | External access | the tunnel hostname is out of both keys of `cloudflared-config-secret.yaml`. A cloudflared pod needs a restart to send the new routes to Cloudflare, because its init container does the PUT |
 | Backups | `CRITICAL_PVCS` and `PVC_EXPECTED` go from 14 to 13 together. Older archives that hold n8n data leave the NAS with the 30-day sweep. Until then the PostgreSQL restore loop in the DR runbook skips `n8n.dump`, because its database no longer exists |
 | Secret backup | `.backup/secrets-backup.sh` stops if `.backup/secrets/` already exists, so a leftover directory cannot carry old n8n secrets into a new archive |

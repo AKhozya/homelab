@@ -21,8 +21,6 @@ resources:
   - linkwarden-database.yaml
   - mealie-db-user.yaml
   - mealie-database.yaml
-  - n8n-db-user.yaml
-  - n8n-database.yaml
   - paperless-db-user.yaml
   - paperless-database.yaml
   - update-extensions-job.yaml
