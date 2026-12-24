@@ -1,6 +1,6 @@
 ---
 name: brave-automation
-description: Use to attach a file to a GitHub PR if it is neither a picture nor a video (a ZIP, for example), or when browser automation is needed (claude-in-chrome / mcp__claude-in-chrome__* tools, driving a web UI, authed admin pages) or when the extension reports "Browser extension is not connected" — this machine's automation browser is Brave, not Chrome.
+description: Use to attach a file to a GitHub PR if it is not a picture, a video, a Markdown report or an HTML page (a ZIP, for example), or if you need to automate a browser (claude-in-chrome / mcp__claude-in-chrome__* tools, driving a web UI, authed admin pages) or if the extension reports "Browser extension is not connected" — this machine's automation browser is Brave, not Chrome.
 ---
 
 # Brave Browser Automation
