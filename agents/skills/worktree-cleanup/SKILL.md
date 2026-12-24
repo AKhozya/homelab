@@ -9,6 +9,16 @@ One script: `~/.agents/skills/_shared/worktree-cleanup.sh` (run `--help` for usa
 
 To push or delete a throwaway branch, such as a probe, read [reference-throwaway-branches.md](reference-throwaway-branches.md).
 
+Approval each call needs:
+
+| Call | Approval needed |
+| --- | --- |
+| `--repo <repo> --apply <worktree-path>`, if you created that worktree, and its current branch is one you created and opened a PR from, and that PR merged | none |
+| `--repo <repo> --apply <worktree-path>` on any other worktree | the user's explicit approval |
+| `--apply` with no path | the user's explicit approval: it removes every merged worktree and orphan branch the scan lists, including other sessions' |
+| a scan without `--apply` | none; it changes nothing |
+| `--gh` added to any call above | the approval that call needs, and also the user's request for a GitHub lookup or a standing permission that covers one. `--gh` sends the name of each kept `UNMERGED` branch to GitHub in a read query, unpushed branches included. `--apply --gh` removes exactly what `--apply` removes; `--gh` only adds the PR notes |
+
 ```bash
 # post-task: remove the worktree you just merged
 ~/.agents/skills/_shared/worktree-cleanup.sh --repo <repo> --apply <worktree-path>
@@ -20,16 +30,6 @@ To push or delete a throwaway branch, such as a probe, read [reference-throwaway
 # also ask GitHub which kept branches have a merged PR at their tip (needs gh and jq)
 ~/.agents/skills/_shared/worktree-cleanup.sh --repo <repo> --gh
 ```
-
-Approval each call needs:
-
-| Call | Approval needed |
-| --- | --- |
-| `--repo <repo> --apply <worktree-path>`, if you created that worktree, and its current branch is one you created and opened a PR from, and that PR merged | none |
-| `--repo <repo> --apply <worktree-path>` on any other worktree | the user's explicit approval |
-| `--apply` with no path | the user's explicit approval: it removes every merged worktree and orphan branch the scan lists, including other sessions' |
-| a scan without `--apply` | none; it changes nothing |
-| `--gh` added to any call above | the approval that call needs, and also the user's request for a GitHub lookup or a standing permission that covers one. `--gh` sends the name of each kept `UNMERGED` branch to GitHub in a read query, unpushed branches included. `--apply --gh` removes exactly what `--apply` removes; `--gh` only adds the PR notes |
 
 If your merged branch has no worktree, first run `git -C <repo> worktree list`. If it shows the branch checked out anywhere, keep it. Otherwise run the scan without `--apply`, and delete only your branch, with the command from this table:
 

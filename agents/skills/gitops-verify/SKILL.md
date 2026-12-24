@@ -50,4 +50,4 @@ bash ~/.agents/skills/_shared/audit-priority-class.sh --missing   # MUST be empt
 ```
 - `--count` catches regression: `homelab-critical` should stay ≥ baseline.
 - `--missing` is the only honest signal: lists Running pods at NULL priority. **`--count` alone misses workloads silently kept at NULL** (e.g. F-30 2026-05-29 — 4 setup Jobs were missed by the file-map investigator and only caught by `--missing` post-deploy). Always run `--missing` before declaring a tier-injection task done.
-- Before you add `priorityClassName` to a HelmRelease, read `~/.agents/skills/_shared/REFERENCE-postrenderer-priorityclass.md`. It says how to check whether the chart reads that value and what to do if it does not.
+- `~/.agents/skills/_shared/REFERENCE-postrenderer-priorityclass.md` says how to check whether a chart reads `priorityClassName` and what to do if it does not. Read it before you add the value to a HelmRelease, and if `--missing` lists a pod from a HelmRelease that already sets it.

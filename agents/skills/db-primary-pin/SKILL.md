@@ -67,7 +67,7 @@ If a CNPG pin from the claude-telegram pod reaches the maintenance check, the CP
 - **Percona with no primary is out of scope.** `pin.sh` exits 1 with `expected one pod labelled as the MySQL primary`. Follow `db-operations/reference-ops.md` (two "(replica)" blocks) and memory `gotcha_cp_igc_link_flap`.
 - **Percona `downtimed` flag** appears briefly on old primary after orchestrator takeover. Auto-clears within minutes; not an error.
 - **CNPG promote** doesn't restart pods, only switches primary role. Spec-change restarts need `db-operations/reference-ops.md` § PostgreSQL restart.
-- **Pin drifts SILENTLY on spurious failover.** 2026-06-04: cnpg-operator (leader on wn2, flaky VXLAN) declared the healthy W1 primary dead → failover moved primary to wn2; nothing alerted, found a day later via flannel TX-drop forensics. After ANY node/network incident: `kubectl get cluster main-postgres -n databases -o jsonpath='{.status.currentPrimary}'` + Percona/Redis equivalents, re-pin if drifted. Mitigations live since `47fbf602`: `failoverDelay: 30` + operator nodeAffinity off wn2 (memory: gotcha_worker_node2_flannel_dns).
+- **Pin drifts SILENTLY on spurious failover.** 2026-06-04: cnpg-operator (leader on wn2, flaky VXLAN) declared the healthy W1 primary dead → failover moved primary to wn2; nothing alerted, found a day later via flannel TX-drop forensics. After ANY node/network incident: `kubectl get cluster main-postgres -n databases -o jsonpath='{.status.currentPrimary}'` + Percona/Redis equivalents, re-pin if drifted. Mitigations live since `cc26a7c8`: `failoverDelay: 30` + operator nodeAffinity off wn2 (memory: gotcha_worker_node2_flannel_dns).
 
 ## Tests
 

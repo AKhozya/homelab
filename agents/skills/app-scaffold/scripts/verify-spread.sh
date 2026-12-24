@@ -5,7 +5,7 @@
 # Usage:
 #   verify-spread.sh -n <ns> -l <label-selector>
 #   verify-spread.sh -n monitoring -l app.kubernetes.io/name=alertmanager
-#   verify-spread.sh -n databases -l cnpg.io/cluster=main-postgres --json
+#   verify-spread.sh -n databases -l cnpg.io/cluster=main-postgres,cnpg.io/podRole=instance --json
 
 set -euo pipefail
 

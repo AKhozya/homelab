@@ -54,7 +54,7 @@ kubectl run kyv-test -n <non-excluded-ns> --image=nginx:1.27.3 --dry-run=server 
 
 VP fine-grained webhooks **short-circuit**: the deny names only the FIRST failing policy, so per-policy attribution needs a probe that is compliant-except-target (Gate B 2026-07-12 proved all 12 this way). Also mind LimitRanger — it injects default limits BEFORE validating webhooks, so a limit-less probe legitimately passes require-resource-limits in any ns with a LimitRange (probe in one without, e.g. trivy-scan).
 
-## Namespace-exclude vs label-exclude precedent (F-38, 2026-05-26, `a35481fb`)
+## Namespace-exclude vs label-exclude precedent (F-38, 2026-05-26, `9352600a`)
 
 Don't add an entire namespace to `exclude:` to make a violation go away unless you genuinely accept ALL pods in that namespace bypassing the policy. Prefer workload-label exclude over namespace exclude. Precedent: F-38 narrowed `disallow-host-namespaces` whole-ns excludes for `databases`+`monitoring` → a `app.kubernetes.io/name: prometheus-node-exporter` label selector, which closed a real gap (`databases` is PSS `privileged`, so the whole-ns Kyverno exclude left host namespaces totally unguarded there). Verify the narrowed exclude with a positive `--dry-run=server` deny test in the previously-excluded ns.
 
@@ -64,5 +64,5 @@ When a workload needs host access, raising the *namespace* PSS level (`pod-secur
 
 ## Reference incident — Wave 1, 2026-05-23
 
-- F-3 + F-41 + F-42 + F-2b: extended `require-resource-limits` to init containers (Audit), surfaced 5 latent gaps (3 in-repo + 2 operator-managed), fix-forward (in-repo `resources:` + operator label-exclude), promoted Enforce. Total elapsed: ~25min from "0 fails baseline" to "0 fails Enforce live." Commits: c13d0403 (fix-forward), 8383ef35 (Enforce flip).
+- F-3 + F-41 + F-42 + F-2b: extended `require-resource-limits` to init containers (Audit), surfaced 5 latent gaps (3 in-repo + 2 operator-managed), fix-forward (in-repo `resources:` + operator label-exclude), promoted Enforce. Total elapsed: ~25min from "0 fails baseline" to "0 fails Enforce live." Commits: `f0fcb0f4` (fix-forward), `a52d3ff9` (Enforce flip).
 - See `[[project-ultrareview-learnings]]` memory file for full incident notes.

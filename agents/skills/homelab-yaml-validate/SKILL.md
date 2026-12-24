@@ -103,9 +103,18 @@ Server dry-run fails with `strict decoding error: unknown field "sops"` on any k
 
 ### A. Build + grep (cheap, works without cluster decrypt key)
 ```bash
-kubectl kustomize <path> > /tmp/built.yaml
-echo "exit=$?"
-grep -iE '<expected-removed-string>' /tmp/built.yaml && echo FAIL || echo PASS
+(
+  built=$(mktemp) || exit 1
+  trap 'rm -f "$built"' EXIT
+  kubectl kustomize <path> >"$built" || { echo "FAIL: the build failed"; exit 1; }
+  rc=0
+  grep -iE -- '<expected-removed-string>' "$built" || rc=$?
+  case $rc in
+  0) echo "FAIL: the string is still in the output"; exit 1 ;;
+  1) echo PASS ;;
+  *) echo "FAIL: grep could not run the search"; exit 1 ;;
+  esac
+)
 ```
 
 ### B. Flux build (decrypts via cluster's kustomize-controller Secret)

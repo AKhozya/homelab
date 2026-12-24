@@ -12,7 +12,7 @@ in the homelab repo, so look at homelab's runs, not the fork's (§ "CI jobs with
 | every homelab job ends with zero executed steps (a billing block) | stop before you build or push. The version-bump PR cannot merge, because its required checks cannot pass, and only the operator can change that. Tell the operator, and go on only after the checks can pass |
 | other homelab jobs run their steps, and only the build workflow fails | build on the Mac with the steps below |
 
-1. Pull the fork and run the fork's CI steps (SKILL.md § 2).
+1. Make a worktree of the fork's latest `origin/main`, and run the fork's CI steps in it (SKILL.md § 2).
 2. Pick the version: the next patch above the higher of the deployed tag and the newest git tag. If a
    Renovate PR is still open, the git tag is the higher one. Never reuse a version, because the push
    overwrites the image that has it.
@@ -25,7 +25,7 @@ in the homelab repo, so look at homelab's runs, not the fork's (§ "CI jobs with
 3. Start Rancher and set `DOCKER_HOST` (SKILL.md § 3), then build amd64, under emulation on Apple silicon:
 
    ```bash
-   cd /Users/akhozya/source-code/claude-telegram-bot
+   cd /Users/akhozya/source-code/claude-telegram-bot-<task>
    docker build --platform linux/amd64 \
      --build-arg BUILD_TS=$(date -u +%Y%m%dT%H%M%SZ) \
      -t ghcr.io/akhozya/claude-telegram-bot:<VERSION> .
@@ -107,10 +107,10 @@ They matter MORE on this path, not less: the missing `mcp-config.ts` defect was 
 (a local build masks it with the developer's own config), so a CI-built image is exactly the one
 to verify.
 
-## Why pull the fork first
+## Why start from the latest fork main
 
 Renovate lands "Lock file maintenance" PRs on the fork, and **the lockfile is what
-moves the Agent SDK**. If you build without pulling, the build installs the older SDK. The surface
+moves the Agent SDK**. If you build locally from an older commit, the image can get an older SDK. The surface
 probe then reports that version, so it does not validate the updated dependency.
 
 ## In-cluster test run: safety and cost
