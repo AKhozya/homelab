@@ -65,13 +65,6 @@ spec:
         superuser: true
         passwordSecret:
           name: postgres-admin-user
-      - name: n8n
-        ensure: absent
-        comment: n8n application user
-        login: true
-        createdb: true
-        passwordSecret:
-          name: n8n-db-user
       - name: mealie
         ensure: present
         comment: Mealie application user
