@@ -151,7 +151,6 @@ printf '%s\n' "$1" >>"$DBSW_TEST_CASE/telegram"
 EOF
 cat >"$TMP/shim/kubectl" <<'EOF'
 #!/usr/bin/env bash
-if [[ -f $DBSW_TEST_CASE/n8n.json ]]; then cat "$DBSW_TEST_CASE/n8n.json"; exit 0; fi
 echo "kubectl stub: no cluster here" >&2
 exit 1
 EOF
@@ -338,7 +337,6 @@ t_status_10() {
   [[ $(heading) == "⚠️ Node maintenance INCOMPLETE — skipped: $W1 (db: skipped: pg-ready exit 10: replica-unhealthy: not streaming)" ]] ||
     fail "heading '$(heading)'"
   summary_has "DB unfinished: $W1 skipped pg-ready exit 10: replica-unhealthy: not streaming"
-  summary_has "n8n Ready: unknown"
 }
 
 # A stop at the first worker: the fact and STOP end the second worker and the VM.
@@ -413,7 +411,6 @@ t_status_30() {
 
 t_all_proceed() {
   setup all_proceed
-  printf '%s' '{"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}' >"$C/n8n.json"
   run_attempt
   expect_ok
   expect_outcomes
@@ -421,8 +418,8 @@ t_all_proceed() {
   no_series
   [[ $(heading) == '✅ Node maintenance complete' ]] || fail "heading '$(heading)'"
   summary_has "Post-reboot node checks failed: 0"
-  summary_has "n8n Ready: true"
   summary_lacks_re '^DB '
+  [[ $(fact '.summary' | grep -c .) -eq 5 ]] || fail "summary has $(fact '.summary' | grep -c .) lines, want 5"
   report_lacks_re '^FAIL db'
   local n
   n=$(grep -c " NM_RUN_ID=$RID\$" "$C/calls" || true)
@@ -634,7 +631,7 @@ t_switch_off() {
   [[ ! -e $C/calls ]] || fail "the driver was called"
   [[ ! -e $C/runs ]] || fail "a run directory was created"
   [[ $(cat "$C/out/nm_run_id") == "$RID" ]] || fail "nm_run_id not set with the switch off"
-  # The summary equals today's: five lines, no DB or n8n line.
+  # The summary equals today's: five lines, no DB line.
   local s
   s=$(fact '.summary')
   [[ $(printf '%s\n' "$s" | sed -n 1p) == '✅ Node maintenance complete' ]] || fail "heading '$(heading)'"

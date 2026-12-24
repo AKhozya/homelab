@@ -49,12 +49,12 @@
 # | databases, percona-mysql, obsidian | database data and credentials                           |
 # | executor                           | a shell reads the key and database that protect every   |
 # |                                    | upstream API key. It can also write `.owner-set`        |
-# | backup-replication, n8n,           | zero exec calls in the bot's transcripts                |
-# | trivy-scan, home-assistant         |                                                         |
+# | backup-replication, trivy-scan,    | zero exec calls in the bot's transcripts                |
+# | home-assistant                     |                                                         |
 # | default, kube-public,              | no workloads                                            |
 # | kube-node-lease                    |                                                         |
 #
-# The zero-exec-calls row is not an egress boundary. backup-replication, n8n and trivy-scan allow
+# The zero-exec-calls row is not an egress boundary. backup-replication and trivy-scan allow
 # TCP 443 to the internet with private ranges excepted, which is less than most bound namespaces
 # allow. home-assistant allows every port to 192.168.0.0/16. Before binding any namespace, read
 # its NetworkPolicies and its pods' hostNetwork/hostPID, and add its row above.

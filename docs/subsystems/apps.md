@@ -15,7 +15,6 @@ Each app has one directory under `apps/<name>/`. Image versions: pinned in each 
 | **home-assistant** | home-assistant | PVC | MySQL | OIDC | int | Smart home; not in the Cloudflare tunnel config (verified 2026-09-27: `sops -d infrastructure/configs/cloudflare/cloudflared-config-secret.yaml \| grep hostname`) |
 | **linkwarden** | linkwarden | PVC + Meilisearch PVC | PostgreSQL | OIDC | both | Bookmarks |
 | **mealie** | mealie | PVC | PostgreSQL | OIDC | both | Recipes |
-| **n8n** | n8n | PVC | PostgreSQL | — (native user mgmt; SSO is Enterprise-only) | both | Workflow automation |
 | **audiobookshelf** | audiobookshelf | PVCs: audiobooks, podcasts, config, metadata | sqlite | OIDC | both | Audio library |
 | **obsidian** | obsidian | — | CouchDB (`databases` ns) | — | both | LiveSync clients reach CouchDB through the tunnel hostname `couchdb.h0melab.work`, behind Cloudflare Access Service Auth |
 | **pricebuddy** | pricebuddy | PVC | MySQL | — | int | Price tracking; sidecars `seleniumbase-scrapper` + `apprise` |
@@ -48,13 +47,13 @@ Each app has one directory under `apps/<name>/`. Image versions: pinned in each 
   |---|---|---|
   | `csp-strict-enforced` | `'self'` | couchdb (Fauxton) |
   | `csp-inline-enforced` | `'self' 'unsafe-inline'` | executor, homehub, homepage, mealie, paperless-ngx |
-  | `csp-permissive-enforced` | `'self' 'unsafe-inline' 'unsafe-eval'`; an app opts in if it needs eval or WebAssembly | audiobookshelf, authentik, home-assistant, immich, linkwarden, n8n, pricebuddy, stirling-pdf, uptime-kuma |
+  | `csp-permissive-enforced` | `'self' 'unsafe-inline' 'unsafe-eval'`; an app opts in if it needs eval or WebAssembly | audiobookshelf, authentik, home-assistant, immich, linkwarden, pricebuddy, stirling-pdf, uptime-kuma |
 - Rate limits. Both carry an explicit `period`; if `period` is missing, `average` counts per **second**:
 
   | Middleware | average | period | burst | Apps |
   |---|---|---|---|---|
   | `rate-limit-standard` | 300 | 1m | 150 | the default |
-  | `rate-limit-high-frequency` | 600 | 1m | 300 | couchdb, home-assistant, immich, n8n |
+  | `rate-limit-high-frequency` | 600 | 1m | 300 | couchdb, home-assistant, immich |
 - **authentik carries no rate-limit middleware at all** — its chain is redirect-https, security-headers, csp-permissive-enforced. Throttling the SSO provider breaks the auth flow for every app behind it.
 - Image-pin CI gate: `scripts/ci/image-pin-audit.sh` in `validate.yaml` enforces `major.minor.patch` (or a digest) on every image (Kyverno only catches `:latest`/no-tag); `postgres` and `postgresql` images may use a two-part `major.minor` tag, because upstream has no patch number
 - DB usernames = app name (CNPG `managed.roles` for PG, ACL for Redis, GRANT for MySQL)

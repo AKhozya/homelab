@@ -295,7 +295,7 @@ Each outcome reaches three places:
 | Place | Form |
 |---|---|
 | `/var/log/node-maintenance/post-reboot-check.txt` | `FAIL db <worker> <outcome> step=<step> reason=<reason>`. If phase 2 could not write the lines of this run, the report says `FAIL db - unknown step=- reason=database-outcome-unwritten` |
-| the Telegram summary | `DB unfinished: <worker> <outcome> <reason>`, plus `DB moves:` per worker and `n8n Ready:` |
+| the Telegram summary | `DB unfinished: <worker> <outcome> <reason>`, plus `DB moves:` per worker |
 | `/var/lib/node_exporter/textfile/node_maintenance_db_switchover_phase2.prom` | `node_maintenance_db_switchover_unfinished{worker,outcome,run} 1`. Each run rewrites the whole file, so the next run clears the old series |
 
 `NodeMaintenanceDBSwitchoverStopped` also fires on `node_maintenance_db_switchover_stop_active` if no stopped phase 2 record exists, for example after a standalone `mysql-move`. That metric is 1 if a stop marker exists or if `db-switchover.sh` cannot list its marker directory; the alert text covers both cases. The alert descriptions hold the full commands. Neither alert is in `silence_alertnames`.

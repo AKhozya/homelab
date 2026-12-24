@@ -277,7 +277,7 @@ spec:
                   # A single size floor does not fit these archives: a near-empty PVC such
                   # as audiobookshelf-podcasts gives a 4 KB archive. tar -t and the
                   # .sha256 catch truncation instead.
-                  PVC_EXPECTED=14
+                  PVC_EXPECTED=13
                   validate_pvc() {
                     local label="PVC"
                     local newest

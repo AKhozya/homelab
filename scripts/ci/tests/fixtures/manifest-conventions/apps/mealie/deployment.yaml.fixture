@@ -1,30 +1,25 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: n8n
-  namespace: n8n
+  name: mealie
 spec:
   replicas: 1
   revisionHistoryLimit: 2
-  # Recreate, not RollingUpdate: during a rolling update two n8n mains share one database, so
-  # both run schedules and the new one runs migrations while the old one still runs.
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
-      app: n8n
+      app: mealie
   template:
     metadata:
       labels:
-        app: n8n
+        app: mealie
     spec:
-      serviceAccountName: n8n
+      serviceAccountName: mealie
       automountServiceAccountToken: false
       priorityClassName: homelab-standard
       securityContext:
-        fsGroup: 1000
-        runAsUser: 1000
-        runAsGroup: 1000
+        fsGroup: 911
+        runAsUser: 911
+        runAsGroup: 911
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
@@ -33,20 +28,21 @@ spec:
           image: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
           envFrom:
             - secretRef:
-                name: n8n-env
+                name: mealie-env
           env:
-            # Overrides DB_POSTGRESDB_HOST from n8n-env so this check connects to main-postgres-rw directly.
-            - name: DB_POSTGRESDB_HOST
+            # mealie-env points POSTGRES_SERVER at the PgBouncer pooler; this check overrides it
+            # to reach main-postgres-rw directly.
+            - name: POSTGRES_SERVER
               value: main-postgres-rw.databases.svc.cluster.local
           command:
             - sh
             - -c
             - |
-              echo "Waiting for Database CRD to create ${DB_POSTGRESDB_DATABASE}..."
+              echo "Waiting for Database CRD to create ${POSTGRES_DB}..."
               MAX_RETRIES=60
               RETRY_COUNT=0
 
-              until pg_isready -h "$DB_POSTGRESDB_HOST" -p "$DB_POSTGRESDB_PORT" -U "$DB_POSTGRESDB_USER" -d "$DB_POSTGRESDB_DATABASE" > /dev/null 2>&1; do
+              until pg_isready -h "$POSTGRES_SERVER" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" > /dev/null 2>&1; do
                 RETRY_COUNT=$((RETRY_COUNT + 1))
                 if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
                   echo "ERROR: Database not created by CRD after ${MAX_RETRIES} attempts"
@@ -56,7 +52,7 @@ spec:
                 sleep 2
               done
 
-              echo "Database ${DB_POSTGRESDB_DATABASE} is ready!"
+              echo "Database ${POSTGRES_DB} is ready!"
           resources:
             requests:
               cpu: "10m"
@@ -72,18 +68,14 @@ spec:
             capabilities:
               drop: ["ALL"]
       containers:
-        - name: n8n
-          image: n8nio/n8n:3.4.3
+        - name: mealie
+          image: ghcr.io/mealie-recipes/mealie:v3.33.0
           ports:
-            - containerPort: 5678
+            - containerPort: 9000
               name: http
           envFrom:
             - secretRef:
-                name: n8n-env
-          env:
-            # Pre-migrate storage path before n8n v3 renames binaryData → storage
-            - name: N8N_MIGRATE_FS_STORAGE_PATH
-              value: "true"
+                name: mealie-env
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -92,51 +84,44 @@ spec:
               drop: ["ALL"]
           startupProbe:
             httpGet:
-              path: /healthz
-              port: 5678
+              path: /api/app/about
+              port: 9000
             initialDelaySeconds: 60
             periodSeconds: 5
             timeoutSeconds: 5
             failureThreshold: 6
           livenessProbe:
             httpGet:
-              path: /healthz
-              port: 5678
+              path: /api/app/about
+              port: 9000
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
-            # /healthz answers {status:'ok'} unconditionally — it never touches the database.
-            # /healthz/readiness returns 503 unless `connected && migrated && fullyReady`
-            # (abstract-server.js in the 2.31.6 image). On 2026-07-25 n8n sat 1/1 Ready for
-            # 8 hours serving 503s after its Postgres pool gave up on a transient blip,
-            # because readiness was on /healthz. Liveness and startup deliberately stay on
-            # /healthz: a database dependency in liveness turns a Postgres failover into a
-            # CrashLoopBackOff, and in startup it would fail the pod before the DB is up.
             httpGet:
-              path: /healthz/readiness
-              port: 5678
-            periodSeconds: 5
-            timeoutSeconds: 3
+              path: /api/app/about
+              port: 9000
+            periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 3
           resources:
             requests:
               cpu: "100m"
-              memory: "448Mi"
+              memory: "512Mi"
             limits:
               cpu: "1000m"
               memory: "1Gi"
           volumeMounts:
-            - name: n8n-data
-              mountPath: /home/node/.n8n
+            - name: mealie-data
+              mountPath: /app/data
             - name: tmp
               mountPath: /tmp
             - name: cache
-              mountPath: /home/node/.cache
+              mountPath: /.cache
       volumes:
-        - name: n8n-data
+        - name: mealie-data
           persistentVolumeClaim:
-            claimName: n8n-data-pvc
+            claimName: mealie-data-pvc
         - name: tmp
           emptyDir: {}
         - name: cache

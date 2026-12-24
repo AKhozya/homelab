@@ -141,7 +141,7 @@ Service port directly. It has no egress to the `traefik` namespace:
 
 | cloudflared may reach | Why |
 |---|---|
-| App namespaces: audiobookshelf, authentik, immich, linkwarden, mealie, n8n, paperless-ngx, stirling-pdf | their tunnel hostnames |
+| App namespaces: audiobookshelf, authentik, immich, linkwarden, mealie, paperless-ngx, stirling-pdf | their tunnel hostnames |
 | `executor` | a Workers VPC Service for Percy's Worker; no tunnel hostname |
 | `databases` | CouchDB, for Obsidian sync |
 | `rustdesk` | RustDesk clients on Cloudflare WARP (Cloudflare's device VPN) |
@@ -158,7 +158,7 @@ repo, so nothing here can check them for drift. This table records what was deci
 |---|---|---|
 | `couchdb` | Cloudflare Access, **Service Auth** action | Obsidian LiveSync is a headless client with a shared CouchDB password and no sign-in page, so the edge has to authenticate it. Use the `Service Auth` action, not `Allow`, and keep `Use Internal API` off. |
 | `authentik` | none, by design | It is the identity provider; a gate at the edge would lock every other app out of its sign-in. Sign-in is passkey-first, with no password. |
-| `audiobooks`, `immich`, `linkwarden`, `mealie`, `n8n`, `paperless`, `stirling` | none; each app signs users in through Authentik (OIDC) | A gate at the edge would add a second prompt without adding a factor. **Accepted cost:** each app's own sign-in page faces the internet, so a bug in its sign-in is exposed to the internet, not only to the LAN. |
+| `audiobooks`, `immich`, `linkwarden`, `mealie`, `paperless`, `stirling` | none; each app signs users in through Authentik (OIDC) | A gate at the edge would add a second prompt without adding a factor. **Accepted cost:** each app's own sign-in page faces the internet, so a bug in its sign-in is exposed to the internet, not only to the LAN. |
 
 If you add a tunnel hostname, pick one of these three rows and add the hostname to it.
 
@@ -209,7 +209,7 @@ the container runs as the image's user, which may be root.
 
 | Engine | Operator | Notes |
 |---|---|---|
-| PostgreSQL | CloudNativePG (`main-postgres`) | One shared cluster, primary and replica. Each app gets a role from `managed.roles` and a `Database` resource; the role has the app's name. A PgBouncer pooler reuses database connections for linkwarden, paperless-ngx, mealie and n8n. immich-server, authentik and blocky connect to the primary directly; immich-server's startup advisory lock fails under transaction pooling. |
+| PostgreSQL | CloudNativePG (`main-postgres`) | One shared cluster, primary and replica. Each app gets a role from `managed.roles` and a `Database` resource; the role has the app's name. A PgBouncer pooler reuses database connections for linkwarden, paperless-ngx and mealie. immich-server, authentik and blocky connect to the primary directly; immich-server's startup advisory lock fails under transaction pooling. |
 | MySQL | Percona | Primary and replica, HAProxy in front. The operator has no user resource, so app users come from SQL. |
 | CouchDB | Helm chart | Two nodes; serves Obsidian sync. |
 | Redis | OT operator | In memory, with Sentinel. Authentik uses Postgres only. |

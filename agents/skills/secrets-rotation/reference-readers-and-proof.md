@@ -31,7 +31,7 @@ If you read pooler logs by hand, these constraints apply; the script handles eac
 | Constraint | Effect if ignored |
 |---|---|
 | `kubectl logs -l` returns the last 10 lines per pod unless `--tail=-1` is given | a check reports "0 auth failures" over lines it never read (happened 2026-10-02) |
-| user names can hold digits | a `[a-z_-]` pattern misses `n8n` |
+| user names can hold digits | a `[a-z_-]` pattern misses a name such as `app2` |
 | PgBouncer logs `login attempt` before authentication | an attempt count includes logins that then failed |
 
 Plus: only Watchdog firing (`_shared/check-alerts.sh`). A secret diff is ciphertext, so a

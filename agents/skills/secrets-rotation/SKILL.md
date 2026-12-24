@@ -67,13 +67,13 @@ until its pods are cycled. So cycle immediately after `fr`.
 
 ```bash
 R=~/.agents/skills/_shared/rotate-pg-roles.sh
-"$R" --list mealie linkwarden paperless immich n8n   # copies found by VALUE; expect >= 2 each
-"$R" mealie linkwarden paperless immich n8n          # one new password per role, every copy
+"$R" --list mealie linkwarden paperless immich   # copies found by VALUE; expect >= 2 each
+"$R" mealie linkwarden paperless immich          # one new password per role, every copy
 ~/.agents/skills/_shared/sops-changed-keys.sh        # only the password keys changed, rest identical
-"$R" --list mealie linkwarden paperless immich n8n   # same copies again = they all agree
+"$R" --list mealie linkwarden paperless immich   # same copies again = they all agree
 # commit, merge-worktree.sh, fr: source, infrastructure-configs, apps
 # then cycle every app at once (parallel restart-workload.sh, one per app)
-~/.agents/skills/_shared/pooler-login-proof.sh <fr time, RFC3339> mealie linkwarden paperless n8n
+~/.agents/skills/_shared/pooler-login-proof.sh <fr time, RFC3339> mealie linkwarden paperless
 ```
 
 Authentik is a CNPG role too: rotate it with its Django key as one step, before the OIDC batch

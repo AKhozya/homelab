@@ -17,7 +17,7 @@ A snapshot of what runs in the cluster and how it's postured. For *why* it's bui
 
 ## Applications
 
-The 18 apps, with namespace, storage, database, SSO and external access, are listed in [subsystems/apps.md](subsystems/apps.md). The claude-telegram bot's RBAC boundary, set 2026-08-06 (`apps/claude-telegram/rbac.yaml`):
+The 17 apps, with namespace, storage, database, SSO and external access, are listed in [subsystems/apps.md](subsystems/apps.md). The claude-telegram bot's RBAC boundary, set 2026-08-06 (`apps/claude-telegram/rbac.yaml`):
 
 | Access | Scope |
 |---|---|
@@ -33,7 +33,7 @@ The 18 apps, with namespace, storage, database, SSO and external access, are lis
 
 | Engine | Replicas | HA | Proxy | Key apps |
 |---|---|---|---|---|
-| PostgreSQL (CloudNativePG) | 2 | Streaming replication | PgBouncer for Linkwarden, Mealie, n8n and Paperless; Immich, Authentik and Blocky connect directly | Authentik, Blocky, Immich, Linkwarden, Mealie, n8n, Paperless |
+| PostgreSQL (CloudNativePG) | 2 | Streaming replication | PgBouncer for Linkwarden, Mealie and Paperless; Immich, Authentik and Blocky connect directly | Authentik, Blocky, Immich, Linkwarden, Mealie, Paperless |
 | MySQL (Percona) | 2 | Async replication | HAProxy | Home Assistant, Uptime Kuma, PriceBuddy |
 | Redis (OT-operator) | 1 master + 1 replica + 3 Sentinels | Sentinel quorum (2 of 3) | Static master Service (Sentinel-elected) | Paperless, Immich, Blocky |
 | CouchDB | 2 | Active-active | — | Obsidian sync |
@@ -45,7 +45,7 @@ DB role name = app name. Postgres roles and databases come from CNPG (`managed.r
 - Per-engine logical dumps overnight: Postgres 03:00, CouchDB 03:05, PVCs 03:10, MySQL 03:15. The NAS keeps **30 days**; the nodes run no local age sweep.
 - 03:30 replication CronJob on worker-node → NAS (rsync daemon :50555, 30-day history, 500 GB cap). W2 today-only safety leg removed 2026-07-17.
 - **Immich library** (weekly, Sun 03:00 UTC): `immich-backup` on **worker-node-2** pulls the NAS-resident library (rsync `personal_folder` module) → tar+sha on W2 + push to the NAS `akhozya-pool1` pool = 2 physical copies on different filesystems, keep-2 each. (W1 `immich-library` PVC decommissioned 2026-07-14, commit `a32f6ef8`.)
-- Replication validates all 17 artifacts every night (3 DB dumps, 14 PVC archives: SHA-256 + tar + size + age). If one type fails, the other types still reach the NAS, the failed type stays on worker-node, and the Job fails. `PVC_EXPECTED=14` in backup-replication must match `CRITICAL_PVCS` in pvc-backup. backup-replication and pvc-backup run once, with no retry (`54b4069a`, `dca36ccf`). Telegram alerts go out on failure only.
+- Replication validates all 16 artifacts every night (3 DB dumps, 13 PVC archives: SHA-256 + tar + size + age). If one type fails, the other types still reach the NAS, the failed type stays on worker-node, and the Job fails. `PVC_EXPECTED=13` in backup-replication must match `CRITICAL_PVCS` in pvc-backup. backup-replication and pvc-backup run once, with no retry (`54b4069a`, `dca36ccf`). Telegram alerts go out on failure only.
 
 ## Monitoring
 
@@ -72,7 +72,7 @@ DB role name = app name. Postgres roles and databases come from CNPG (`managed.r
 
 ## External access
 
-- **Cloudflare Tunnel** fronts the internet-reachable apps (Authentik, CouchDB, Audiobookshelf, Linkwarden, Stirling-PDF, Mealie, Paperless, Immich, n8n) — outbound-initiated, so the router opens zero inbound ports.
+- **Cloudflare Tunnel** fronts the internet-reachable apps (Authentik, CouchDB, Audiobookshelf, Linkwarden, Stirling-PDF, Mealie, Paperless, Immich) — outbound-initiated, so the router opens zero inbound ports.
 - **Internal:** Blocky serves LAN-client DNS; Traefik terminates internal ingress. Cluster DNS is a `coredns-ha` DaemonSet behind `10.43.0.10`: one pod on each node except `immich-vm`, whose taint it does not tolerate.
 - **Domain:** `h0melab.work` (TLS via cert-manager DNS-01).
 - **WARP device profiles:** Zero Trust managed-network beacon at `192.168.1.129:18443` (LAN-only TLS endpoint, `apps/rustdesk/beacon-*`) auto-switches every enrolled device — home = "Home LAN - direct" (tunnel nothing), away = Default (tunneled `.129/32` for remote RustDesk).
@@ -104,7 +104,7 @@ Worker self-heal watchdogs: `clusterip_heal` (post-reboot kube-proxy DNAT wedge 
 | 2027-01 (monthly review) | Monthly restore drill: MySQL (skill `backup-restore-drill`). PostgreSQL passed on 2026-12-22 |
 | 2027-01 (monthly, by the operator) | Run `.backup/secrets-backup.sh` and move the archive to 1Password. The last archive is from 2026-12-22 22:57 UTC. Archives made from 2026-11-09 until the script fix of 2026-12-22 (PR #1863) lack `blocky-credentials` |
 | Each monthly review until done | Check that a k3s minor PR waits for Dashboard approval; no release has tested this yet. If `gh api 'repos/k3s-io/k3s/git/matching-refs/tags/v1.38.' --jq '[.[].ref] - [.[].ref \| select(contains("-rc"))] \| length'` prints 0, k3s has no 1.38 release yet: keep this row. Otherwise `gh issue view 32 -R AKhozya/homelab --json body --jq .body \| grep -A3 -i '^## Pending Approval'` must list the k3s update, and no open k3s PR may exist before you tick it. Then follow the `k3s-upgrade` skill (release notes first) and delete this row |
-| Next planned `main-postgres` switchover (needs operator approval) | Prove the n8n liveness restart with [runbooks/n8n-liveness-proof.md](runbooks/n8n-liveness-proof.md). Until it records outcome B, `kubectl -n n8n delete pod -l app=n8n` stays the remedy for a stuck n8n |
+| 2027-02 (monthly review) | Delete the n8n skip in the PostgreSQL restore loop of `docs/disaster-recovery/README.md`. The last archive that holds an n8n dump leaves the NAS by about 2027-01-25 |
 | Each monthly review until done | Authentik bug goauthentik/authentik#27621: blueprint `40-remove-password-binding` fails with `RelatedObjectDoesNotExist` each time Authentik re-applies it (seen 2026-11-05). The binding it deletes is already gone: a database check on 2026-11-05 found no password stage in `default-authentication-flow`. If `gh issue view 27621 -R goauthentik/authentik --json state -q .state` prints CLOSED, confirm the fix is in the deployed Authentik version, then check the worker logs after the next blueprint change |
 | Each monthly review | IPv6 (on since 2026-11-15): in the eero app the IPv6 firewall rule list is empty and UPnP is off. `blocky_fallback_ra_rdnss{state="fallback_only"}` is 1. The CP's `<private range>::53` address is the eero's IPv6 DNS primary |
 | Each monthly review until done | Ask the operator whether to plan the dual-stack rebuild this month. The operator deferred it on 2026-12-03. K3s cannot add dual-stack to a running cluster, so dual-stack needs a rebuild. The five preparatory PRs (#1617, #1623, #1627, #1628, #1667) have merged. The cut-over waits for decision 11: 14 quiet days in a row on the CP link. Count only full UTC days that monitoring covers, and check each carrier change on the CP's `enp3s0` against the CP's boots. If a change falls outside a boot, or a day lacks coverage, the count starts again. `NodeNetworkLinkFlapping` fires only above 4 changes in 10 minutes, so a silent alert does not prove a quiet day. The CP link meets the 14-day requirement: from 2026-12-01 through 2026-12-21 every full day has at least 1438 of 1440 samples, and each carrier change falls in a boot (2026-12-05, 12-12, 12-13 and 12-19). Check the days since then again before the cut-over. The next step is the rebuild plan: brainstorm, then a written plan. This repo ignores the plan's inputs. The private repo `AKhozya/homelab-rebuild-research` holds a copy. Before each monthly review, run its `sync.sh` on the operator's Mac. If the sync changes any files, commit and push those changes in the private repo. The inputs:<br>main tree `docs/plans/`: `2026-11-17-k3s-dual-stack.md` (decisions), `2026-11-19-dual-stack-lab.md` (lab; Task 9 lists the production blockers), `2026-11-24-dual-stack-pre-rebuild-design.md`<br>`~/lab/out/`: `results.md`, `production-drafts.md`, `patches/`<br>Time the copy from the NAS and each database restore before choosing the window |

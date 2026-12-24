@@ -18,6 +18,20 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-24 — n8n removed
+
+The operator no longer uses n8n. All three of its workflows were inactive and its execution table was empty.
+
+| Item | Result |
+|---|---|
+| App | this change deletes `apps/n8n/`, and Flux then deletes the namespace. That deletes the PVC and its data too: `prune: disabled` on the PVC stops only Flux, not the namespace deletion |
+| Database | CNPG drops the `n8n` database and role through `ensure: absent`. A second PR then removes both entries and the `n8n-db-user` Secret. If one PR removed the entries at once, CNPG would leave the database and the role behind |
+| External access | the tunnel hostname is out of both keys of `cloudflared-config-secret.yaml`. A cloudflared pod needs a restart to send the new routes to Cloudflare, because its init container does the PUT |
+| Backups | `CRITICAL_PVCS` and `PVC_EXPECTED` go from 14 to 13 together. Older archives that hold n8n data leave the NAS with the 30-day sweep. Until then the PostgreSQL restore loop in the DR runbook skips `n8n.dump`, because its database no longer exists |
+| Secret backup | `.backup/secrets-backup.sh` stops if `.backup/secrets/` already exists, so a leftover directory cannot carry old n8n secrets into a new archive |
+| Node maintenance | the phase 2 Telegram summary no longer has an `n8n Ready:` line |
+| CI fixtures | mealie's Deployment, Job and kustomization and obsidian's `init-script.yaml` replace the stored n8n files |
+
 ### 2026-12-22 — Monthly restore drill: PostgreSQL
 
 The first recorded monthly drill. All seven databases of `postgres_20261222_030001.tar.gz` restored with no `pg_restore` error.
@@ -200,7 +214,7 @@ At the operator's request, an agent started run `nm-1797172409` with `trigger-re
 | MySQL | `mysql-move` moved the primary off each worker before its cordon: worker-node in 55 s, worker-node-2 in 53 s |
 | Postgres | CNPG logged `SwitchingOver` after the cordon of worker-node-2, the worker that held the primary; no failover |
 | stops | `node_maintenance_db_switchover_stop_active` 0, no `FAIL db` line |
-| n8n | outcome A of the [liveness runbook](runbooks/n8n-liveness-proof.md), on a second baseline. The drain of worker-node evicted the first baseline pod at 14:42:28, so the agent took the baseline again for its replacement at 14:45:41, before the Postgres switchover. Readiness probes failed from 14:49:42. The pod was not Ready from 14:49:52 to 14:49:57. It recovered with the same container and 0 restarts. The kubelet restart path stays unproven |
+| n8n | outcome A of the liveness runbook (`docs/runbooks/n8n-liveness-proof.md`, deleted 2026-12-24), on a second baseline. The drain of worker-node evicted the first baseline pod at 14:42:28, so the agent took the baseline again for its replacement at 14:45:41, before the Postgres switchover. Readiness probes failed from 14:49:42. The pod was not Ready from 14:49:52 to 14:49:57. It recovered with the same container and 0 restarts. The kubelet restart path stays unproven |
 
 In all four takeovers so far, orchestrator wrote a recovery into `/api/audit-recovery` within 1 s of the takeover's start. The [node-maintenance README](../node-maintenance/README.md#planned-takeovers-in-orchestrators-recovery-list) says how to tell these records from a real failover.
 
@@ -286,7 +300,7 @@ A planned CNPG switchover of `main-postgres` at 15:12–15:13 UTC left n8n 3.4.5
 | Cause | n8n's DB monitor skips a failed health ping if no pooled connection is free ("not counted, no pooled connection free"), so it never rebuilds a pool whose 2 connections both hang (`db-connection-monitor.ts` lines 203–208 at tag `n8n@3.4.5`). `/healthz/readiness` returned 503 the whole time. Liveness was on `/healthz`, which never touches the DB, so the kubelet never restarted n8n |
 | Change | `apps/n8n/deployment.yaml`: startup and liveness move to `/healthz/readiness`. Startup can take up to about 30 min; liveness counts only after it passes. If a migration takes longer, the startup probe restarts n8n mid-migration. Liveness restarts n8n after 20 consecutive failed samples, 30 s apart (about 10 min). This reverses the July choice (`4b9f5e6a`) to keep liveness off the DB; the operator chose the 10 min and 30 min values |
 | Accepted cost | a Postgres outage or a fully busy pool that lasts about 10 min also restarts n8n, and running executions stop. If the HTTP server stops answering, the kubelet restarts it after about 10 min instead of 30 s |
-| Pending | proof at the next planned switchover: [runbooks/n8n-liveness-proof.md](runbooks/n8n-liveness-proof.md) |
+| Pending | proof at the next planned switchover: `docs/runbooks/n8n-liveness-proof.md`, deleted 2026-12-24 when n8n was removed |
 
 ### 2026-12-07 — Renovate updates the vmutils checksum
 

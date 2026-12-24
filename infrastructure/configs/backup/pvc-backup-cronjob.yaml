@@ -101,7 +101,6 @@ spec:
                   linkwarden/meilisearch-data/*meilisearch-data*
                   pricebuddy/pricebuddy-storage/*pricebuddy-storage*
                   mealie/mealie-data-pvc/*mealie-data-pvc*
-                  n8n/n8n-data-pvc/*n8n-data-pvc*
                   rustdesk/rustdesk-data/*rustdesk-data*
                   "
 

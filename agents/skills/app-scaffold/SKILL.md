@@ -48,7 +48,7 @@ Canonical example: `apps/mealie/` (Postgres through PgBouncer, OIDC, Cloudflare 
   | `traefik-csp-strict-enforced` | also drops inline | to tighten |
 
   If an app needs eval or wasm, **browser-verify that first** — read the live DevTools console under a report-only header; the `csp-reporter` soak is **non-functional** (cluster-internal `report-uri`, unreachable from a browser, Loki always empty). Per-app verdicts + deep gotcha: memory `project_csp_rollout.md`.
-- **Rate limits** (via middleware): `rate-limit-standard` default; `rate-limit-high-frequency` for n8n/immich/home-assistant; **none on authentik** (auth flow breaks).
+- **Rate limits** (via middleware): `rate-limit-standard` default; `rate-limit-high-frequency` for immich/home-assistant; **none on authentik** (auth flow breaks).
 - **Dual access** (internal + Cloudflare Tunnel): internal = this Traefik Ingress; external = a hostname row in centralized SOPS `infrastructure/configs/cloudflare/cloudflared-config-secret.yaml` + a `cloudflare-tunnel` NetworkPolicy ingress from-block. **NOT** a second Ingress manifest.
 - **Namespace**: bare app name (e.g. `immich`). (`traefik-` prefixes a *middleware* namespace, not the app ns.)
 

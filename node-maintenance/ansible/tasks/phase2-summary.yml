@@ -1,21 +1,4 @@
 ---
-# One reading at the end of the run: whether the n8n pod is Ready then. It does not watch n8n
-# through the database moves.
-- name: Read n8n readiness for the summary
-  ansible.builtin.shell: |
-    set -o pipefail
-    kubectl --kubeconfig={{ kubeconfig_path }} -n n8n get pods -l app=n8n -o json --request-timeout=20s \
-      | jq -r 'if (.items | length) == 0 then "absent"
-               else ([.items[] | any(.status.conditions[]?; .type == "Ready" and .status == "True")] | all | tostring) end'
-  args:
-    executable: /bin/bash
-  register: dbsw_n8n
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when: db_switchover_phase2 | bool
-
-# With the switch off the message has the same five lines and no DB or n8n line.
 - name: Build Telegram summary message
   ansible.builtin.set_fact:
     tg_summary: |
@@ -32,6 +15,5 @@
       {% for m in dbsw_moves | default({}) | dict2items %}
       DB moves: {{ m.key }} {{ m.value }}
       {% endfor %}
-      n8n Ready: {{ dbsw_n8n.stdout if ((dbsw_n8n.rc | default(1)) == 0 and (dbsw_n8n.stdout | default('')) in ['true', 'false', 'absent']) else 'unknown' }}
       {% endif %}
       Log: /var/log/node-maintenance/phase2-{{ '%d-%m-%Y' | strftime(ansible_facts['date_time'].epoch | int) }}.log
