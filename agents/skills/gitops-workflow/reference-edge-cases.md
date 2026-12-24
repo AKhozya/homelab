@@ -28,8 +28,8 @@ If any test matches, the classifier reports INFRA-RED:
 
 | Infra-red recurrence | Commit | Note |
 |---|---|---|
-| 1 | `b53a4cab` | |
-| 2 | `8de095cd` | |
+| 1, 2026-05-31 | `6177fca8` | |
+| 2, 2026-05-31 | `93f12d2c` | |
 | 3 | `cda83418` | |
 | 4, 2026-07-23 | `9c3421a5` | 12 failed jobs and 1 job with no conclusion, all with 0 steps |
 
@@ -45,7 +45,7 @@ Reference: Wave 1 2026-05-23 — `infrastructure-controllers` Ready ~60s, `infra
 
 ## Path / layout moves (Kustomization `spec.path` change)
 
-Repointing Flux at a moved/flattened dir (F-13/F-14, monitoring-controllers flatten `b53a4cab`):
+Repointing Flux at a moved/flattened dir (F-13/F-14, monitoring-controllers flatten `6177fca8`):
 - **Prove render-identical FIRST** — `_shared/kustomize-render-diff.sh oracle <old-path>` on the clean pre-change tree, then `… check <new-path>` after edits; must report `BYTE-IDENTICAL`. Identical render → Flux re-adopts every object by unchanged name/ns/GVK = zero churn (no restart/recreate/prune).
 - **Path-change race.** Deleting the old dir in the SAME commit that repoints `spec.path` fires a brief "path not found" alert (the Kustomization's 1-min ticker reconciles against the deleted path before flux-system patches `spec.path`). Self-heals next reconcile. Two safe paths: (a) **hands-off → 2 commits** (repoint to the already-existing new dir, THEN delete old); (b) **attended → single atomic commit** + drive `flux reconcile source git flux-system` then `flux reconcile kustomization <name> --with-source` immediately — fetch+apply land together before the ticker hits the dead path, window near-zero.
 - **Verify the repoint took:** `kubectl get kustomization <name> -n flux-system -o jsonpath='{.spec.path}'` + pod ages unchanged (no restarts). Full playbook (namespace-fold, worktree isolation, autostash-split) → `reference_kustomize_collapse` memory.

@@ -150,7 +150,7 @@ Before you run a script, read `reference-scripts.md` for its flags, exit codes a
 - **Don't promote Audit→Deny inside the same PR that introduces the policy.** Audit needs the ≥24h soak of Phase 2, else `scan-violations.sh` returns "clean" only because the controller hasn't scanned yet.
 - **Don't use name-based excludes for operator pods.** Hash suffixes rotate. Use labels.
 - **Don't bypass the pre-commit peer review loop** (see `/gitops-workflow`).
-- **Don't add an entire namespace to `exclude:`** to make a violation go away unless you accept ALL pods there bypassing the policy. Prefer workload-label exclude. Precedent F-38 (`a35481fb`) narrowed `disallow-host-namespaces` whole-ns excludes → a `app.kubernetes.io/name: prometheus-node-exporter` label selector: `reference-wave-notes.md` § "Namespace-exclude vs label-exclude precedent".
+- **Don't add an entire namespace to `exclude:`** to make a violation go away unless you accept ALL pods there bypassing the policy. Prefer workload-label exclude. Precedent F-38 (`9352600a`) narrowed `disallow-host-namespaces` whole-ns excludes → a `app.kubernetes.io/name: prometheus-node-exporter` label selector: `reference-wave-notes.md` § "Namespace-exclude vs label-exclude precedent".
 - **PSS namespace `enforce` level ≠ a Kyverno exclude — and PSS Baseline forbids hostPath.** Before lowering a ns `privileged`→`baseline`, scan for hostPath volumes; prove the change with a live `--dry-run=server` first (F-45). Detail: `reference-wave-notes.md` § "PSS namespace level ≠ a Kyverno exclude". See `[[gotchas]]` "PSS Baseline FORBIDS hostPath".
 
 ## Cross-refs

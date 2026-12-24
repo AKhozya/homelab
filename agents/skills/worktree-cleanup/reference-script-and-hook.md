@@ -6,10 +6,34 @@ Read this before you edit `~/.agents/skills/_shared/worktree-cleanup.sh`, or if 
 
 Run `~/.agents/skills/_shared/worktree-cleanup-selfcheck.sh` after any edit to the script. It runs both suites:
 
-| Script | Fixture | Covers |
-| --- | --- | --- |
-| `worktree-cleanup-selfcheck.sh` (101 cases) | a scratch repo with a bare remote, plus one small repo per later case | a dry run that changes nothing, kept branches still at their original tips, a mode-only change, a branch with no net change, unmerged and dirty worktrees that survive, a repo path with a space and an apostrophe, hostile merge and diff config, the primary worktree on another branch, an unset or dangling `origin/HEAD`, a restore command that brings back the same commit from another directory, merged-ness against `origin/HEAD` with a stale or unpushed local `main`, one `BUSY` case per stopped operation, a branch a stopped `rebase --update-refs` will move, an unreadable worktree, a failed worktree listing, a live upstream that lacks the tip, a branch that moves during the run, a failed worktree removal, config removal and a held config lock, and a missing `branch-drop.sh` |
-| `worktree-cleanup-gh-selfcheck.sh` (68 cases) | a second scratch repo with a `trunk` default branch, a `github.com` origin URL and a stubbed `gh` | `--gh` runs, most compared with the same run without `--gh`, the rest with the expected `gh` calls; the table below lists the cases that check more. Topics: origin URL forms, two origin URLs, missing tools, failed, malformed or slow lookups, fork and incomplete PR records, the caller's stdin and `GH_REPO`, a `git config` that prints a URL and then fails, a branch in two worktrees, and a branch that moves before the lookup |
+| Script | Fixture |
+| --- | --- |
+| `worktree-cleanup-selfcheck.sh` (101 cases) | a scratch repo with a bare remote, plus one small repo per later case |
+| `worktree-cleanup-gh-selfcheck.sh` (68 cases) | a second scratch repo with a `trunk` default branch, a `github.com` origin URL and a stubbed `gh` |
+
+`worktree-cleanup-selfcheck.sh` covers:
+
+| Topic | Cases |
+| --- | --- |
+| dry run | it changes nothing |
+| kept work | kept branches still at their original tips; unmerged and dirty worktrees; a live upstream that lacks the tip; a branch that moves during the run |
+| is the branch merged? | a mode-only change; a branch with no net change; a stale or unpushed local `main`; an unset or dangling `origin/HEAD`; hostile merge and diff config |
+| repo layout | a path with a space and an apostrophe; the primary worktree on another branch |
+| restore command | it brings back the same commit from another directory |
+| stopped operations | one `BUSY` case for each; a branch that a stopped `rebase --update-refs` will move |
+| failures | an unreadable worktree; a failed worktree listing; a failed worktree removal; a held config lock; a missing `branch-drop.sh` |
+| branch config | its removal with the branch |
+
+`worktree-cleanup-gh-selfcheck.sh` compares most `--gh` runs with the same run without `--gh`, and the rest with the expected `gh` calls:
+
+| Topic | Cases |
+| --- | --- |
+| origin URL | its forms; two origin URLs; a `git config` that prints a URL and then fails |
+| lookups | missing tools; failed, malformed or slow lookups; fork and incomplete PR records |
+| the caller's state | its stdin; its `GH_REPO` |
+| branches | one in two worktrees; one that moves before the lookup |
+
+These cases check more:
 
 | Case | Also checks |
 | --- | --- |

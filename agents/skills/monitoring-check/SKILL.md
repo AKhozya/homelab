@@ -71,7 +71,8 @@ Watch for `vm_persistentqueue_bytes_pending` > 10MB + log lines `dial tcp4: look
 
 Not `rollout restart` (the bot may not patch workloads) and not a bare `delete pod -l …` (it
 deletes every replica at once). The header of `restart-workload.sh` gives the full reasons.
-Operators on a workstation can still use `rollout restart`.
+Use the script on a workstation too: Flux can remove the annotation that `rollout restart` writes,
+and the old pod then keeps running (homelab `d6d67c20`).
 
 Key lesson: ~95% of "alert won't clear" after a fix = VMAgent stuck queue OR metric staleness window (cadence numbers + full probe list: `reference-cases.md` § "2026-05-16 UFW incident").
 

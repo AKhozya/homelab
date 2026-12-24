@@ -1,6 +1,6 @@
 ---
 name: backup-restore-drill
-description: Use for the MONTHLY single-DB test restore (to a scratch namespace, or for PostgreSQL to a local container on the Mac) or the QUARTERLY full DR drill (to spare hardware) from the BACKUP_STRATEGY.md checklist, or when asked to "test restore", "verify backups actually restore" or "DR drill". The prod cluster is never a restore target. Captures evidence.
+description: Use for the MONTHLY single-DB test restore (to a scratch namespace, or for PostgreSQL and MySQL to a local container on the Mac) or the QUARTERLY full DR drill (to spare hardware) from the BACKUP_STRATEGY.md checklist, or when asked to "test restore", "verify backups actually restore" or "DR drill". The prod cluster is never a restore target. Captures evidence.
 user-invocable: false
 ---
 
@@ -10,7 +10,7 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
 
 ## Hard rails
 
-- **Scratch namespace only** (`drill-<engine>-<date>`); the user deletes it afterwards. One exception: PostgreSQL on the Mac restores into a local container (monthly step 2). NEVER restore over `databases`/app namespaces — single env = prod.
+- **Scratch namespace only** (`drill-<engine>-<date>`); the user deletes it afterwards. One exception: on the Mac, PostgreSQL and MySQL restore into a local container (monthly step 2). NEVER restore over `databases`/app namespaces — single env = prod.
 - **No app cutover.** Drill validates data, not traffic. Don't repoint Services/apps at drill DBs.
 - Backups live on NAS `…/backups/homelab` (rsyncd, uid=akhozya, readable no-sudo); the worker-node → NAS replication has no second copy. Recency is by **NAME not mtime** (memory `[[reference_nas]]`).
 - Verify the dump BEFORE restoring: SHA-256 + tar-list (recipe in `[[reference_nas]]`); a partial dump restoring "successfully" = false confidence.
@@ -24,8 +24,14 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
    ```
    Take the engine after it in this order: PG → MySQL → CouchDB → PVC. If it prints nothing, start with PG.
 2. Fetch latest dump from NAS, checksum-verify.
-   **From the Mac, restore PostgreSQL into a local container instead of steps 3 and 5.** The Claude Code rules deny
-   `kubectl delete namespace`, so an agent cannot remove a scratch namespace. On 2026-12-22 all seven databases took 29 s:
+   **From the Mac, restore PostgreSQL or MySQL into a local container instead of steps 3 and 5.** The Claude Code rules
+   deny `kubectl delete namespace`, so an agent cannot remove a scratch namespace. If Docker is not running, start it with
+   `~/.rd/bin/rdctl start --no-modal-dialogs`, and shut it down after the drill. The dumps are production data, so
+   put `--host "unix://$HOME/.rd/docker.sock"` in every `docker` call: an inherited `DOCKER_HOST` or `DOCKER_CONTEXT` can
+   name a remote machine, and `--host` overrides both. The client is in `~/.rd/bin`: if the shell does not find `docker`, add that folder to
+   `PATH`.
+
+   PostgreSQL (on 2026-12-22 all seven databases took 29 s):
 
    | Setting | Why |
    |---|---|
@@ -34,7 +40,21 @@ Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands)
    | `--shm-size 1g` | if the container has Docker's default of 64 MB, immich's `clip_index` build fails |
    | one `createdb` per dump, then `pg_restore --no-owner --no-privileges` | the scratch server has no app roles |
 
-   Run step 4 against it. Then `docker stop` the container, delete the dump and the extracted files, and record the evidence (§ Evidence).
+   MySQL: extract the archive, then run this from the homelab repo. `<dump-dir>` is the extracted directory that holds
+   the `.sql` files:
+
+   ```bash
+   ~/.agents/skills/backup-restore-drill/scripts/mysql-local-restore.sh \
+     "$(yq '.spec.mysql.image' infrastructure/configs/databases/mysql/cluster.yaml)" <dump-dir>
+   ```
+
+   It restores each database into the container `drill-mysql`, prints the commands that read and delete the data, and
+   exits 1 if a restore fails. The app users do not exist there, so read the tables as root. A view whose definer is an
+   app user returns an error. On 2026-12-24 the script restored two sample databases, dumped with the backup job's
+   `mysqldump` options. No drill has restored a dump from the NAS with it yet.
+   If you edit the script, run `mysql-local-restore-selfcheck.sh` beside it.
+
+   Run step 4 against the container. Then stop the container, delete the dump and the extracted files, and record the evidence (§ Evidence).
 3. Scratch restore: spin minimal single-instance DB pod in the drill ns (plain container, NOT operator CR — no CNPG/Percona churn), load dump.
    Every Kyverno ValidatingPolicy in `infrastructure/configs/kyverno-policies/` runs in Deny.
    No policy excludes the scratch ns. If the ns or pod misses any row below, Kyverno rejects the pod:

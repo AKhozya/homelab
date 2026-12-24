@@ -110,6 +110,9 @@ egress:
       - namespaceSelector:
           matchLabels:
             kubernetes.io/metadata.name: databases
+        podSelector:
+          matchLabels:
+            app: redis-replication
     ports:
       - protocol: TCP
         port: 6379

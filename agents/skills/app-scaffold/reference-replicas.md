@@ -46,14 +46,19 @@ Read this before you give a workload a second replica, and after any rollout of 
 
 ## Pod placement after a rollout
 
-**Hard-anti-affinity reroll race (hit 2× on 2026-06-05: coredns spread, cnpg-operator):** during a
-rolling update the OLD **Terminating** pod still counts for anti-affinity → blocks its node → the
-new pod lands on whatever node is left, IGNORING any soft nodeAffinity preference. Placement after
-any reroll/helm-upgrade of hard-anti-affinity workloads is therefore semi-random and NEVER
-self-heals (scheduler only decides at admission). Post-rollout: check `kubectl get pods -o wide`;
-wrong node → `kubectl delete pod <p>` once — reschedules cleanly when nothing is Terminating.
-Also: a soft nodeAffinity pref is **dead config** unless every preferred node is actually
-schedulable (taints/tolerations) — verify with the toleration math, not assumption.
+If a workload has hard pod anti-affinity, a rolling update can put a new pod on the wrong node (seen
+twice on 2026-06-05: coredns and cnpg-operator):
+
+1. The old pod still counts for anti-affinity while it is **Terminating**, so it blocks its node.
+2. The new pod goes to whichever node is left, even if a soft nodeAffinity prefers another one.
+3. The pod stays there: the scheduler places a pod only once.
+
+After such a rollout or Helm upgrade, run `kubectl get pods -o wide`. If a pod is on the wrong node,
+wait until no old pod is Terminating, then delete that pod once. For a database pod, follow
+`db-operations` instead.
+
+A soft nodeAffinity has no effect for a node whose taints the pod does not tolerate. Compare the
+pod's tolerations with the taints of every node it prefers.
 
 ## Verify
 

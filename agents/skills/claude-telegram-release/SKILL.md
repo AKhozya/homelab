@@ -39,16 +39,25 @@ anonymous downloads, which caused a 28-minute outage on 2026-07-19.
 
 ## 2. Build on demand
 
-**Pull the fork first.** Not optional. If you need the reason, read reference-build.md § "Why pull the fork first".
+The workflow builds the fork's `main` on GitHub, so your local checkout does not affect it. If you
+dispatch the workflow without a fork change, skip to "Then dispatch the workflow".
+
+**Change the fork in a worktree of the latest `origin/main`.** Never run `git pull` in the main
+checkout: other sessions share it. If you need the reason for the latest `main`, read
+reference-build.md § "Why start from the latest fork main".
 
 ```bash
-git -C /Users/akhozya/source-code/claude-telegram-bot pull
+git -C /Users/akhozya/source-code/claude-telegram-bot fetch origin main
+git -C /Users/akhozya/source-code/claude-telegram-bot worktree add \
+  /Users/akhozya/source-code/claude-telegram-bot-<task> -b <task> origin/main
 ```
 
-If you changed the fork, run the same steps as the fork's CI, in order, then push the fork commit:
+Make the change there. Then run the same steps as the fork's CI, in order. If they pass, push the
+branch and merge it into the fork's `main` through a PR: `main` is protected and requires the checks
+`test` and `gitleaks`.
 
 ```bash
-cd /Users/akhozya/source-code/claude-telegram-bot
+cd /Users/akhozya/source-code/claude-telegram-bot-<task>
 bun install --frozen-lockfile
 bunx prettier --check .
 bun run typecheck
@@ -89,11 +98,12 @@ These checks need a Docker socket. Rancher Desktop provides it, and it is often 
 socket means every docker command dies `dial unix ... no such file or directory`:
 
 ```bash
-[ -S ~/.rd/docker.sock ] || ~/.rd/bin/rdctl start   # ~30s to socket; engine needs a few more — wait for `docker info`
+[ -S ~/.rd/docker.sock ] || ~/.rd/bin/rdctl start --no-modal-dialogs   # ~30s to socket; engine needs a few more — wait for `docker info`
 export DOCKER_HOST="unix://$HOME/.rd/docker.sock" PATH="$HOME/.rd/bin:$PATH"
 ```
 
-If you started Rancher, `~/.rd/bin/rdctl shutdown` when done — leave the machine as found. The
+Keep `--no-modal-dialogs`: on 2026-12-24 a plain `rdctl start` stayed in
+`STARTING` and made no socket. If you started Rancher, run `~/.rd/bin/rdctl shutdown` after the checks. The
 first pull after a cold VM boot can flake `i/o timeout`; retry once before diagnosing.
 
 Pull the image, unless you built it here. **`--platform linux/amd64` is required**: the image ships
@@ -151,9 +161,13 @@ the tag — `rg -c` should return 3 before and after). Then `/homelab-yaml-valid
 ~/.agents/skills/_shared/merge-worktree.sh wt-bot-<VERSION> --teardown
 ```
 
-If the script exits 0 or 3, continue. If it exits with any other code, stop. If it exits 3, fix
-the primary tree first (gitops-workflow step 3). The `OK:` line names the merge commit. After
-exit 3, read it with `gh pr view <n> --json mergeCommit -q .mergeCommit.oid`.
+| Exit | Then |
+|---|---|
+| 0 | continue |
+| 3 | GitHub has merged the change, and Flux reads GitHub, not the local checkout. So continue, then fix what the message names |
+| any other | follow the exit table in gitops-workflow step 3 |
+
+The `OK:` line names the merge commit. After exit 3, read it with `gh pr view <n> --json mergeCommit -q .mergeCommit.oid`.
 
 The workflow already pushed the git tag, so do not tag again. If you built the image on the Mac, tag
 the merge commit now: reference-build.md § "Tag a local build".
@@ -182,8 +196,11 @@ If you need the measured rollout timing, read reference-deploy.md § "Rollout ti
 
 ```bash
 pod=$(kubectl get pod -n claude-telegram -l app=claude-telegram -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n claude-telegram "$pod" -c claude-telegram -- sh -c 'cd /app && bun test 2>&1 | tail -6'
+if kubectl exec -n claude-telegram "$pod" -c claude-telegram -- \
+  sh -c 'set -o pipefail; cd /app && bun test 2>&1 | tail -6'; then echo "TESTS PASS"; else echo "TESTS FAIL"; false; fi
 ```
+
+`pipefail` keeps the exit status of `bun test`. Without it, a failed run exits 0.
 
 If you need to know whether the in-cluster run is safe, read reference-build.md § "In-cluster test run: safety and cost".
 

@@ -213,16 +213,18 @@ not the current master's.
 
 Restart MySQL through its CR in Git, never on the pods.
 
-The facts below come from operator v1.2.0. The installed operator is 1.3.0, and they have not been
-checked against its source. Steps 1 and 3 compare the pod UIDs, so they show whether the restart
-happened.
+The Percona docs and the live cluster (operator 1.3.1, `crVersion` 1.3.0), both read on 2026-12-24, and the history
+confirm the first four rows. Only the v1.2.0 source backs the last two. Steps 1 and 3 compare the pod
+UIDs, so they show whether the restart happened.
 
 | Source | Fact |
 |---|---|
+| Percona docs, "About upgrades" | with `updateStrategy: SmartUpdate`, which this cluster uses, the operator restarts the pods in order and the primary last |
+| live StatefulSet `main-mysql-mysql` | its update strategy is `OnDelete`, so Kubernetes restarts no pod by itself: the operator deletes them |
+| the `crVersion` 1.3.0 roll on 2026-11-03 (`HOMELAB_HISTORY.md`) | the roll moved the primary to the other node, and PriceBuddy logged read-only errors for about two minutes |
+| live 1.3.1 CRD | the field `spec.mysql.annotations` exists. The options page of the Percona docs does not list it |
 | operator v1.2.0, `pkg/mysql/mysql.go` | the operator merges `spec.mysql.annotations` into the MySQL pod template, so a new value gives the StatefulSet a new revision |
-| operator v1.2.0, `pkg/controller/ps/upgrade.go` (`stsChanged`, `smartUpdate`) | if any pod's `controller-revision-hash` differs from the StatefulSet's update revision, the operator deletes the secondary pods one at a time, switches the primary over, then deletes the old primary |
-| same file | if a backup runs or any MySQL pod is not ready, the operator waits. It retries on the next reconcile |
-| v1.2.0 docs "About upgrades"; release note K8SPS-683 | the primary restarts last, after an explicit switchover |
+| operator v1.2.0, `pkg/controller/ps/upgrade.go` (`smartUpdate`) | if a backup runs or any MySQL pod is not ready, the operator waits. It retries on the next reconcile |
 
 1. Record both pods' UIDs:
    `kubectl -n databases get pods -l 'app.kubernetes.io/instance=main-mysql,app.kubernetes.io/name=mysql' -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,READY:.status.containerStatuses[*].ready' --no-headers`
@@ -230,9 +232,21 @@ happened.
    `spec.mysql.annotations.homelab/restarted-at` to the current UTC time, and deploy it with
    `/gitops-workflow`.
 3. Run the step 1 command until both pods show new UIDs and `true,true`. The cluster reads `ready`
-   and writable before the restart too, so only the new UIDs prove it happened.
+   and writable before the restart too, so only the new UIDs prove it happened. If no UID changes within
+   15 minutes of the reconcile, the restart can still be pending. Leave Git and the pods as they are, run
+   these reads, and give their output to the operator:
+
+   | Read | It shows |
+   |---|---|
+   | `kubectl -n databases get perconaservermysqlbackups,jobs` | whether a backup runs. The operator's own backups are the `perconaservermysqlbackups`. Nobody has checked whether it also waits for the nightly dump job |
+   | `kubectl -n databases get sts main-mysql-mysql -o jsonpath='{.spec.template.metadata.annotations}'` | whether the new `homelab/restarted-at` value reached the pod template |
+   | `kubectl -n databases get sts main-mysql-mysql -o jsonpath='{.status.currentRevision} {.status.updateRevision}'` | two different names: a template change waits for a restart, but not necessarily this one |
+   | `kubectl -n percona-mysql logs deploy/ps-operator --since=30m` | a possible reason for the delay |
+
 4. Then check `kubectl -n databases get ps main-mysql -o jsonpath='{.status.state}'` prints
    `ready`, and `mysql-exec.sh mysql "SELECT @@read_only"` prints `0` through HAProxy.
+5. If the primary must go back to its node, use `/db-primary-pin`. For MySQL the skill prints the
+   command. The operator runs it on the control plane.
 
 ### Scale Database
 Edit the CR in Git and deploy it with `/gitops-workflow`. A live patch on these CRs is a
