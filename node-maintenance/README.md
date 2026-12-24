@@ -201,7 +201,7 @@ The `db_switchover` role installs `/etc/node-maintenance/bin/db-switchover.sh` o
 |---|---|
 | `report` | shows the state of both databases and any stop marker |
 | `mysql-check <worker>` | exits 0 if its checks pass and the MySQL primary is off `<worker>` |
-| `mysql-move <worker>` | if the MySQL primary is on `<worker>` and the safety checks pass, moves it to the other pod. It refuses during a maintenance run |
+| `mysql-move <worker>` | if the MySQL primary is on `<worker>` and the safety checks pass, moves it to the other pod. It refuses during a maintenance run, and if orchestrator already has the primary in downtime |
 | `pg-ready <worker>` | waits until the Postgres pair is healthy |
 | `pg-check <worker>`, `pg-wait <worker>` | check once, or wait, until the Postgres pair is healthy and its primary is off `<worker>` |
 | `clear-stop <run-id>` | removes a stop marker |
@@ -210,9 +210,22 @@ The script's header lists the exit codes. If a command exits 2, stderr holds the
 
 If a command exits 20 or 21, a person must look. The reason is on stderr, and usually in `/var/log/node-maintenance/db-switchover/runs/<run-id>.log`. Use `report` to list stop markers. Fix the cause, then run `clear-stop <run-id>`. A later `mysql-move` that completes a takeover also removes old markers.
 
+### How a move avoids losing writes
+
+A takeover first makes the old primary read-only. Orchestrator repairs a read-only primary within about 1 s. During a takeover, that repair makes the old primary writable again. A transaction committed there in that moment never reaches the new primary, and the takeover still reports success ([openark/orchestrator#1457](https://github.com/openark/orchestrator/issues/1457)). If the old primary's pod restarts, the operator refuses to let it rejoin: `local data is ahead of the primary`. This happened on 2026-12-24.
+
+| Step | What `mysql-move` does |
+|---|---|
+| before the takeover | puts the old primary in orchestrator downtime for `DBSW_TAKEOVER_WAIT` plus 180 s, 240 s by default. Orchestrator does not repair a server in downtime. The Percona operator does the same in its own switchovers |
+| after the takeover | checks that the new primary has every transaction of the old one (postcondition 7). If it does not, or the check cannot read the answer, the move stops with exit 20 before the worker reboots |
+
+The script lets the downtime expire. If the primary dies during the downtime, orchestrator does not fail over until the downtime ends.
+
+If the stop names postcondition 7, do not restart the old primary's pod or reboot its node yet. Follow `db-operations` skill, `reference-ops.md` § MySQL replica ahead of the primary. It also covers a comparison that could not be read (`postcondition 7 not checked`).
+
 ### Planned takeovers in orchestrator's recovery list
 
-Orchestrator has written each of the four `mysql-move` takeovers up to 2026-12-13 into its recovery list as a recovery, `DeadMaster` or `NoWriteableMasterStructureWarning`. Each record has started within 1 s of its takeover's start. To read the list, run this from a workstation; the password stays inside the pod:
+Orchestrator has written each of the four `mysql-move` takeovers up to 2026-12-13 into its recovery list as a recovery, `DeadMaster` or `NoWriteableMasterStructureWarning`. Each record has started within 1 s of its takeover's start. Since the downtime step above, a `NoWriteableMasterStructureWarning` record during a move means that the repair ran in spite of the downtime. To read the list, run this from a workstation; the password stays inside the pod:
 
 ```bash
 kubectl -n databases exec main-mysql-orc-0 -c orchestrator -- bash -c 'p=$(<"/etc/orchestrator/orchestrator-users-secret/orchestrator") || exit 1; exec curl -s --fail -u "orchestrator:$p" "http://127.0.0.1:3000/api/audit-recovery/alias/main-mysql.databases"'
@@ -284,7 +297,7 @@ After the workers, PLAY 2 gives each database worker one outcome from this run's
 | Outcome | Evidence | Alert | What to do |
 |---|---|---|---|
 | none | a done marker newer than the flag: the worker was rebooted | — | — |
-| `stopped` | the run stopped at this worker. If the evidence names no worker, the outcome goes to worker `unknown` | `NodeMaintenanceDBSwitchoverStopped`, critical, after 10 minutes | `status <run>` and `db-switchover.sh report`; the verdict line in `status` says if the driver could not uncordon the worker, and `kubectl get node <worker>` shows whether it is schedulable; repair (`mysql-fix-primary.sh` from the `db-operations` skill if the MySQL primary is read-only); `db-switchover.sh clear-stop <run>` if `report` lists a marker for the run; then `clear-unfinished <worker> <run>`. For worker `unknown`, first find the worker with `status <run>` and the phase 2 journal |
+| `stopped` | the run stopped at this worker. If the evidence names no worker, the outcome goes to worker `unknown` | `NodeMaintenanceDBSwitchoverStopped`, critical, after 10 minutes | `status <run>` and `db-switchover.sh report`; the verdict line in `status` says if the driver could not uncordon the worker, and `kubectl get node <worker>` shows whether it is schedulable; repair (`mysql-fix-primary.sh` from the `db-operations` skill if the MySQL primary is read-only; [the steps above](#how-a-move-avoids-losing-writes) if the stop names postcondition 7); `db-switchover.sh clear-stop <run>` if `report` lists a marker for the run; then `clear-unfinished <worker> <run>`. For worker `unknown`, first find the worker with `status <run>` and the phase 2 journal |
 | `skipped` | the last verdict other than `blocked` is `skip` | `NodeMaintenanceDBSwitchoverUnfinished`, warning, after 5 minutes | `db-switchover.sh report`; move the primary off the worker (`db-primary-pin` skill); reboot it; then `clear-unfinished <worker> <run>`. Or wait for next Saturday's run, which tries the worker again |
 | `awaiting-reboot` | the last verdict other than `blocked` is `awaiting-reboot` | the same warning | as `skipped` |
 | `not-processed` | the run stopped, and this worker has no verdict in it other than `blocked`. If the stop's origin is unknown, the stopped worker can be this one | the same warning | repair the stop first, then as `skipped` |

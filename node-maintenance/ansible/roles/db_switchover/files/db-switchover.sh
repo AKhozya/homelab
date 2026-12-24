@@ -1196,6 +1196,16 @@ eval_terms() {
     set_term 5 primary-on-worker "the writer ${S_NAME[w]} runs on $WORKER"
     return 0
   fi
+  # The move sets a downtime of its own, which would overwrite one that a person set.
+  key=$(orc_record "$w")
+  if [[ ${S_ORCN["$key"]:-0} != 1 ]]; then
+    set_term 5 cannot-read "orchestrator lists ${S_ORCN["$key"]:-0} records for the writer $key, want 1"
+    return 0
+  fi
+  if [[ ${S_DT["$key"]} != false ]]; then
+    set_term 5 bad-start-state "the writer ${S_NAME[w]} is downtimed in orchestrator"
+    return 0
+  fi
   term_nodes "${S_HAPNODE[@]}" "${S_NODE[r]}" || return 0
   if [[ ${S_IO[r]} != ON ]]; then parts+=("IO=${S_IO[r]}"); fi
   if [[ ${S_APP[r]} != ON ]]; then parts+=("SQL=${S_APP[r]}"); fi
@@ -1313,6 +1323,15 @@ mysql_catchup() {
 
 # ---------------------------------------------------------------- the move (Task 1 steps 5.4-5.14)
 
+# The Percona operator downtimes the old primary with this reason during its own switchovers, and
+# reports no missing primary while it is set.
+readonly DOWNTIME_REASON=graceful-switchover
+# The downtime outlasts the takeover's bound by this much: a takeover that outlives our client
+# waits up to 120 s for the replica (the operator's ReasonableMaintenanceReplicationLagSeconds)
+# and then sets its own downtime.
+readonly DOWNTIME_EXTRA=180
+# A GTID set, tags included, on one line. The old primary's set goes into SQL text.
+readonly GTID_SET_RE='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9A-Za-z_:,-]+$'
 readonly TAKEOVER_RE='^(main-mysql-mysql-[0-9]+)\.main-mysql-mysql\.databases:3306$'
 # The pods and the orc pod of the last snapshot. The steps after the marker read into P_* and
 # HP_*, never into the snapshot's S_* arrays, so these stay as the takeover found them.
@@ -1320,7 +1339,7 @@ MV_OLD='' MV_NEW='' MV_OLD_IP='' MV_NEW_IP='' MV_W=-1 MV_R=-1 MV_ORC='' MV_START
 MV_FROM='' MV_TO='' MV_REASON='' RESULTS_FILE=''
 MV_HAP=()
 MV_DELETED=()
-P_RO=() P_SRO=() P_SRC=() P_IO=() P_APP=() HP_LIST=()
+P_RO=() P_SRO=() P_SRC=() P_IO=() P_APP=() P_GTID=() HP_LIST=()
 # MOVE_GUARDED is 1 from the moment move_marker sets the TERM, INT and HUP traps: from there,
 # finish is the only planned exit, and any other exit goes through guard_exit.
 MOVE_GUARDED=0
@@ -1496,7 +1515,7 @@ post_reads() {
       kubectl -n databases exec "$pod" -c mysql -- \
       bash -c "$IN_POD" in-pod "$MYSQL_PW_FILE" -uroot -N -B -e "$STATE_SQL"
     move_read_status "the SQL state of $pod" || return 0
-    IFS=$'\t' read -r "P_RO[i]" "P_SRO[i]" "P_SRC[i]" "P_IO[i]" "P_APP[i]" _ _ _ <<<"$READ_OUT"
+    IFS=$'\t' read -r "P_RO[i]" "P_SRO[i]" "P_SRC[i]" "P_IO[i]" "P_APP[i]" "P_GTID[i]" _ _ <<<"$READ_OUT"
   done
   if [[ ${P_RO[0]} == 0 && ${P_SRO[0]} == 0 && ${P_RO[1]} == 0 && ${P_SRO[1]} == 0 ]]; then
     P_STATUS=two-writers
@@ -1690,6 +1709,35 @@ move_publish() {
   finish stop marker-present move-metric "cannot publish the stop metric, and cannot confirm that the stop marker $marker is gone: $failed" 20 "$MV_OLD"
 }
 
+# move_downtime LIMIT: orchestrator repairs a read-only primary within about 1 s. During a takeover
+# that makes the old primary writable again, and it can commit transactions that the new primary
+# never gets (openark/orchestrator#1457). Orchestrator does not repair a downtimed server. One
+# attempt: a retry could overwrite a downtime that someone else set in between. The downtime only
+# expires: a takeover may still run after our client gave up, and after a promotion the repair
+# could make the old primary writable beside the new one.
+move_downtime() {
+  local limit=$1 want="$MV_OLD$MYSQL_FQDN_SUFFIX:3306" secs=$((DBSW_TAKEOVER_WAIT + DOWNTIME_EXTRA)) out err
+  if (($(epoch) + 15 < limit)); then limit=$(($(epoch) + 15)); fi
+  if ! ensure_work_dir || ! out=$(unlocked mktemp "$WORK_DIR/downtime.XXXXXX" 2>/dev/null) ||
+    ! err=$(unlocked mktemp "$WORK_DIR/downtime.XXXXXX" 2>/dev/null); then
+    move_stop takeover "cannot create a temp file; the takeover did not start"
+  fi
+  sig_check
+  run_bounded "$limit" "$out" "$err" kubectl -n databases exec "$MV_ORC" -c orchestrator -- \
+    bash -c "$ORC_WRAP" orc -c begin-downtime -i "$want" -o db-switchover -r "$DOWNTIME_REASON" -u "${secs}s"
+  if ((! RUN_STARTED)); then move_stop takeover "no time left to start the takeover"; fi
+  if ((RUN_RC != 0)); then
+    move_stop takeover "cannot downtime $MV_OLD in orchestrator: status $RUN_RC; the takeover did not start"
+  fi
+  # Perl compares the raw bytes: bash would drop a NUL byte from the reply.
+  # shellcheck disable=SC2016 # Perl code
+  if ! nolock perl -e 'open(my $f, "<", $ARGV[0]) or exit 1; local $/; my $s = <$f>;
+      exit(defined $s && $s eq "$ARGV[1]\n" ? 0 : 1)' "$out" "$want" 2>/dev/null; then
+    move_stop takeover "the downtime reply does not name $want; the takeover did not start"
+  fi
+  log_note takeover "orchestrator will not repair $MV_OLD for ${secs}s"
+}
+
 # Step 5.7: the takeover runs once. Its reply and stderr can hold what the authenticated client
 # echoes, so they go to files and never to the log; the log gets the exit status only.
 move_takeover() {
@@ -1698,6 +1746,7 @@ move_takeover() {
   limit=$(($(epoch) + DBSW_TAKEOVER_WAIT))
   if ((DBSW_DEADLINE_AT < limit)); then limit=$DBSW_DEADLINE_AT; fi
   log_note takeover "takeover bound_at=$limit"
+  move_downtime "$limit"
   if ! ensure_work_dir || ! out=$(unlocked mktemp "$WORK_DIR/takeover.XXXXXX" 2>/dev/null) ||
     ! err=$(unlocked mktemp "$WORK_DIR/takeover.XXXXXX" 2>/dev/null); then
     move_stop takeover "cannot create a temp file; the takeover did not start"
@@ -1839,7 +1888,32 @@ move_haproxy() {
   log_note haproxy "both HAProxy pods refreshed after $(($(epoch) - started))s"
 }
 
-# Step 5.10: postconditions 1-6 once, on fresh reads.
+# valid_gtid_diff: "-" for an empty difference, or a GTID set. An empty reply is a failed read.
+# shellcheck disable=SC2329
+valid_gtid_diff() { [[ $1 == - || $1 =~ $GTID_SET_RE ]]; }
+
+# move_lost_check: postcondition 7. The old primary must hold no transaction that the new one
+# lacks: if its server restarts, the operator refuses to let it rejoin. post_reads read the old
+# set, and the new primary answers a query sent after that, so replication cannot cause a false
+# difference.
+move_lost_check() {
+  local old=${P_GTID[MV_W]}
+  if [[ ! $old =~ $GTID_SET_RE ]]; then
+    move_stop final-check "postcondition 7 not checked: cannot read the GTID set of $MV_OLD"
+  fi
+  READ_LABEL="the transactions that $MV_NEW lacks" read_cmd '' valid_gtid_diff \
+    kubectl -n databases exec "$MV_NEW" -c mysql -- bash -c "$IN_POD" in-pod "$MYSQL_PW_FILE" -uroot -N -B \
+    -e "SELECT IFNULL(NULLIF(REPLACE(GTID_SUBTRACT('$old', @@gtid_executed), CHAR(10), ''), ''), '-')"
+  if ! move_read_status "the transactions that $MV_NEW lacks"; then
+    move_stop final-check "postcondition 7 not checked: $P_WHY"
+  fi
+  if [[ $READ_OUT != - ]]; then
+    move_stop final-check "postcondition 7: $MV_OLD holds transactions that $MV_NEW lacks: $READ_OUT; do not restart $MV_OLD before they are repaired"
+  fi
+  log_note final-check "postcondition 7 holds: $MV_NEW has every transaction of $MV_OLD"
+}
+
+# Step 5.10: every postcondition once, on fresh reads.
 move_final_check() {
   local j pod i ip
   post_reads ''
@@ -1848,6 +1922,7 @@ move_final_check() {
   deadline) move_stop final-check "$P_WHY: the overall deadline passed" ;;
   *) move_stop final-check "$P_WHY" ;;
   esac
+  move_lost_check
   if ! hap_pods ''; then move_stop final-check "$P_WHY"; fi
   # The EndpointSlice and HAProxy checks compare against the snapshot IPs, so a MySQL pod that was
   # recreated with another IP would pass them while the routes still name the old address.

@@ -101,6 +101,7 @@ For these ops, load `reference-ops.md` (full command sets there) — they aren't
 | Replication status per engine (CNPG / Percona / CouchDB / Redis Sentinel) | Replication Status |
 | Create DB (CNPG Database CRD) / safe restart / full CNPG roll after a spec change / scale | Common Operations |
 | `mysql-fix-primary.sh --apply` conditions and outcomes | MySQL primary repair |
+| a MySQL pod crash-loops with `local data is ahead of the primary`, or `mysql-move` stopped at postcondition 7 | MySQL replica ahead of the primary |
 
 ## Safety Rules
 1. **Never** DROP TABLE/DATABASE directly - use K8s CRDs

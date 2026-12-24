@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Fake in-pod mysql. The real client reads the password from MYSQL_PWD; this one requires it to
 # be the server's password, $STUB_MYSQL_PW, and refuses any argument that holds the password.
-# It answers only `-uroot -N -B -e <the harness's copy of the state query, $STUB_STATE_SQL>`.
+# It answers only `-uroot -N -B -e <query>`, where the query is the harness's copy of the state
+# query, $STUB_STATE_SQL, or of the lost-transactions query around one quoted GTID set,
+# $STUB_LOST_SQL_A and $STUB_LOST_SQL_B.
 # Logs its argv to $STUB_K/pod-argv and prints $STUB_POD_OUT.
 set -uo pipefail
 {
@@ -20,8 +22,12 @@ if [[ ${MYSQL_PWD:-} != "$pw" || " $* " != *" -uroot "* ]]; then
   echo "ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)" >&2
   exit 1
 fi
-if (($# != 5)) || [[ $1 != -uroot || $2 != -N || $3 != -B || $4 != -e || $5 != "$STUB_STATE_SQL" ]]; then
-  echo "fake mysql: not the state query: $*" >&2
+gtid=${5:-}
+gtid=${gtid#"$STUB_LOST_SQL_A"}
+gtid=${gtid%"$STUB_LOST_SQL_B"}
+if (($# != 5)) || [[ $1 != -uroot || $2 != -N || $3 != -B || $4 != -e ]] ||
+  [[ $5 != "$STUB_STATE_SQL" && ! ($5 == "$STUB_LOST_SQL_A$gtid$STUB_LOST_SQL_B" && $gtid =~ ^[0-9A-Za-z_:,-]+$) ]]; then
+  echo "fake mysql: not a known query: $*" >&2
   exit 1
 fi
 cat "$STUB_POD_OUT"

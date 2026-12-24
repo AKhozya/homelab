@@ -31,6 +31,8 @@ tests:
                 Repair what stops the metric write, then run report again.
                 If report prints a line `marker run=<run-id>`, repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+                It compares the two servers before any repair.
                 Then run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop <run-id>`, with the run ID from that line.
         groupname: node-maintenance-alerts
       - eval_time: 11m
@@ -81,6 +83,8 @@ tests:
                 `kubectl get node` shows whether the worker is schedulable.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+                It compares the two servers before any repair.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
                 Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
                 The run's STOP file stays.
@@ -254,6 +258,8 @@ tests:
                 `kubectl get node` shows whether the worker is schedulable.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+                It compares the two servers before any repair.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
                 Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
                 The run's STOP file stays.
@@ -307,6 +313,8 @@ tests:
                 Then run `sudo /etc/node-maintenance/bin/db-switchover.sh report`.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+                It compares the two servers before any repair.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
                 Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished unknown nm-1`.
                 The run's STOP file stays.
@@ -338,6 +346,8 @@ tests:
                 `kubectl get node` shows whether the worker is schedulable.
                 Repair the cause.
                 If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+                If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+                It compares the two servers before any repair.
                 If report lists a stop marker for nm-1, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop nm-1`.
                 Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished worker-node nm-1`.
                 The run's STOP file stays.

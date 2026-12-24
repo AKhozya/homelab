@@ -1832,6 +1832,8 @@ spec:
             Repair what stops the metric write, then run report again.
             If report prints a line `marker run=<run-id>`, repair the cause.
             If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+            If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+            It compares the two servers before any repair.
             Then run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop <run-id>`, with the run ID from that line.
             {{- else -}}
             {{ if eq $labels.worker "unknown" -}}
@@ -1849,6 +1851,8 @@ spec:
             {{- end }}
             Repair the cause.
             If the MySQL primary is read-only, run mysql-fix-primary.sh from the db-operations skill.
+            If the stop names postcondition 7, do not restart the old primary or reboot its node yet: first follow "MySQL replica ahead of the primary" in the db-operations skill.
+            It compares the two servers before any repair.
             If report lists a stop marker for {{ $labels.run }}, run `sudo /etc/node-maintenance/bin/db-switchover.sh clear-stop {{ $labels.run }}`.
             Then run `sudo /etc/node-maintenance/bin/db-switchover-phase2.sh clear-unfinished {{ $labels.worker }} {{ $labels.run }}`.
             The run's STOP file stays.

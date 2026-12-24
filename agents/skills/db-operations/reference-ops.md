@@ -101,6 +101,45 @@ The other outcomes of `--apply`:
 
 The header lists every exit code. `mysql-fix-primary-selfcheck.sh` tests each check against a stub `kubectl`.
 
+#### MySQL replica ahead of the primary
+
+The replica holds transactions that the primary lacks, usually from a takeover (homelab `node-maintenance/README.md` § How a move avoids losing writes). `mysql-fix-primary.sh` refuses this case. Two signs:
+
+- a MySQL pod crash-loops, and its `/var/lib/mysql/bootstrap.log` says `local data is ahead of the primary`
+- `db-switchover.sh mysql-move` stops at postcondition 7
+
+If the replica still runs, do not restart its pod or reboot its node before step 5 passes: after a restart it cannot rejoin.
+
+1. List the extra transactions.
+
+   | If | Then |
+   |---|---|
+   | the replica runs | read `@@gtid_executed` on the replica first, then run on the primary `SELECT GTID_SUBTRACT('<replica set>', @@gtid_executed)` |
+   | the replica crash-loops | in its `pt-heartbeat` container, read the last `bootstrap failed: primary is missing <extra set>` line of `/var/lib/mysql/bootstrap.log` |
+
+   | Result | Then |
+   |---|---|
+   | a GTID set | go to step 2 |
+   | empty | nothing is missing. Check that both replication threads are `Yes`, then clear the stop as the alert says |
+   | the query fails, for example after a stop with `postcondition 7 not checked` | keep the stop, repair the read, and repeat step 1. Replay nothing |
+
+2. Read what the extra transactions changed, in the replica's pod. If the `mysql` container is down, use `pt-heartbeat`: it mounts the same data directory.
+   ```bash
+   cd /var/lib/mysql && mysqlbinlog --include-gtids='<extra set>' --base64-output=decode-rows -vv $(sed 's#^\./##' binlog.index)
+   ```
+3. Compare each changed row with the primary. If the primary has changed the same row since, stop and ask the owner which value wins.
+4. This step writes to the production database, so get the owner's approval for the exact statements. For each extra transaction, run its change on the primary under its own GTID, one GTID at a time:
+   ```sql
+   SET GTID_NEXT='<uuid>:<n>'; BEGIN; <the same change>; COMMIT; SET GTID_NEXT='AUTOMATIC';
+   ```
+   A blank transaction (`BEGIN; COMMIT;`) drops the write for good. If the owner accepts that loss, and only then, use one.
+5. Check the result.
+
+   | If | Then |
+   |---|---|
+   | the replica runs | repeat the comparison of step 1: it must be empty |
+   | the replica crash-loops | run on the primary `SELECT GTID_SUBTRACT('<extra set>', @@gtid_executed)`: it must be empty. The pod rejoins at its next restart, up to 5 minutes later. Then make the comparison of step 1 |
+
 ### CouchDB (StatefulSet, multi-master, ns: `databases`)
 ```bash
 kubectl get pods -n databases -l app=couchdb -o wide
