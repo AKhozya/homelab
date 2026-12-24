@@ -21,6 +21,14 @@ SCRIPT=$self_dir/../commit-push.sh
 }
 REAL_GIT=$(command -v git)
 export REAL_GIT
+for t in jq timeout; do
+  command -v "$t" >/dev/null || {
+    echo "test-commit-push: $t is not on PATH" >&2
+    exit 2
+  }
+done
+REAL_TIMEOUT=$(command -v timeout)
+export REAL_TIMEOUT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
@@ -58,6 +66,7 @@ bad() {
 }
 eq() { if [ "$1" = "$2" ]; then ok; else bad "$3: got '$1', want '$2'"; fi; }
 has() { case $OUT in *"$1"*) ok ;; *) bad "output lacks: $1" ;; esac; }
+lacks() { case $OUT in *"$1"*) bad "output holds: $1" ;; *) ok ;; esac; }
 
 # A fresh remote and clone: files a, b, c, keep/k on master, pushed.
 setup() {
@@ -93,6 +102,9 @@ EOF
   cat >"$T/stub/git" <<'EOF'
 #!/bin/bash
 case " $* " in *" commit-tree "*) echo x >>"$T/commit-tree.calls" ;; esac
+if [ -f "$T/push-url" ]; then
+  case " $* " in *" remote get-url --push $(cat "$T/push-name") "*) exec cat "$T/push-url" ;; esac
+fi
 case " $* " in
 *" update-ref -m commit-push: "*)
   if [ -f "$T/before-update-ref" ]; then bash "$T/before-update-ref"; fi
@@ -621,13 +633,204 @@ EOF
   has "index entry of b left as it was: master moved past"
 }
 
+# A clone whose tip holds validate.yaml, a stub git that names a GitHub push URL while the pushes go
+# to $T/remote.git, and a stub gh. The stub gh answers from $T/runs.json as `gh run list` does: it keeps the runs of the
+# commit and the branch, newest first, cuts the list at --limit and applies --jq.
+setup_ci() {
+  setup
+  mkdir -p "$W/.github/workflows"
+  printf 'name: validate\n' >"$W/.github/workflows/validate.yaml"
+  git -C "$W" add .github
+  git -C "$W" commit -qm ci
+  git -C "$W" push -q origin master 2>/dev/null
+  printf '%s\n' "${1:-https://github.com/o/r.git}" >"$T/push-url"
+  echo origin >"$T/push-name"
+  OLD=$(tip)
+  printf '[]' >"$T/runs.json"
+  cat >"$T/stub/gh" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"$T/gh.calls"
+if [ -e "$T/gh.sleep" ]; then sleep 30; fi
+if [ -e "$T/gh.fail" ]; then exit 1; fi
+commit="" branch="" limit=20 filter=.
+while [ $# -gt 0 ]; do
+  case $1 in
+  --commit) commit=$2 ;;
+  --branch) branch=$2 ;;
+  --limit) limit=$2 ;;
+  --jq) filter=$2 ;;
+  esac
+  shift
+done
+jq -r --arg c "$commit" --arg b "$branch" --argjson n "$limit" \
+  "[.[] | select(.headSha == \$c and .headBranch == \$b)] | .[:\$n] | $filter" "$T/runs.json"
+EOF
+  # Keep the check of the 15-second argument, but do not let a stalled case take that long.
+  cat >"$T/stub/timeout" <<'EOF'
+#!/bin/bash
+[ "$1 $2 $3" = "-k 5 15" ] || exit 99
+shift 3
+exec "$REAL_TIMEOUT" -k 1 "$(if [ -e "$T/gh.sleep" ]; then echo 1; else echo 20; fi)" "$@"
+EOF
+  chmod +x "$T/stub/gh" "$T/stub/timeout"
+  printf 'a2\n' >"$W/a"
+}
+# add_run <commit> <branch> <status> <conclusion> <id>: add a run that is newer than the others.
+add_run() {
+  jq --arg c "$1" --arg b "$2" --arg s "$3" --arg r "$4" --arg u "https://github.com/o/r/actions/runs/$5" \
+    '[{conclusion: $r, headBranch: $b, headSha: $c, status: $s, url: $u}] + .' "$T/runs.json" >"$T/runs.new"
+  mv "$T/runs.new" "$T/runs.json"
+}
+CI_LINE='CI before this push'
+ci_pushed() {
+  eq "$RC" 0 exit
+  eq "$(rtip)" "$(tip)" "remote tip"
+}
+
+case_ci_failed() {
+  setup_ci
+  add_run "$OLD" master completed failure 1
+  run -m m -- a
+  ci_pushed
+  has "$CI_LINE ($(git -C "$W" rev-parse --short "$OLD")): failure https://github.com/o/r/actions/runs/1"
+  eq "$(cat "$T/gh.calls")" "run list -R o/r --workflow validate.yaml --branch master --commit $OLD --limit 1 --json status,conclusion,url --jq .[] | [.status, .conclusion, .url] | join(\" \")" "gh call"
+}
+case_ci_passed() {
+  setup_ci git@github.com:o/r.git
+  add_run "$OLD" master completed success 1
+  run -m m -- a
+  ci_pushed
+  lacks "$CI_LINE"
+  eq "$(count "$T/gh.calls")" 1 "gh calls"
+  eq "$(grep -c -- '-R o/r ' "$T/gh.calls")" 1 "gh repository"
+}
+case_ci_cancelled() {
+  setup_ci ssh://git@github.com/o/r
+  add_run "$OLD" master completed cancelled 1
+  run -m m -- a
+  ci_pushed
+  has "): cancelled https://github.com/o/r/actions/runs/1"
+  eq "$(grep -c -- '-R o/r ' "$T/gh.calls")" 1 "gh repository"
+}
+case_ci_other_remote() {
+  setup_ci git@github.com:o/r
+  git -C "$W" remote rename origin hub 2>/dev/null
+  echo hub >"$T/push-name"
+  add_run "$OLD" master completed failure 1
+  run -m m -- a
+  ci_pushed
+  has "failure https://github.com/o/r/actions/runs/1"
+}
+case_ci_newest_run() {
+  setup_ci https://github.com/o/r
+  add_run "$OLD" master completed success 1
+  add_run "$OLD" master completed failure 2
+  add_run "$OLD" other completed success 3
+  run -m m -- a
+  ci_pushed
+  has "failure https://github.com/o/r/actions/runs/2"
+  eq "$(grep -c -- '-R o/r ' "$T/gh.calls")" 1 "gh repository"
+  setup_ci
+  add_run "$OLD" master completed failure 1
+  add_run "$OLD" master completed success 2
+  add_run "$OLD" other completed failure 3
+  run -m m -- a
+  ci_pushed
+  lacks "$CI_LINE"
+}
+case_ci_no_run() {
+  setup_ci
+  run -m m -- a
+  ci_pushed
+  has "): GitHub has no run for it"
+}
+case_ci_unfinished() {
+  setup_ci
+  add_run "$OLD" master completed failure 1
+  add_run "$OLD" master in_progress "" 2
+  run -m m -- a
+  ci_pushed
+  has "): not finished yet"
+  # An unfinished run must not carry over to the next push.
+  add_run "$(tip)" master completed failure 3
+  printf 'a3\n' >"$W/a"
+  run -m m -- a
+  ci_pushed
+  has "failure https://github.com/o/r/actions/runs/3"
+}
+case_ci_not_read() {
+  setup_ci
+  touch "$T/gh.fail"
+  run -m m -- a
+  ci_pushed
+  has "): not read, because gh failed or did not answer in 15 seconds"
+  setup_ci
+  add_run "$OLD" master completed failure 1
+  touch "$T/gh.sleep"
+  run -m m -- a
+  ci_pushed
+  has "): not read, because gh failed or did not answer in 15 seconds"
+}
+case_ci_tool_missing() {
+  local t
+  for t in gh timeout; do
+    setup_ci
+    # macOS and Linux can ship either tool in a system folder, so run with links to all the others.
+    mkdir "$T/sys"
+    ln -s /bin/* "$T/sys/"
+    ln -sf /usr/bin/* "$T/sys/"
+    rm -f "$T/stub/$t" "$T/sys/$t"
+    PATH=$T/sys run -m m -- a
+    ci_pushed
+    has "): not read, because gh or timeout is missing"
+    eq "$(count "$T/gh.calls")" 0 "gh calls"
+  done
+}
+case_ci_skipped() {
+  local url
+  for url in https://example.com/o/r.git https://notgithub.com/o/r.git https://example.com/github.com/o/r.git \
+    https://example.com/team/@github.com/o/r.git ssh://git@notgithub.com/o/r.git \
+    https://user@github.com/o/r.git git@notgithub.com:o/r.git; do
+    setup_ci "$url"
+    run -m m -- a
+    ci_pushed
+    lacks "$CI_LINE"
+    eq "$(count "$T/gh.calls")" 0 "gh calls, $url"
+  done
+  # The report follows the push URL, not the fetch URL.
+  setup_ci
+  rm "$T/push-url"
+  git -C "$W" config remote.origin.url https://github.com/o/r.git
+  git -C "$W" config remote.origin.pushurl "$T/remote.git"
+  run -m m -- a
+  ci_pushed
+  lacks "$CI_LINE"
+  eq "$(count "$T/gh.calls")" 0 "gh calls, only the fetch URL on GitHub"
+  setup_ci
+  git -C "$W" checkout -q -b topic
+  git -C "$W" push -q origin topic 2>/dev/null
+  run -m m -- a
+  eq "$RC" 0 "exit, another branch"
+  lacks "$CI_LINE"
+  eq "$(count "$T/gh.calls")" 0 "gh calls, another branch"
+  setup_ci
+  git -C "$W" rm -q .github/workflows/validate.yaml
+  git -C "$W" commit -qm "no ci"
+  git -C "$W" push -q origin master 2>/dev/null
+  run -m m -- a
+  ci_pushed
+  lacks "$CI_LINE"
+  eq "$(count "$T/gh.calls")" 0 "gh calls, no workflow"
+}
+
 all_cases=(only_named delete_and_add refused_paths file_to_folder no_match nothing usage
   hook_fails hook_changes_tree sign_retry sign_retry_fails branch_moves moved_before_swap
   later_commit_not_pushed pushed_first push_refused foreign_below feature_first_push
   shared_staging_kept index_locked revert_after_first_entry
   hook_missing merge_in_progress op_folders merge_during_signing ref_locked bad_gpgsign
   two_push_urls push_no_answer expect_tip expect_tip_local_moved expect_tip_remote_rewound
-  expect_tip_usage expect_branch expect_branch_switched expect_branch_usage)
+  expect_tip_usage expect_branch expect_branch_switched expect_branch_usage
+  ci_failed ci_passed ci_cancelled ci_other_remote ci_newest_run ci_no_run ci_unfinished ci_not_read ci_tool_missing ci_skipped)
 if [ $# -gt 0 ]; then
   selected=("$@")
 else

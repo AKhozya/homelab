@@ -10,7 +10,7 @@ Read this before you hand-roll JSON, YAML, CLI-output or file-search parsing in 
 |---|---|---|
 | Grep | `rg` interactively; **`grep -E` in scripts** (a script with a short PATH does not find `rg` — `reference-bashtool-quirks.md` §7) | `grep -r` |
 | DNS answer → JSON | `dig X \| jc --dig` | awk/sed parsing |
-| Format shell | `shfmt -i 2 -w` | manual indent |
+| Format shell | `shfmt -i 2 -w`; without `-i 2` if the repo's scripts use tabs | manual indent |
 | Task runner | `just` | `make` for non-build |
 
 These tools are for interactive use only. Do not call them in a script:

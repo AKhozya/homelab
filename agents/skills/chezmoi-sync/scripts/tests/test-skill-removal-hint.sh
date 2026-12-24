@@ -28,11 +28,21 @@ printf 'testing %s\n' "$HINT"
 
 # The test saves these paths before it changes PATH, so a stub can call the real
 # executable without calling itself.
+# An agent's shell puts its own git and rm first on PATH, from folders under ~/.claude. That git
+# writes a cache in the case's home. That rm runs the next rm on PATH, which in a case is the
+# wrapper below, so the two would call each other until rm gives up.
+real() {
+  local d path=''
+  while IFS= read -r -d : d; do
+    [[ $d == "$HOME/.claude/"* ]] || path+=$d:
+  done <<<"$PATH:"
+  PATH=${path%:} command -v "$1"
+}
 REAL_BASH=$BASH
-REAL_GIT=$(command -v git) || die "git not found"
+REAL_GIT=$(real git) || die "git not found"
 REAL_CHEZMOI=$(command -v chezmoi) || die "chezmoi not found"
 REAL_MKTEMP=$(command -v mktemp) || die "mktemp not found"
-REAL_RM=$(command -v rm) || die "rm not found"
+REAL_RM=$(real rm) || die "rm not found"
 REAL_CHMOD=$(command -v chmod) || die "chmod not found"
 REAL_MKDIR=$(command -v mkdir) || die "mkdir not found"
 REAL_CAT=$(command -v cat) || die "cat not found"
@@ -2322,7 +2332,18 @@ EOF
 
 # ---------------------------------------------------------------- runner
 
+t_real_skips_agent_tools() {
+  HOME=$HOME_CASE
+  mkdir -p "$HOME/.claude/bin"
+  printf '#!/bin/sh\n' >"$HOME/.claude/bin/rm"
+  chmod +x "$HOME/.claude/bin/rm"
+  local got
+  got=$(PATH=$HOME/.claude/bin:/usr/bin:/bin real rm)
+  [[ $got == "$(PATH=/usr/bin:/bin command -v rm)" ]] || failc "real rm gave $got"
+}
+
 CASES=(
+  real_skips_agent_tools
   edit_no_chezmoi whole_skill one_file backup_scripts nested_s6 tool_toolkit agents_files_in_block
   covered_deletion whole_skill_agents_line git_mv_exec cross_skill_rename link_to_folder k3s_to_link
   add_find_skills_file add_k3s_new k3s_to_file add_find_skills_linebreak alias_equals alias_line_is_link
