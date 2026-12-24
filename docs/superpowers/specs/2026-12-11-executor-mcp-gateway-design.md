@@ -92,7 +92,7 @@ The first plan is done when:
 | Owner guard | an init container runs the image's `/bin/sh` and stops the pod unless `/app/data/.owner-set` exists or the Deployment sets `ALLOW_NO_OWNER=true`. The owner writes `.owner-set` with `kubectl exec` after setup (section 2). A file the owner writes, not a database file, because a database exists from first start, before anyone owns it |
 | Owner readiness | a sidecar from a small pinned image with `wget`. Its readiness probe reads `http://127.0.0.1:4400/api/auth/self-host/config` and passes only on `"setup":false`. A pod whose database still needs initial setup is never Ready, so the Service has no endpoint for Traefik, Uptime Kuma or the VPC Service. This reads the database itself, so it also covers a database lost while `.owner-set` stays. It does not prove the owner can sign in: owner sign-in is the ownership check, and if the owner cannot sign in, the recovery is a rebuild (section 7) |
 | Probes | `/health` on 4400; startupProbe, because first start migrates the database |
-| Sizing | Builder's call with `/resource-sizing`. Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
+| Sizing | Builder's call with `/app-scaffold` (its `reference-resources.md`). Consider lowering `EXECUTOR_APP_WORKERS` (default 64) |
 | Sign-in | Owner email and password. Authentik OIDC (`SSO_*` env vars) is a later option, not in this design |
 
 ### 2. Rollout order (author's call)
