@@ -29,6 +29,7 @@ def load(name):
 
 
 DESIRED = load("desired.json")
+NOT_WRITTEN = "routes differ from git. Delete one cloudflared pod, so that its init container sends them again"
 GET_REPLY = load("get-reply.json")  # shape of the GET example in Cloudflare's API reference
 
 
@@ -123,14 +124,26 @@ class Compare(unittest.TestCase):
         stored["ingress"].pop(0)
         api = FakeApi(stored)
         rc, out = run(DESIRED, api, write=False)
-        self.assertEqual((rc, out.splitlines()[-1]), (0, "would update"))
+        self.assertEqual((rc, out.splitlines()[-1]), (1, NOT_WRITTEN))
         self.assertEqual(api.calls, ["GET"])
+
+    def test_dry_run_passes_if_the_routes_match(self):
+        api = FakeApi(copy.deepcopy(DESIRED))
+        rc, out = run(DESIRED, api, write=False)
+        self.assertEqual((rc, out.splitlines()[-1], api.calls), (0, "in sync", ["GET"]))
+
+    def test_dry_run_reports_a_hostname_that_git_no_longer_has(self):
+        stored = copy.deepcopy(DESIRED)
+        stored["ingress"].insert(0, {"hostname": "removed-app.example.org", "service": "http://x:80"})
+        api = FakeApi(stored)
+        rc, out = run(DESIRED, api, write=False)
+        self.assertEqual((rc, out.splitlines()[-1], api.calls), (1, NOT_WRITTEN, ["GET"]))
 
     def test_stored_without_warp_routing_is_not_in_sync(self):
         stored = copy.deepcopy(DESIRED)
         del stored["warp-routing"]
         rc, out = run(DESIRED, FakeApi(stored), write=False)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertIn("differs: warp-routing", out)
         self.assertNotIn("in sync", out)
 
@@ -139,13 +152,13 @@ class Compare(unittest.TestCase):
         del stored["warp-routing"]
         with _defaults([(("warp-routing",), {"enabled": True}, "listed by mistake")]):
             rc, out = run(DESIRED, FakeApi(stored), write=False)
-        self.assertEqual((rc, out.splitlines()[-1]), (0, "would update"))
+        self.assertEqual((rc, out.splitlines()[-1]), (1, NOT_WRITTEN))
 
     def test_true_and_1_are_different(self):
         stored = copy.deepcopy(DESIRED)
         stored["warp-routing"]["enabled"] = 1
         rc, out = run(DESIRED, FakeApi(stored), write=False)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertIn("differs: warp-routing.enabled", out)
 
     def test_numbers_compare_by_value(self):
@@ -168,13 +181,13 @@ class Compare(unittest.TestCase):
         stored["warp-routing"] = {}
         with _defaults([(("warp-routing", "enabled"), True, "listed by mistake")]):
             rc, out = run(DESIRED, FakeApi(stored), write=False)
-        self.assertEqual((rc, out.splitlines()[-1]), (0, "would update"))
+        self.assertEqual((rc, out.splitlines()[-1]), (1, NOT_WRITTEN))
 
     def test_changed_hostname_is_named_by_path_only(self):
         stored = copy.deepcopy(DESIRED)
         stored["ingress"][0]["hostname"] = "renamed-app.example.org"
         rc, out = run(DESIRED, FakeApi(stored), write=False)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertIn("differs: ingress[0].hostname", out)
         self.assertNotIn("renamed-app", out)
         self.assertNotIn(DESIRED["ingress"][0]["hostname"], out)
@@ -183,7 +196,7 @@ class Compare(unittest.TestCase):
         stored = copy.deepcopy(DESIRED)
         stored["ingress"][0]["service"] = "http://other.svc:9"
         rc, out = run(DESIRED, FakeApi(stored), write=False)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         for rule in DESIRED["ingress"]:
             for v in rule.values():
                 self.assertNotIn(v, out)
@@ -699,7 +712,7 @@ class Main(unittest.TestCase):
 
     def test_writes_only_when_sync_write_is_exactly_true(self):
         for value in (None, "false", "TRUE", "1", ""):
-            self.assertEqual(self.run_main(value), (0, ["GET"]), value)
+            self.assertEqual(self.run_main(value), (1, ["GET"]), value)
         self.assertEqual(self.run_main("true"), (0, ["GET", "PUT", "GET"]))
 
     def test_token_with_newline_is_never_printed(self):

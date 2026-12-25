@@ -1,6 +1,7 @@
 """Keep the Cloudflare Tunnel's stored routes equal to tunnel-config.json from git.
 
-Run hourly by CronJob cloudflared-route-sync. Writes only if SYNC_WRITE is "true".
+CronJob cloudflared-route-sync runs it every hour. It writes only if SYNC_WRITE is "true". If it
+may not write, a difference fails the run, so the JobFailed alert reports it.
 Logs never hold the token, a header, a hostname, a service or a reply body: only
 fixed messages, HTTP status codes and redacted field paths.
 """
@@ -289,8 +290,7 @@ def run(desired, token, account, tunnel, write, request):
     for p in diff_paths(want, normalise(stored)):
         log(f"differs: {p}")
     if not write:
-        log("would update")
-        return
+        raise Failure("routes differ from git. Delete one cloudflared pod, so that its init container sends them again")
     put_config(request, url, token, desired)
     try:
         after = get_config(request, url, token)
