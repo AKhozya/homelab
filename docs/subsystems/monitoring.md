@@ -85,7 +85,6 @@ The claude-telegram bot has no `pods/exec` in `monitoring`: exec into node-expor
 
 ## Dashboards
 - ConfigMaps labeled `grafana_dashboard: "1"` auto-loaded by the Grafana dashboard sidecar (chart defaults; `sidecar.dashboards.enabled` in `kube-prometheus-stack/release.yaml`)
-- `monitoring/configs/grafana-dashboards/`: cnpg, redis, traefik-k8s, loki-stack, cert-manager, backup-monitoring, node-maintenance
 - **Custom** `blocky-dashboard` — community 13768 had Prometheus hardcoded + an interactive HTML/JS plugin error; panels rebuilt on the VictoriaMetrics datasource
 - Standard kube-prometheus-stack dashboards: cluster-total, pod-total, workload-total, node-exporter, kubelet, etc.
 
