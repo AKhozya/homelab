@@ -94,10 +94,10 @@ while IFS= read -r ns; do
 
   # Skip hostNetwork pods — they bypass NetworkPolicy entirely (CNI), so they CANNOT be
   # covered (e.g. prometheus-node-exporter).
-  # The UNCOVERED check includes only Running pods. Completed provisioning Jobs (audiobookshelf-init,
-  # immich-admin-setup, *-user-provision, *-setup) never show here. The shared allow-dns-egress
-  # policy EXCLUDES Job pods (batch.kubernetes.io/job-name DoesNotExist), so each Job needs its
-  # own egress NP. Check Job pod egress in the manifests, not here.
+  # The UNCOVERED check includes only Running pods. Completed setup Jobs (audiobookshelf-init,
+  # couchdb-init, mealie-user-provision) never show here. The shared allow-dns-egress
+  # policy EXCLUDES Job pods (batch.kubernetes.io/job-name DoesNotExist), so check each
+  # Job's egress requirements in the manifests, not here.
   while IFS= read -r pod; do
     [[ -z "$pod" ]] && continue
     if [[ -z "${covered["$pod"]:-}" ]]; then
