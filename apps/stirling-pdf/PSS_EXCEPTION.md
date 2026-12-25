@@ -2,7 +2,17 @@
 
 ## Pod Security Standards Classification: BASELINE
 
-**Rationale:** the container starts as root and its entrypoint drops to unprivileged users. `deployment.yaml` pins `frooodle/s-pdf:3.0.2-fat`. This page describes that image, read from the upstream source at tag `v3.0.2` on 2026-10-04. The image pins its base image `1.0.6` by digest, so the base-image facts come from the tag's `docker/base/Dockerfile`, which may be newer than that build; the live log below matches them.
+**Rationale:** the container starts as root and its entrypoint drops to unprivileged users. **This page describes image `3.0.2-fat`**, read from the upstream source at tag `v3.0.2` on 2026-10-04. The image pins its base image `1.0.6` by digest, so the base-image facts come from the tag's `docker/base/Dockerfile`, which may be newer than that build; the live log below matches them.
+
+**The image that runs now differs.** Read in the pod of `3.6.3-fat` on 2026-12-25:
+
+| At v3.0.2 | At v3.6.3 |
+|---|---|
+| LibreOffice runs as its own user, `stirlingofficeuser`, inside `lo-sandbox` | the image holds no LibreOffice, no such user and no `lo-sandbox` |
+| `stirlingpdfuser` has UID 1001 | it has UID 1000, which it shares with the image's `ubuntu` user |
+| `init-without-ocr.sh` has the line numbers below | the script is 894 lines long, so those numbers do not match |
+
+The entrypoint still starts as root and drops Java to UID 1000 with `setpriv`. Nobody has checked whether the container still needs `DAC_OVERRIDE`.
 
 The Kyverno policies `require-non-root` and `require-readonly-rootfs` exclude this namespace (`infrastructure/configs/kyverno-policies/`).
 
@@ -141,5 +151,5 @@ securityContext:
 
 ---
 
-**Last Updated:** 2026-10-04 (against image 3.0.2-fat)
-**Next Review:** at the next major image version change, or when #1516 closes
+**Last Updated:** 2026-12-25 (the difference table; the rest is from 2026-10-04, against image 3.0.2-fat)
+**Next Review:** test the smaller capability set, then rewrite this page for the running image. After that at each major version, or when #1516 closes

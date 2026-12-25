@@ -42,8 +42,8 @@ rel=${fp#"$main_tree"/}
 cat >&2 <<EOF
 [worktree-guard] BLOCKED edit on homelab MAIN tree: $rel
 
-  Main tree is the pristine checkout Flux reconciles; concurrent sessions
-  editing it stomp each other's uncommitted work. Use a worktree:
+  All sessions share the main tree (Flux reads GitHub, not this checkout). Sessions
+  that edit it overwrite each other's uncommitted work. Use a worktree:
 
     git worktree add .claude/worktrees/<task> -b wt-<task>
     cd .claude/worktrees/<task>        # re-run the edit from here

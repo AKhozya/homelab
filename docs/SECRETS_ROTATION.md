@@ -99,7 +99,7 @@ Since authentik 2023.6, `AUTHENTIK_SECRET_KEY` signs cookies and no longer feeds
 
 **OIDC rotation gotchas:**
 - **Immich**: update Authentik API AND PostgreSQL: `UPDATE system_metadata SET value = jsonb_set(value::jsonb, '{oauth,clientSecret}', '"NEW_SECRET"') WHERE key = 'system-config';` then restart
-- **Audiobookshelf**: update Authentik API AND web UI (Settings → Auth → OpenID). No CLI (SQLite on PVC)
+- **Audiobookshelf**: update Authentik API AND the app: in the web UI (Settings → Auth → OpenID), or from the command line as in [section 4](#4-oidc-client-secret)
 - **Paperless-NGX**: secret in `PAPERLESS_SOCIALACCOUNT_PROVIDERS` JSON inside env secret (NOT standalone file)
 - **Cloudflare Access** (provider 50): update Authentik (step 2), then paste the same secret into the Zero Trust identity provider, select **Save**, and select **Test**. Then log in to an Access-protected app through Authentik. No file in this repo holds the secret, and nothing restarts
 - **All others**: update Authentik API + SOPS file + restart pod
@@ -439,7 +439,7 @@ In each pass:
 
 1. Make the change from the table.
 2. Commit, merge and reconcile as in step 4 of the Redis procedure above.
-3. Restart the Redis pods, and after them the sentinels:
+3. In passes 1 and 2, restart the Redis pods, and after them the sentinels:
 
 ```bash
 command -v timeout && git fetch -q origin main && SHA=$(git rev-parse origin/main) &&
@@ -447,8 +447,11 @@ command -v timeout && git fetch -q origin main && SHA=$(git rev-parse origin/mai
   agents/skills/_shared/redis-restart.sh sentinel "$SHA"
 ```
 
-Every pass needs both restarts. The Redis pods get new IPs when they restart, and the sentinels keep
-the old master IP until they restart too. If both scripts print `settled:`, go on with the next
+In pass 3, restart nothing. Run `agents/skills/_shared/redis-acl-drop-old.sh` from the top of the repo:
+it removes the old password from the running pods.
+
+Passes 1 and 2 need both restarts. The Redis pods get new IPs when they restart, and the sentinels
+keep the old master IP until they restart too. If both scripts print `settled:`, go on with the next
 pass. If one of them stops, automatic failover may not work until the sentinels have restarted. Do
 not simply rerun the block: `redis-restart.sh replication` deletes both Redis pods again, the master
 included. First look at the replication state:
@@ -475,6 +478,9 @@ before you restart anything.
 ---
 
 #### Blocky DNS (Redis password coordinated rotation)
+
+Fallback only: the single-password way. Use the three passes at the top of section 2 instead.
+
 ```bash
 # 1. Generate new password
 NEW=$(openssl rand -base64 32 | tr -d '\n=/+' | head -c 40)
@@ -643,8 +649,8 @@ The provider PKs are in the `PK=` comment in step 2.
 #### HomeHub
 
 Secret `homehub-password` (`apps/homehub/secret.yaml`) holds the password in plain text, in key
-`password`. The init container copies it into `config.yml`. HomeHub hashes it with SHA-256 when it
-loads the file (`app/config.py` in HomeHub v0.2.4). Do not store a bcrypt hash here: HomeHub would
+`password`. The init container copies it into `config.yml`. HomeHub hashes it in memory when it
+loads the file. Do not store a bcrypt hash here: HomeHub would
 treat the hash string itself as the password.
 
 ```bash

@@ -247,11 +247,13 @@ Renovate ignores `executor-apps/`, so pin its `apps` package by hand. The Exa ap
 | beta.94 | `0.0.1-beta.155` in the [release source](https://github.com/UsefulSoftwareCo/executor/blob/executor%402.0.0-beta.94/packages/apps/package.json) | The existing Exa app returned a search result on 2026-12-17. A fresh deployment remains untested. |
 | beta.100 | `0.0.1-beta.158` in the [release source](https://github.com/UsefulSoftwareCo/executor/blob/executor%402.0.0-beta.100/packages/apps/package.json) | not checked |
 
+`deployment.yaml` holds the running version. The table lists only the versions whose source or behaviour someone checked.
+
 **Pinning the old image is not enough to go back: the old data must come back too.** A new version changes the database when it starts. From beta.84 to beta.92 it removes tables and columns that beta.84 uses (read in source, not run). If there is no copy from before the upgrade, going back is a rebuild.
 
 The upgrade to beta.92 on 2026-12-16 did not use the steps below. The owner merged the Renovate PR (#1794) with the ingress rules in place, about a minute after a copy of the running volume went to the Mac. Claude Code, Codex and Percy kept their sign-ins. Going back to beta.84 from here is a rebuild: clients can have changed the grant state since that copy, and nobody has started Executor from it.
 
-The owner approved a direct upgrade to beta.94 (#1811, `835a23c1`). This upgrade skipped the backup procedure below. Treat any pre-upgrade copy as unverified. If beta.92 cannot read the new data, plan for a rebuild. Renovate PRs #1829, #1841, #1849, #1853 and #1860 then moved it to beta.100 between 2026-12-19 and 2026-12-22, also without a copy.
+The owner approved a direct upgrade to beta.94 (#1811, `835a23c1`). It and every later upgrade were merged Renovate PRs, and nobody recorded a data copy for any of them. So going back from any of them is a rebuild.
 
 The steps below have not run yet. They copy the data while Executor is stopped, so nothing writes to it during the copy. They change production. Each "merge a PR" step goes through `merge-worktree.sh` and `fr`.
 

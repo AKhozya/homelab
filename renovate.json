@@ -273,7 +273,7 @@
       "versioning": "semver",
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+(-beta\\.\\d+)?$/",
       "dependencyDashboardApproval": true,
-      "prBodyNotes": ["Before merging, follow the upgrade steps in `apps/executor/README.md`."]
+      "prBodyNotes": ["If you merge this without a data copy, going back means a rebuild. The steps for a copy are under Upgrade in `apps/executor/README.md`."]
     }
   ],
   "timezone": "Europe/London",

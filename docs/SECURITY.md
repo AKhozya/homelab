@@ -119,6 +119,7 @@ broken firewall, run `sudo systemctl start node-maintenance-config.service`.
 | 443/tcp | LAN | all |
 | 8472/udp (flannel VXLAN, which carries pod traffic between nodes) | LAN | worker-node-2 only; on every node the node-IP rule above already admits flannel peers |
 | Kubernetes API, 6443/tcp | LAN | control plane |
+| DNS, 53 (TCP and UDP), for the Blocky fallback | LAN and `fc00::/7` (private IPv6) | control plane |
 
 So SSH is open to the LAN, to the other nodes and to pods, not to the internet.
 

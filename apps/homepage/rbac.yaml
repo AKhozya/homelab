@@ -4,9 +4,9 @@ metadata:
   name: homepage
   labels:
     app.kubernetes.io/name: homepage
-# Cluster-wide READ of discovery resources (namespaces/pods/nodes/services/ingresses/metrics) for
-# Homepage's Kubernetes service-discovery widgets. A namespaced Role cannot grant nodes or
-# namespaces, which are cluster-scoped.
+# Cluster-wide READ for Homepage's pod status and metrics. A namespaced Role cannot grant nodes,
+# which are cluster-scoped. Service discovery is off (configmap.yaml), so the rights on namespaces,
+# services and ingresses may not be needed. Nobody has tested Homepage without them.
 # No `secrets`: Homepage reads no secrets via the K8s API — widgets are pod-status + static
 # links, the kubernetes widget is disabled, and the Deployment mounts no secret env.
 # No write access anywhere. Mitigations: NetworkPolicy, non-root, readOnlyRootFilesystem.

@@ -376,7 +376,7 @@ spec:
       # Publishes each Flux object's Ready condition as gotk_resource_info for the
       # FluxResourceNotReady rule. Flux 2.8 dropped its own readiness metric, and a failed
       # Kustomization reconcile never reaches controller_runtime_reconcile_errors_total
-      # (kustomize-controller v1.9.6 returns a nil error after a failed reconcile).
+      # (kustomize-controller returns a nil error after a failed reconcile; read at v1.10.3).
       # Flux's reference config also sets `collectors: []` and --custom-resource-state-only.
       # Leave both unset: they switch off every kube_* metric the other rules read.
       rbac:

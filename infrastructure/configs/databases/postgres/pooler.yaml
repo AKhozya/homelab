@@ -18,7 +18,7 @@ spec:
   pgbouncer:
     poolMode: transaction  # Transaction pooling (works with most apps)
     parameters:
-      max_client_conn: "75"       # Max client connections (7 apps × ~10 conn + buffer)
+      max_client_conn: "75"       # Max client connections (linkwarden, paperless-ngx, mealie)
       default_pool_size: "20"     # Server connections per user/database pair, not a global cap
       reserve_pool_size: "5"
       max_db_connections: "0"     # Unlimited per-database (use default_pool_size)
