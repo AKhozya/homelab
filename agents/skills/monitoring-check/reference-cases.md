@@ -33,7 +33,7 @@ Gotcha: a cross-pod probe of a NON-scrape port (vmagent→`:8081`) falsely shows
 
 | Trap | What to do |
 |---|---|
-| vmalert's output holds raw control characters | run `tr -d '\000-\037'` before `jq` |
+| in zsh or macOS `/bin/sh`, `echo "$JSON"` piped into `jq` fails with `control characters ... must be escaped`: `echo` turns each `\n` in the JSON into a line break | pipe `curl` straight into `jq`, or use `printf '%s'` |
 | the `ALERTS{}` metric still shows a rule for about 5 min after it clears | read `/api/v1/rules` instead |
 | Flux 2.8.x removed `gotk_reconcile_condition` and `gotk_suspend_status` | do not query them |
 | an alert compares a `_total` counter, or a gauge that only grows (redis `slowlog_length`), with a fixed number. Once it fires it never clears | alert on `increase(m[24h])` or `delta`. On 2026-06-07 a daily Kyverno summary alert kept firing on the all-time `kyverno_policy_results_total`=6951 with 0 live violations. Check every alert expression that compares a `_total` with a fixed number |

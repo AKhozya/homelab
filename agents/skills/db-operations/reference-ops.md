@@ -7,23 +7,24 @@ Loaded on demand from `db-operations/SKILL.md`. Each section = one operation's f
 ### Check Status
 ```bash
 # List backup jobs
-kubectl get cronjobs -n databases
+kubectl get cronjobs -A | grep -i backup
 
-# Recent backup job status
-kubectl get jobs -n databases --sort-by=.metadata.creationTimestamp | tail -5
+# Recent backup job status (for last night's run with its logs, use /backup-nightly-verify)
+kubectl get jobs -A --sort-by=.metadata.creationTimestamp | grep -i backup
 
 # Check backup files on worker node (if the NAS copy verifies, Step 4 of backup-replication deletes them)
 ssh -p 65300 akhozya@worker-node "ls -la /mnt/k8s-storage/backups/"
 ```
 
 ### Schedules
-| Job | Time (daily) | Notes |
-|---|---|---|
-| PostgreSQL | 3:00 AM | 30-day retention |
-| CouchDB | 3:05 AM | 30-day retention |
-| PVC | 3:10 AM | 30-day retention (matches NAS retention policy 2026-05-22) |
-| MySQL | 3:15 AM | 30-day retention |
-| Replication | 3:30 AM | worker-node → NAS only (`infrastructure/configs/backup-replication/cronjob.yaml`) |
+| Job | Namespace | Time (UTC) | Notes |
+|---|---|---|---|
+| PostgreSQL | `databases` | daily 03:00 | 30-day retention |
+| CouchDB | `databases` | daily 03:05 | 30-day retention |
+| PVC | `kube-system` | daily 03:10 | 30-day retention (matches NAS retention policy 2026-05-22) |
+| MySQL | `databases` | daily 03:15 | 30-day retention |
+| Immich library (`immich-backup`) | `backup-replication` | Sunday 03:00 | keeps the newest 2, on worker-node-2 and on the NAS |
+| Replication | `backup-replication` | daily 03:30 | worker-node → NAS only (`infrastructure/configs/backup-replication/cronjob.yaml`) |
 
 ## Replication Status
 

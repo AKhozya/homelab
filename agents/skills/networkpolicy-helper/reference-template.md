@@ -54,7 +54,7 @@ spec:
           port: {metrics-port}
   egress:
     # DNS is NOT here — supplied by the shared allow-dns-egress component.
-    # Wire it in the BASE kustomization.yaml instead:
+    # Wire it in the app's kustomization.yaml instead:
     #   components:
     #     - ../components/allow-dns-egress
     # (see "DNS egress is a shared component" in SKILL.md). Do NOT add a per-app DNS block.

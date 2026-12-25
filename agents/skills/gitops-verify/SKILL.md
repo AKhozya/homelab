@@ -29,7 +29,7 @@ bash ~/.agents/skills/gitops-verify/scripts/run-checks.sh --text   # human summa
 | `pods` | `unhealthy=0` → PASS, else FAIL | `bash ~/.agents/skills/_shared/pod-health.sh` |
 | `events_warn_recent` (last 5 min) | 0 → PASS, else WARN (judgment: any actionable?) | `kubectl get events -A --field-selector=type=Warning --sort-by='.lastTimestamp'` |
 | `alerts` | `vmalert=0 alertmanager=0` → PASS, else FAIL | `bash ~/.agents/skills/_shared/check-alerts.sh`. VictoriaMetrics stack: `/monitoring-check` |
-| `kyverno_violations` | 0 → PASS. Only known acceptable ones (stale null namespace reports) → WARN. New actionable ones → FAIL | `bash ~/.agents/skills/_shared/check-kyverno.sh` |
+| `kyverno_violations` | 0 → PASS, else FAIL. Name each workload with `check-kyverno.sh --modes` | `bash ~/.agents/skills/_shared/check-kyverno.sh` |
 
 What the script does not cover:
 

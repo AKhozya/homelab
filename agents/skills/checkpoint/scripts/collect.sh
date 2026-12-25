@@ -2,6 +2,7 @@
 # Capture infra state into ~/.claude/sessions/checkpoint-<name>.md
 #
 # Usage: collect.sh <name>
+# Exit: 0 complete | 1 written, but a fetch failed | 2 usage
 
 set -euo pipefail
 NAME="${1:-}"
@@ -17,7 +18,7 @@ OUT="$OUT_DIR/checkpoint-${NAME}.md"
 mkdir -p "$OUT_DIR"
 
 TS="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-SHA="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+SHA="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')"
 NODES="$(kubectl get nodes -o wide 2>/dev/null || echo 'kubectl unavailable')"
 
 POD_COUNT_LINE="$(bash "$SHARED/pod-health.sh" --count 2>/dev/null || echo 'total=? running=? unhealthy=? stale=?')"
@@ -76,3 +77,16 @@ ${ALERTS_DETAIL}
 EOF
 
 echo "wrote $OUT"
+complete=1
+case "$SHA $NODES $POD_COUNT_LINE $FLUX_LINE $ALERTS_LINE $PG $MYSQL $COUCHDB $REDIS" in
+*'?'* | *'kubectl unavailable'*) complete=0 ;;
+esac
+# The script reads the details after the counts, so either read can fail on its own. An alert text
+# can hold '?', so match only the exact failure lines.
+if [ "$FLUX_DETAIL" = '(flux unavailable)' ] || grep -qxE '(VMALERT|AM)\|\(fetch failed\)' <<<"$ALERTS_DETAIL"; then
+  complete=0
+fi
+if [ "$complete" = 0 ]; then
+  echo "INCOMPLETE: at least one fetch failed. Do not use this file as a baseline." >&2
+  exit 1
+fi

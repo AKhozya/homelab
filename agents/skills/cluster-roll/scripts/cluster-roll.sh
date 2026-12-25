@@ -6,7 +6,7 @@
 # gating each tier on `rollout status` + a ClusterIP health re-probe on all 4 nodes.
 #
 # NO sudo. kubectl-only (+ SSH for the read-only ClusterIP probe). GitOps-safe: only `rollout restart`
-# and (Flux-stale fallback) `kubectl delete pod` — never edit/patch/replace of git-managed specs.
+# and (Flux-stale fallback) _shared/restart-workload.sh — never edit/patch/replace of git-managed specs.
 #
 # Flags (tier by NAME, not index):
 #   --dry-run              print the full ordered plan (every workload → tier or SKIP), run NOTHING.
@@ -26,9 +26,7 @@ set -euo pipefail
   exit 2
 }
 
-# Resolve sibling helper scripts relative to THIS script's location, NOT a hardcoded path: $HOME
-# differs between the Mac and the claude-telegram container, so an absolute /Users path fails the
-# [ -x ] preflight in the container.
+# Relative to THIS script's location, so that any copy of the skills folder finds its own helpers.
 SKILLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" # scripts → cluster-roll → skills
 VERIFY_CLUSTERIP="$SKILLS_DIR/cluster-reboot/scripts/verify-clusterip.sh"
 POD_HEALTH="$SKILLS_DIR/_shared/pod-health.sh"
@@ -133,8 +131,8 @@ SKIP=(
   "databases:sts/main-mysql-mysql            # Percona MySQL data (percona-operator); recycle via PerconaServerMySQL CR"
   "databases:sts/main-mysql-haproxy          # Percona MySQL router (percona-operator); recycle via CR"
   "databases:sts/main-mysql-orc              # Percona MySQL orchestrator (percona-operator); recycle via CR"
-  "databases:sts/redis-replication           # Redis data (redis-operator); restart one pod at a time via _shared/redis-restart.sh"
-  "databases:sts/redis-sentinel-sentinel     # Redis sentinel (redis-operator); sentinel PDB min=2; _shared/redis-restart.sh"
+  "databases:sts/redis-replication           # Redis data (redis-operator); delete one pod at a time: db-operations/reference-ops.md § Redis restart"
+  "databases:sts/redis-sentinel-sentinel     # Redis sentinel (redis-operator); sentinel PDB min=2; same section of reference-ops.md"
   "databases:sts/couchdb-couchdb             # CouchDB (Helm, 2 replicas); recycle via Helm/rollout w/ quorum care"
   "linkwarden:sts/meilisearch                # Meilisearch (single replica, no PDB); recycle by hand if needed"
   "loki:sts/loki                             # Loki (Helm STS); recycle via Helm/rollout w/ care"

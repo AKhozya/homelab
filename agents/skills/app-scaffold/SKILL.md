@@ -43,13 +43,13 @@ Canonical example: `apps/mealie/` (Postgres through PgBouncer, OIDC, Cloudflare 
 
   | Chain token | Policy | Use |
   |---|---|---|
-  | `traefik-csp-inline-enforced` | `script-src 'self' 'unsafe-inline'`, no `unsafe-eval` | default for a new app. `traefik-csp` holds the same policy, but no ingress uses that name and `.claude/review-invariants.md` does not list it |
+  | `traefik-csp-inline-enforced` | `script-src 'self' 'unsafe-inline'`, no `unsafe-eval` | default for a new app. An ingress that names no CSP middleware gets no CSP |
   | `traefik-csp-permissive-enforced` | adds `'unsafe-eval'` (eval/wasm) | only if the app needs eval or wasm |
   | `traefik-csp-strict-enforced` | also drops inline | to tighten |
 
-  If an app needs eval or wasm, **browser-verify that first** — read the live DevTools console under a report-only header; the `csp-reporter` soak is **non-functional** (cluster-internal `report-uri`, unreachable from a browser, Loki always empty). Per-app verdicts + deep gotcha: memory `project_csp_rollout.md`.
+  If an app needs eval or wasm, **browser-verify that first** — read the live DevTools console under a report-only header. CSP violations appear only there: no middleware sets `report-uri`, so none reach Loki. Per-app verdicts + deep gotcha: memory `project_csp_rollout.md`.
 - **Rate limits** (via middleware): `rate-limit-standard` default; `rate-limit-high-frequency` for immich/home-assistant; **none on authentik** (auth flow breaks).
-- **Dual access** (internal + Cloudflare Tunnel): internal = this Traefik Ingress; external = a hostname row in centralized SOPS `infrastructure/configs/cloudflare/cloudflared-config-secret.yaml` + a `cloudflare-tunnel` NetworkPolicy ingress from-block. **NOT** a second Ingress manifest.
+- **Dual access** (internal + Cloudflare Tunnel): internal = this Traefik Ingress; external = the same hostname in both keys of the SOPS file `infrastructure/configs/cloudflare/cloudflared-config-secret.yaml` (§ Files outside `apps/<app>/`) + a `cloudflare-tunnel` NetworkPolicy ingress from-block. **NOT** a second Ingress manifest.
 - **Namespace**: bare app name (e.g. `immich`). (`traefik-` prefixes a *middleware* namespace, not the app ns.)
 
 ## NetworkPolicy invariants
@@ -74,7 +74,7 @@ Canonical example: `apps/mealie/` (Postgres through PgBouncer, OIDC, Cloudflare 
 
   | File | Content |
   |---|---|
-  | `<app>-db-user.yaml` | SOPS Secret `<app>-db-user` in `databases`, type `kubernetes.io/basic-auth` (`username`, `password`), label `cnpg.io/reload: "true"`, annotation `cnpg.io/cluster: main-postgres` |
+  | `<app>-db-user.yaml` | SOPS Secret `<app>-db-user` in `databases`, type `kubernetes.io/basic-auth` (`username`, `password`), label `cnpg.io/reload: "true"` |
   | `cluster.yaml` | a `managed.roles[]` entry (`ensure: present`, `login: true`, `passwordSecret.name: <app>-db-user`). The labelled Secret alone creates no role (error 42704: memory `gotchas.md` "CNPG roles must be in cluster.yaml managed.roles") |
   | `<app>-database.yaml` | a CNPG `Database` CR (`cluster.name: main-postgres`, `name` and `owner` = the role) |
   | `kustomization.yaml` | both new files |
@@ -98,7 +98,7 @@ Copy them from `apps/mealie/deployment.yaml`. Kyverno rows are Deny ValidatingPo
 | pod label `app` (also the selector) | `<app>` | Kyverno `require-labels` (accepts `app` or `app.kubernetes.io/name`) |
 | `serviceAccountName` | the app's own ServiceAccount | Kyverno `require-non-default-serviceaccount` (Deployments, StatefulSets, DaemonSets) |
 | `automountServiceAccountToken` | `false`; `true` only if the app calls the API server (homepage, claude-telegram) | convention: every app Deployment sets it |
-| `priorityClassName` | `homelab-standard`; `homelab-critical` is for infrastructure (blocky) | convention |
+| `priorityClassName` | `homelab-standard`; `homelab-critical` is for services that others depend on (blocky, authentik) | convention |
 | `revisionHistoryLimit` | `2` | CI `deployment-revision-history` |
 | pod `securityContext` | `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault` | Kyverno `require-non-root`, `require-seccomp-runtimedefault` |
 | each container's `securityContext`, init included | `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `readOnlyRootFilesystem: true` | Kyverno `disallow-privilege-escalation`, `require-drop-all-capabilities`, `require-readonly-rootfs` |
@@ -111,7 +111,7 @@ Copy them from `apps/mealie/deployment.yaml`. Kyverno rows are Deny ValidatingPo
 
 ## Resource limits (Kyverno enforces)
 
-- **Every container** (init included) needs `resources.limits.{cpu,memory}` + `resources.requests.{cpu,memory}`. Kyverno `require-resource-limits` Enforce (post-2026-05-23) covers BOTH `containers[*]` and `=(initContainers)[*]`.
+- **Every container** (init included) needs `resources.limits.{cpu,memory}` + `resources.requests.{cpu,memory}`. Kyverno `require-resource-limits` Enforce (post-2026-05-23) covers BOTH `containers` and `initContainers`.
 - Init sizing numbers (busybox/alpine/curl req→lim) → `reference-app-patterns.md` § Init container sizing rule of thumb. For any other sizing, and before you raise a limit on a running workload, read `reference-resources.md`: a raised limit that the namespace quota rejects can leave the app with no pod.
 - **`readOnlyRootFilesystem: true`** required → mount `/tmp` as `emptyDir` volume.
 - gunicorn app + RoRFS: set `GUNICORN_CMD_ARGS=--no-control-socket` (gunicorn ≥25.1.0 control-socket hang) → `reference-app-patterns.md` § gunicorn + readOnlyRootFilesystem.
@@ -164,10 +164,10 @@ Find the existing entries by searching for `mealie` (or another app with the sam
 | has an Uptime Kuma monitor | `apps/uptime-kuma/networkpolicy.yaml` | the container port in the "App probes" egress list, if it is not there yet. Create the monitor itself in the Uptime Kuma UI: MySQL holds monitors, not git |
 | is reachable through Cloudflare (a public hostname or a Workers VPC Service) | `infrastructure/configs/cloudflare/networkpolicy.yaml` | an egress rule to the app namespace on the container port |
 | is reachable through WARP at a LoadBalancer IP | `infrastructure/configs/cloudflare/networkpolicy.yaml` | two egress rules on the container ports: an `ipBlock` for the LoadBalancer IP and a namespace selector for the pod. Copy the rustdesk rules |
-| has a public hostname | `infrastructure/configs/cloudflare/cloudflared-config-secret.yaml` (SOPS) | a hostname row. A VPC-only app such as executor has none: its VPC Service lives in the Cloudflare account |
+| has a public hostname | `infrastructure/configs/cloudflare/cloudflared-config-secret.yaml` (SOPS) | the same hostname and service in both keys. A cloudflared pod sends `config.yaml` to Cloudflare when it starts. The hourly `cloudflared-route-sync` job compares Cloudflare with `tunnel-config.json`. A VPC-only app such as executor has none: its VPC Service lives in the Cloudflare account |
 | uses Postgres | `infrastructure/configs/databases/postgres/` | § Secrets. The Postgres NetworkPolicy already admits every namespace of the `apps` Kustomization |
 | uses MySQL or Redis | `infrastructure/configs/databases/mysql/networkpolicy.yaml`, `infrastructure/configs/databases/redis-ha/networkpolicy.yaml` | the namespace in the `from` list of the port it uses (Redis has one list for 6379 and one for 26379) |
-| has a PVC | `infrastructure/configs/backup/pvc-backup-cronjob.yaml` `CRITICAL_PVCS`, and `PVC_EXPECTED` in `infrastructure/configs/backup-replication/cronjob.yaml` | if the PVC holds state to keep, add it to `CRITICAL_PVCS` and set `PVC_EXPECTED` to the new entry count. pvc-backup reads `/mnt/k8s-storage` on worker-node, so the PV must live there. If it needs no backup, add it to the "Excluded by design" comment with the reason |
+| has a PVC | `infrastructure/configs/backup/pvc-backup-cronjob.yaml` `CRITICAL_PVCS`, and `PVC_EXPECTED` in `infrastructure/configs/backup-replication/cronjob.yaml` | if the PVC holds state to keep, add it to `CRITICAL_PVCS` and set `PVC_EXPECTED` to the new entry count. pvc-backup reads `/mnt/k8s-storage` on worker-node, so the PV must live there. If it needs no backup, add it with the reason to "Excluded by design" in `docs/subsystems/backup-restore.md` |
 | has a Secret that the restore must apply before Flux runs | `.backup/secrets-backup.sh`, `.backup/secrets-restore.sh` | a backup and a restore line for each such Secret. The restore creates the namespace before it applies them |
 | has no Secret in `secrets-restore.sh`, for example because Flux applies all its application Secrets from SOPS (rustdesk, executor) | `.backup/secrets-restore.sh`, `docs/disaster-recovery/README.md` | the namespace in the pre-create list and in the README's list of pre-created namespaces, so `infrastructure-configs` can apply into it on a bare cluster (`b535e5f7`) |
 | uses the shared Telegram bot token | `scripts/rotate-token.sh` | the Secret file and key in the `pairs` list, so a token rotation updates it too |

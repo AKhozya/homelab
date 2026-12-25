@@ -4,7 +4,8 @@
 # Usage: verify.sh <name>
 #
 # Emits side-by-side comparison lines:
-#   KEY|<saved>|<current>|<OK|CHANGED|DEGRADED>
+#   KEY|<saved>|<current>|<OK|CHANGED|DEGRADED|UNKNOWN>
+# UNKNOWN: a fetch failed now or when the checkpoint was made, so the pair proves nothing.
 
 set -euo pipefail
 NAME="${1:-}"
@@ -23,13 +24,14 @@ SHARED="$HOME/.agents/skills/_shared"
 REPO="${HOMELAB_REPO:-$HOME/source-code/homelab}"
 
 # Extract saved values via grep/sed (file format is from collect.sh)
-saved_sha="$(grep -m1 '^\*\*Git SHA\*\*:' "$CHKFILE" | sed 's/^.*: //')"
-saved_pods="$(grep -m1 -E '^total=' "$CHKFILE")"
-saved_flux="$(grep -m1 -E '^ready=' "$CHKFILE")"
-saved_alerts="$(grep -m1 -E '^vmalert=' "$CHKFILE")"
+saved_sha="$(grep -m1 '^\*\*Git SHA\*\*:' "$CHKFILE" | sed 's/^.*: //; s/^unknown$/?/' || true)"
+[ -n "$saved_sha" ] || saved_sha='?'
+saved_pods="$(grep -m1 -E '^total=' "$CHKFILE" || echo '?')"
+saved_flux="$(grep -m1 -E '^ready=' "$CHKFILE" || echo '?')"
+saved_alerts="$(grep -m1 -E '^vmalert=' "$CHKFILE" || echo '?')"
 
 # Fallback sentinels mirror collect.sh — a kubectl/flux outage shows '?', not silence.
-cur_sha="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+cur_sha="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')"
 cur_pods="$(bash "$SHARED/pod-health.sh" --count 2>/dev/null || echo 'total=? running=? unhealthy=? stale=?')"
 # flux-status prints its own sentinel line AND exits 2 on failure — `|| echo` would
 # APPEND a second sentinel line. Capture, then normalize only if truly empty.
@@ -53,6 +55,10 @@ num_gt() {
 # DEGRADED if unhealthy or failed increased; or alerts grew
 degraded_check() {
   local key="$1" saved="$2" cur="$3"
+  if [[ "$saved$cur" == *'?'* ]]; then
+    echo UNKNOWN
+    return
+  fi
   case "$key" in
   pods)
     local sU cU
@@ -90,7 +96,7 @@ degraded_check() {
   esac
 }
 
-echo "GIT_SHA|${saved_sha}|${cur_sha}|$(status_eq "$saved_sha" "$cur_sha")"
+echo "GIT_SHA|${saved_sha}|${cur_sha}|$(degraded_check sha "$saved_sha" "$cur_sha")"
 echo "PODS|${saved_pods}|${cur_pods}|$(degraded_check pods "$saved_pods" "$cur_pods")"
 echo "FLUX|${saved_flux}|${cur_flux}|$(degraded_check flux "$saved_flux" "$cur_flux")"
 echo "ALERTS|${saved_alerts}|${cur_alerts}|$(degraded_check alerts "$saved_alerts" "$cur_alerts")"

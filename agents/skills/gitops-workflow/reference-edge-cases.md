@@ -67,25 +67,12 @@ git push origin pre-<wavename>-$(date +%Y-%m-%d)
 
 Lightweight tags (`git tag <name>` without `-a`) FAIL when `~/.gitconfig` has `[tag] gpgsign = true`. Always use `-a`.
 
-Rollback path: run `git fetch origin main`, make a new worktree from `origin/main`, and revert
-the first-parent commits after the tag there, newest first. If the loop prints
-`ROLLBACK COMPLETE`, merge the revert branch with `merge-worktree.sh`. If it prints anything
-else, do not merge:
+| To undo | Follow |
+|---|---|
+| everything since the tag | the homelab `docs/disaster-recovery/README.md` § "Configuration rollback (Git tags)" |
+| one PR | SKILL.md § Rollback |
 
-```bash
-ok=1
-commits=$(git rev-list --first-parent pre-<wavename>-<date>..HEAD) && [ -n "$commits" ] || ok=0
-while [ "$ok" = 1 ] && IFS= read -r c; do
-  if git rev-parse -q --verify "$c^2" >/dev/null; then
-    git revert --no-edit -m 1 "$c" || ok=0
-  else
-    git revert --no-edit "$c" || ok=0
-  fi
-done <<<"$commits"
-[ "$ok" = 1 ] && echo "ROLLBACK COMPLETE — merge it with merge-worktree.sh" || echo "ROLLBACK STOPPED — resolve or git revert --abort; do NOT merge"
-```
-
-`--first-parent` skips the commits inside a merged branch; their merge commit's `-m 1` revert already undoes them. Never force-push `main`: Flux and every worktree track it, and after a rewrite their history no longer matches the remote branch.
+Never force-push `main`: Flux and every worktree track it, and after a rewrite their history no longer matches the remote branch.
 
 ## Teardown pattern (full sequence)
 
@@ -157,7 +144,7 @@ If Actions billing blocks jobs again (it did 2026-09-10 to 2026-10-01):
 
 ## Why the main tree is guarded
 
-The homelab main tree is the pristine checkout Flux reconciles; the `worktree-guard` PreToolUse hook BLOCKS Edit/Write/MultiEdit there so concurrent sessions can't clobber each other's uncommitted files.
+All sessions share the homelab main tree. Flux reads `main` on GitHub, not this checkout. The `worktree-guard` PreToolUse hook BLOCKS Edit/Write/MultiEdit there so concurrent sessions can't clobber each other's uncommitted files.
 
 Mechanics: the native `EnterWorktree` tool in Claude Code. Elsewhere, run `git worktree add -b <new-branch> <path> <base>`, then work from `<path>`. A plain `git worktree add <path>` checks out an existing branch named after the folder, if one exists and no other worktree has it checked out.
 

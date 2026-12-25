@@ -11,8 +11,9 @@ Situational forensics behind SKILL.md's symptom routing. Load the matching secti
 journalctl --boot=-1 -u k3s-agent --no-pager | grep -iE '127.0.0.1:6444.*(deadline|timeout|connection lost)|192.168.1.126.*6443.*i/o timeout'   # tunnel death
 journalctl --boot=-1 --no-pager | grep -iE 'ansible-community.general.ufw|RELOAD_OK|node-maintenance.*192.168.1.127'                            # UFW reconfig trigger
 journalctl --boot=-1 -k --no-pager | grep -iE 'UFW BLOCK.*DPT=8472'                                                                              # flannel VXLAN dropped mid-reload
-# on the CP: did the drift-heal fail unreachable at the same second?
-ssh gmk-k3s-control-plane 'journalctl -u node-maintenance-config.service --since "<window>" | grep -iE "NOPERMISSION|unreachable|Failed"'
+# on the CP: did the drift-heal fail unreachable in that window? The playbook output is not in the
+# journal. Each run has its own file, named by the UTC time at which the run ended:
+ssh gmk-k3s-control-plane 'grep -iE "NOPERMISSION|unreachable|failed" /var/log/node-maintenance/config-archive/config-<YYYYMMDD>T*.log'
 ```
 
 Root cause + fix (repaired>0 gate) + the W2-only Realtek-NIC fragility: memory `gotcha_ufw_reload_node_isolation`. Self-heal for this class = the `node_isolation_heal` watchdog (active since 2026-07-23; `node_isolation_dry_run: false` in its role defaults); `clusterip_heal`/`ufw_heal` do NOT catch it (agent looks "not active" / UFW looks "active").
@@ -104,7 +105,7 @@ Three access traps make it read as "Loki has nothing":
 
 ## TTL+force re-run class
 
-**TTL+force re-run class:** init Jobs with `ttlSecondsAfterFinished` + Flux `force` annotation re-run daily at a drift-creep hour. JobFailed on these usually = transient cluster issue AT the re-run hour, not job regression. Retrigger: `kubectl delete job <j> -n <ns> && flux reconcile kustomization apps` (init jobs are idempotent: HTTP 500 = already-initialized = exit 0). Reference: 2026-06-04 wn2 pod-DNS outage, memory `gotcha_worker_node2_flannel_dns`.
+**TTL+force re-run class:** init Jobs with `ttlSecondsAfterFinished` + Flux `force` annotation re-run daily at a drift-creep hour. JobFailed on these usually = transient cluster issue AT the re-run hour, not job regression. Retrigger: `kubectl delete job <j> -n <ns> && flux reconcile kustomization apps`. Reference: 2026-06-04 wn2 pod-DNS outage, memory `gotcha_worker_node2_flannel_dns`.
 
 ## Loki first — incidents
 

@@ -1,14 +1,13 @@
 ---
 name: k3s-token-rotate
 description: >-
-  Use to rotate the homelab k3s SERVER join token (K10…::server:…) after it leaks (pasted into a chat, log or ticket, committed, screen-shared) or on schedule. NOT for DB passwords → secrets-rotation. NOT for the k3s version → k3s-upgrade. NOT for SOPS/app secrets.
+  Use to rotate the homelab k3s SERVER join token (K10…::server:…) after it leaks (pasted into a chat, log or ticket, committed, screen-shared). NOT for DB passwords → secrets-rotation. NOT for the k3s version → k3s-upgrade. NOT for SOPS/app secrets.
 ---
 
 # k3s server-token rotation
 
 Rotate the k3s **server token** (`K10<ca-hash>::server:<secret>`) cluster-wide. This is the join
-credential — an attacker with it + LAN access to the CP `:6443` can join a rogue node. Rotate on leak
-or schedule.
+credential — an attacker with it + LAN access to the CP `:6443` can join a rogue node. Rotate on leak.
 
 ## Hard facts (read before running)
 
@@ -45,7 +44,7 @@ is **public** (committed, pushed, pasted somewhere shared) → rotate.
 The script is idempotent-safe and **dry-run by default**.
 
 ```bash
-# 1. sync the latest repo to the CP (pulls the script into /etc/node-maintenance/)
+# 1. sync the latest repo to the CP (installs the script in /usr/local/sbin/)
 sudo systemctl start node-maintenance-sync.service
 
 # 2. DRY-RUN first — prints the health check + plan, changes nothing:

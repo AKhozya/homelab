@@ -79,9 +79,10 @@ So a failure is **partial**, not all-or-nothing. The operator must: remediate th
 node is uncordoned, then **re-trigger** the flow to process the remaining worker(s).
 
 **Stuck `phase2-pending` after a COMPLETED run:** if the phase1/phase2 work actually finished (nodes
-rebooted, updates applied) but the flag remains — e.g. the phase2 flux-reconcile nudge timed out,
-exiting the run `failed=1` after the reboots were done (2026-06-20) — it silently gates
-`node-maintenance-sync`/`config` (drift-heal) cluster-wide with no alert. Clear it on the CP:
+rebooted, updates applied) but the flag remains because a late phase2 task failed, it gates
+`node-maintenance-sync`/`config` (drift-heal) cluster-wide. The next `node-maintenance-config` timer
+run (03:00 and 15:00 UTC) clears a flag older than 2 h if Flux is healthy, and sends a Telegram
+message. To clear it sooner, on the CP:
 `sudo rm /var/lib/node-maintenance/phase2-pending` (give the command to the user — the agent has no
 sudo). Do NOT re-run phase2 — the work was already done.
 

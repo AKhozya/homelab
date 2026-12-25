@@ -14,7 +14,7 @@ The backup-sink NAS is reachable but is **out of this skill's scope** — it's a
 
 The helper:
 1. Runs `shellcheck` on the local script (pre-flight gate, per `/bash-scripting`)
-2. `scp -P 65300` to `/tmp/<name>-$$` on the remote
+2. `scp -P 65300` to a new `/tmp/run-on-node.XXXXXX` file, which `mktemp` creates on the remote
 3. `ssh -p 65300 -t` to exec via `bash <remote-path> $args` (TTY for sudo)
 4. Always `rm` the remote script on EXIT (trap-based)
 
@@ -24,6 +24,11 @@ The helper:
 - `2` bad args / unknown SSH alias
 - `3` local script missing
 - `4` shellcheck failed (pre-flight gate)
+- `5` the remote `mktemp` returned no path
+- `255` ssh itself failed, for example no connection
+- any other code comes from `scp` or from a command on the remote, your script included
+
+Your script can also exit with one of the codes above. The helper prints an `[ssh -t]` line just before it starts your script. If that line is missing, the helper stopped before it ran your script.
 
 ## Tools on each node
 

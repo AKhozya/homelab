@@ -28,13 +28,11 @@ PF=$!
 trap '[ -n "${PF:-}" ] && kill "$PF" 2>/dev/null || true' EXIT
 sleep 3
 
-# vmalert leaks raw control chars (unescaped newlines in multi-line `>` exprs) into the JSON,
-# and jq fails with "control characters ... must be escaped". Strip \x00-\x1f first.
-RULES="$(curl -s --max-time 10 "$VA/api/v1/rules" 2>/dev/null | LC_ALL=C tr -d '\000-\037')"
-[ -n "$RULES" ] || {
+# A transfer that breaks off leaves partial JSON, so check curl's status and not only the text.
+if ! RULES="$(curl -sf --max-time 10 "$VA/api/v1/rules" 2>/dev/null)" || [ -z "$RULES" ]; then
   echo "vmalert /api/v1/rules unreachable" >&2
   exit 2
-}
+fi
 
 firing="$(echo "$RULES" | jq -r '[.data.groups[].rules[]? | select(.state=="firing")  | .name] | unique | join(", ")')"
 pending="$(echo "$RULES" | jq -r '[.data.groups[].rules[]? | select(.state=="pending") | .name] | unique | join(", ")')"

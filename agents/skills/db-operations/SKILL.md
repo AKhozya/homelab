@@ -107,11 +107,10 @@ For these ops, load `reference-ops.md` (full command sets there) — they aren't
 1. **Never** DROP TABLE/DATABASE directly - use K8s CRDs
 2. **Never** force-delete DB pods (`--force --grace-period=0`)
 3. **Always** restart DBs by the per-engine method in `reference-ops.md` § Restart Database Pod
-   (CNPG has no StatefulSet) — **from a workstation**. The bot cannot:
-   it lost workload `patch` on 2026-08-06, and the delete-pod substitute used elsewhere is NOT
-   available here because AGENTS.md forbids force-deleting DB pods. Hand DB restarts to an operator.
+   (CNPG has no StatefulSet) — **from a workstation**. A normal delete, one pod
+   at a time, is the Redis method only. The bot restarts no database: it hands that to an operator.
 4. **Always** verify backups before destructive ops
-5. **DB usernames** = app name (authentik, immich, paperless, etc.)
+5. **DB usernames** = app name (authentik, immich, etc.), with the exceptions listed in `/app-scaffold` § Secrets
 
 ## Credential Access
 ```bash
