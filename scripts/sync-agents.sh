@@ -50,6 +50,8 @@ DEPLOYMENT=${DEPLOYMENT:-$REPO_ROOT/apps/claude-telegram/deployment.yaml}
 # openrsync, measured for this script. Its -E copies AppleDouble ._ files, so no -E.
 RSYNC=${RSYNC:-/usr/bin/rsync}
 ALLOWLIST=$AGENTS_DST/sync/allowlist.txt
+# Dotfiles CI runs the tests, so readers get only what the skills use. rsync and grep both take these.
+NO_TESTS=(--exclude='*selfcheck*' --exclude='*.test.sh')
 GITLEAKS_CONFIG=$REPO_ROOT/.gitleaks.toml
 
 rc=0
@@ -159,7 +161,8 @@ if [ -d "$AGENTS_SRC" ]; then
     while IFS= read -r e; do echo "_shared/$e"; done <"$WORK/shared.raw" >>"$WORK/entries.raw"
   fi
   sort "$WORK/entries.raw" >"$WORK/entries"
-  comm -23 "$WORK/entries" "$WORK/listed" >"$WORK/unlisted"
+  comm -23 "$WORK/entries" "$WORK/listed" >"$WORK/unlisted.raw"
+  grep_ok -v '^_shared/.*selfcheck' "$WORK/unlisted.raw" >"$WORK/unlisted"
   while IFS= read -r e; do fail 1 "in neither allowlist nor denylist: $AGENTS_SRC/$e"; done <"$WORK/unlisted"
   comm -13 "$WORK/entries" "$WORK/deny.s" >"$WORK/gone"
   while IFS= read -r e; do fail 1 "denylisted entry no longer exists: $AGENTS_SRC/$e"; done <"$WORK/gone"
@@ -170,10 +173,11 @@ if [ ${#present_paths[@]} -gt 0 ]; then
   # A helper that an allowlisted file calls must ship too. Trailing dots are
   # sentence ends, not part of the file name. A mention of a file that does not
   # exist is a placeholder in an example (_shared/x.sh), not a call.
-  grep_ok -rHoE --exclude=.DS_Store '_shared/[A-Za-z0-9._-]+' "${present_paths[@]}" >"$WORK/mentions.raw"
+  grep_ok -rHoE --exclude=.DS_Store --exclude-dir=tests "${NO_TESTS[@]}" '_shared/[A-Za-z0-9._-]+' "${present_paths[@]}" >"$WORK/mentions.raw"
   sed 's/\.*$//' "$WORK/mentions.raw" | sort -u >"$WORK/mentions"
   while IFS= read -r hit; do
     ref=${hit##*:}
+    case $ref in *selfcheck*) continue ;; esac
     if [ -e "$AGENTS_SRC/$ref" ] && ! grep -qxF "$ref" "$WORK/allow.s"; then
       fail 1 "${hit%:*} mentions $ref, which is not allowlisted"
     fi
@@ -183,7 +187,7 @@ if [ ${#present_paths[@]} -gt 0 ]; then
   grep_ok '^_shared/' "$WORK/deny.s" >"$WORK/deny.helpers"
   while IFS= read -r e; do
     name=${e#_shared/}
-    grep_ok -rlFw --exclude=.DS_Store -- "$name" "${present_paths[@]}" >"$WORK/callers"
+    grep_ok -rlFw --exclude=.DS_Store --exclude-dir=tests "${NO_TESTS[@]}" -- "$name" "${present_paths[@]}" >"$WORK/callers"
     while IFS= read -r file; do fail 1 "$file mentions denylisted helper $name"; done <"$WORK/callers"
   done <"$WORK/deny.helpers"
 fi
@@ -198,7 +202,7 @@ while IFS= read -r e; do
       mkdir -p "$STAGE/skills/_shared"
       "$RSYNC" -r -p --no-links --exclude=.DS_Store "$AGENTS_SRC/$e" "$STAGE/skills/_shared/" || die "rsync failed staging $e"
       ;;
-    *) "$RSYNC" -r -p --no-links --exclude=.DS_Store "$AGENTS_SRC/$e/" "$STAGE/skills/$e/" || die "rsync failed staging $e" ;;
+    *) "$RSYNC" -r -p --no-links --exclude=.DS_Store --exclude=tests/ "${NO_TESTS[@]}" "$AGENTS_SRC/$e/" "$STAGE/skills/$e/" || die "rsync failed staging $e" ;;
   esac
 done <"$WORK/allow"
 cp "$RULES_SRC_CODEX" "$STAGE/rules/AGENTS.global.md"

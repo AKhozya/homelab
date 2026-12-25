@@ -1,4 +1,4 @@
-<!-- Source-sha256: a52c662c2d8af600bdf11c70d7406255e905bc41fce776e2c1066e740c0894a5 -->
+<!-- Source-sha256: e86f1876c236e4fe924f73d92f66716fb56524faa9a56f054fdcebd2e98cf158 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.
@@ -36,7 +36,28 @@ If you brief a subagent to implement or run work, tell it:
 
 - to finish in one turn and report;
 - to run each test in the foreground under a timeout, not in the background, and not to poll;
+- if you will send it review findings, to end its turn as soon as its code is ready for review. A teammate that is busy can get your message only after its turn ends;
 - to give each run's result in the report or, if the run times out, to say so and name the command, so you can decide what to do next.
+
+## Waiting
+
+**Before you end a turn with work unfinished, make sure something will start you again.** Otherwise the session stays idle until the user asks why.
+
+| You wait for | Then |
+| --- | --- |
+| a background command, a subagent, a review or another session | it can hang, or stop without a result, so do not rely on its notice alone. Set a one-shot wake-up (`CronCreate` with `recurring: false`) for about twice the time you expect |
+| a clock time, or the end of a hold | set a one-shot wake-up for that time |
+| the user | put the question last in your message, in its own paragraph, and say what it blocks. Then go on with the work it does not block |
+
+- If a wake-up fires, look at the work: collect the result, or restart what stopped. If the wait ends first, delete the wake-up with `CronDelete`.
+- If your session has no `CronCreate`, as in a subagent, do not end the turn to wait. Finish in the foreground, or report what is unfinished.
+- If other work can go on, ask in your message, not with `AskUserQuestion`. That tool stops the session until the user answers.
+- If you announce a hold to other sessions, such as a merge freeze, start it when the work that needs it starts, not when you ask for approval. Give its end time, and tell them when it ends.
+- Do not answer a message that asks nothing of you. Message another session only if it must act or stop, as in these cases:
+  - you both edit the same file;
+  - you start or end a hold;
+  - your merge or deploy falls in a hold it announced;
+  - you need a device it uses.
 
 ## Git and commits
 

@@ -1,6 +1,6 @@
 ---
 name: bash-scripting
-description: "Use when writing or editing any bash/shell script (.sh, .bash, a shebang file) or a multi-line bash snippet meant to persist, and for Claude Code Bash-tool quirks (! prefix has no TTY for sudo, a newline blocks git commit, rg missing inside a script). Enforces set -euo pipefail. Prefers installed brew tools over hand-rolled parsing. Gates commits on shellcheck + shfmt. Catches SC2015, unquoted globs, cd-and-cmd, ls|grep, /tmp/$$, missing trap cleanup, SIGPIPE under pipefail."
+description: "Use when writing or editing any bash/shell script (.sh, .bash, a shebang file) or a multi-line bash snippet meant to persist, and for Claude Code Bash-tool quirks (! prefix has no TTY for sudo, a blocked git commit message, rg missing inside a script). Enforces set -euo pipefail. Prefers installed brew tools over hand-rolled parsing. Gates commits on shellcheck + shfmt. Catches SC2015, unquoted globs, cd-and-cmd, ls|grep, /tmp/$$, missing trap cleanup, SIGPIPE under pipefail."
 user-invocable: false
 ---
 
@@ -88,7 +88,7 @@ If you write a script, read reference-bashtool-quirks.md § "What each section h
 | `! ssh -t ... sudo ...` → "a terminal is required" (no TTY) | §2 `!` prefix has NO TTY → the user runs it in their own terminal |
 | `$()` captures empty / `set -e` silent kill on `cmd \| head -N` (SIGPIPE) | §4 `head -N` SIGPIPE under pipefail → use `awk 'NR<=N'` (redis-master.sh bug) |
 | `mapfile: command not found`, `declare: -A: invalid option` or `bad substitution` from a script | §5 macOS `/bin/bash` is bash 3.2 → `#!/usr/bin/env bash` |
-| `git commit` Bash call blocked on a newline / `cd`-then-commit two-liner | §6 `git-commit-style.sh` blocks newline → one physical line, `git -C` |
+| `git commit` Bash call blocked for its message | §6 `git-commit-style.sh` wants a literal one-line `-m` |
 | `rg: command not found` inside a script (yet `rg` works in direct Bash-tool calls) | §7 a short PATH does not hold `rg` → use `grep`/`grep -E` in scripts |
 | a test that sends SIGINT to its own process group interrupts the Bash-tool call | §8 start the target as its own group leader (`spawn(..., { detached: true })`), wait for its ready line, then signal that group |
 

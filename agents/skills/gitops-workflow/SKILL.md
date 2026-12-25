@@ -52,15 +52,12 @@ git commit -m "Add/Update/Fix: brief description"
 git ls-tree HEAD <dir>/ --name-only
 ```
 
-**Commit command MUST be one physical line.** `~/.claude/hooks/git-commit-style.sh` exits 2 (BLOCK) on ANY command containing `git commit` that holds a literal newline (`case *$'\n'*`) — NOT just compound chains. If you need an example of a blocked commit command, read reference-edge-cases.md § "Why the hook blocks multiline commit commands". Fix: drop the `cd`, address the repo with `-C`, keep it on one line:
+**Write the commit message as a literal one-line `-m`.** `~/.claude/hooks/git-commit-style.sh` blocks a message of more than one line, and a message from `-F`, a variable or `$(…)` if the call also holds a newline or a heredoc. Address the repo with `-C`:
 
 ```bash
-# Right (single line, no cd, no newline):
+# Right:
 git -C /abs/repo add fileA fileB && git -C /abs/repo commit -m 'subject ~72 chars'
 # In a worktree: git -C /abs/repo/.claude/worktrees/<name> add … && git -C … commit -m '…'
-# Wrong (newline before git commit → BLOCKED):
-#   cd /abs/repo
-#   git commit -m '…'
 ```
 
 Also one `add`+`commit` per call (no `commit && commit` batching). See bash-scripting quirk #6.

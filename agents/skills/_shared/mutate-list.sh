@@ -3,6 +3,9 @@
 #
 # Usage
 #   mutate-list.sh --list <json> --test <cmd> (--check <cmd> | --no-check)
+#                  [--timeout <sec>]
+#
+#   --timeout goes to each mutate.sh call: it limits one run, not the whole list.
 #
 #   <json> is an array of objects:
 #     {"file": "src/a.ts", "anchor": "x >= 0", "replace": "x > 0", "label": "boundary"}
@@ -32,9 +35,11 @@ TEST_CMD=""
 CHECK_CMD=""
 NO_CHECK=0
 CHECK_SET=0
+LIMIT=""
+LIMIT_SET=0
 
 usage() {
-  sed -n '2,23p' "$0" >&2
+  sed -n '2,26p' "$0" >&2
   exit 2
 }
 
@@ -66,6 +71,12 @@ while [[ $# -gt 0 ]]; do
   --no-check)
     NO_CHECK=1
     shift
+    ;;
+  --timeout)
+    need_val $# "$1"
+    LIMIT="$2"
+    LIMIT_SET=1
+    shift 2
     ;;
   -h | --help) usage ;;
   *)
@@ -154,6 +165,10 @@ if [[ "$NO_CHECK" == 1 ]]; then
   base+=(--no-check)
 else
   base+=(--check "$CHECK_CMD")
+fi
+
+if [[ "$LIMIT_SET" == 1 ]]; then
+  base+=(--timeout "$LIMIT")
 fi
 
 killed=0

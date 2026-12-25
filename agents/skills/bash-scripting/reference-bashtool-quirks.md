@@ -37,19 +37,18 @@ A script whose first line is `#!/bin/bash`, or a command that starts with `/bin/
 
 `UID=$(...)` fails in bash 3.2 and bash 5.3, where `UID` is read-only. Use another name.
 
-## 6. `git-commit-style.sh` blocks ANY newline in a `git commit` command
+## 6. `git-commit-style.sh` blocks a commit message of more than one line
 
-`~/.claude/hooks/git-commit-style.sh` (PreToolUse) exits 2 if a command contains `git commit` AND a literal newline (`case "$COMMAND" in *$'\n'*`). Repeatedly tripped by the reflex `cd /path`⏎`git commit -m '…'` — the two-liner's newline alone blocks it, even though it's a single, clean commit. Forces a manual approve each time.
+`~/.claude/hooks/git-commit-style.sh` (PreToolUse) reads the arguments of each `git commit` in the command. Other commands in the same call may hold newlines and heredocs.
 
-```bash
-# BLOCKED (newline before git commit):
-cd /repo
-git commit -m 'msg'
-# OK (one physical line, no cd):
-git -C /repo add f1 f2 && git -C /repo commit -m 'msg'
-```
+| The command holds | Result |
+| --- | --- |
+| a newline inside the arguments of `git commit` | blocked |
+| a message that is not literal text (`-F`, `--file`, `$var`, `$(…)`), and a newline or heredoc anywhere | blocked: the hook cannot tell whether it feeds the message |
+| an AI marker anywhere (`Co-Authored-By: Claude`, `🤖`, `Claude Code`) | blocked |
+| `git commit -m 'one line'` next to other lines or a heredoc | allowed |
 
-**Rule**: when a Bash command contains `git commit`, emit it as ONE physical line — no `cd` prefix line, no `\`-continuation, no heredoc. Use `git -C <abs-repo>` (or `git -C <abs-worktree>`) for the directory. Hook also blocks heredoc bodies + AI markers (`Co-Authored-By: Claude`, `🤖`, `Claude Code`). See gitops-workflow §3.
+**Rule**: write the message as a literal `-m '<subject>'`. If a script or fixture must hold a blocked form, write it with the Write tool.
 
 ## 7. `rg` can be missing inside a script (inverse of §2 and §6)
 

@@ -157,7 +157,8 @@ The wrapper appends the read contract to your prompt: the commands the reviewer 
       | KILLED | nothing: the tests notice this bug |
       | SURVIVED, and a user would notice the bug | count it as an open MEDIUM INTRODUCED finding. Add a test that kills it |
       | SURVIVED, and no user would notice | record the reason, and send it to the reviewer if a re-review follows |
-      | VOID | the item proved nothing. Correct its `anchor` or `replace`, keep the bug the same, and run it again. If you cannot, count it as not run. In the next review request, name each item you corrected |
+      | VOID, and the reason says `still running` | follow "If a run hits the limit" in the `mutation-testing` skill. If that settles nothing, count it as not run |
+      | any other VOID | the item proved nothing. Correct its `anchor` or `replace`, keep the bug the same, and run it again. If you cannot, count it as not run. In the next review request, name each item you corrected |
 
    5. Give the user these four counts. They add up to the number of proposals:
 
