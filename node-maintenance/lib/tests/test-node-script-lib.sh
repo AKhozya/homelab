@@ -258,6 +258,11 @@ if [ -r /proc/uptime ]; then
 	reload_case "works" 0 'Firewall reloaded' 0 ENABLED=no none
 fi
 chk "10 create leaves a reload due" due "$(: >"$T/have"; ufw_create_missing_chains >/dev/null; if [ -e "$UFW_RELOAD_DUE" ]; then echo due; fi)"
+# If /run is full, the marker cannot be written, and the chain must stay visibly missing.
+: >"$T/have"
+: >"$T/ipt-calls"
+chk "10 create without the marker: prints no chain" "" "$(UFW_RELOAD_DUE="$T/no-dir/due" ufw_create_missing_chains 2>/dev/null)"
+chk "10 create without the marker: creates none" 0 "$(grep -c -- ' -N ' "$T/ipt-calls")"
 if command -v flock >/dev/null; then
 	chk "10 lock: a second holder waits in vain" busy "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0) && echo got || echo busy) )"
 	chk "10 lock: free again after the holder exits" got "$( (ufw_repair_lock 0) && echo got)"

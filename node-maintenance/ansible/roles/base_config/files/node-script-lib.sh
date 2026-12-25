@@ -109,7 +109,11 @@ ufw_create_missing_chains() {
 			rc=0
 			"$bin" -L "$chain" -n >/dev/null 2>&1 || rc=$?
 			[ "$rc" -eq 1 ] || continue
-			[ -e "$UFW_RELOAD_DUE" ] || echo 0 >"$UFW_RELOAD_DUE"
+			# Without the file, the new chain could hide the fault that the missing one shows.
+			if [ ! -e "$UFW_RELOAD_DUE" ] && ! echo 0 >"$UFW_RELOAD_DUE"; then
+				echo "cannot write $UFW_RELOAD_DUE, so $chain stays missing" >&2
+				continue
+			fi
 			"$bin" -N "$chain" || true
 			echo "$bin $chain"
 		done < <(cat "$dir/before$v.rules" "$dir/after$v.rules" "$dir/user$v.rules" 2>/dev/null |

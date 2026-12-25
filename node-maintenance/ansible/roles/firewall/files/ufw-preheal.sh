@@ -19,7 +19,8 @@ if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_create_missing_chains ufw_drop_cre
     exit 1
 fi
 
-# The boot healer, the longest holder of the lock, ends within 5 min.
+# The boot healer, the longest holder of the lock, ends within 5 min. After LOCK_BUSY the role skips
+# its rules block, and the report play in node-config.yml fails this node.
 if ! ufw_repair_lock 300; then
     rm -f "$FINGERPRINT"
     echo "LOCK_BUSY: another firewall repair still holds $UFW_REPAIR_LOCK"

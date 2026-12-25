@@ -139,8 +139,11 @@
   ansible.builtin.set_fact:
     ufw_drift_detected: >-
       {{
-        ufw_cached_fp_raw.content is not defined
-        or (ufw_cached_fp_raw.content | b64decode | trim) != ufw_current_fp.stdout
+        'LOCK_BUSY' not in ufw_preheal.stdout | default('')
+        and (
+          ufw_cached_fp_raw.content is not defined
+          or (ufw_cached_fp_raw.content | b64decode | trim) != ufw_current_fp.stdout
+        )
       }}
   tags: [firewall]
 

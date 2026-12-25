@@ -230,6 +230,8 @@ phase_ufw_state_recover() {
     out=$(/usr/sbin/ufw --force enable 2>&1)
     if grep -qi "Firewall is active" <<<"$out"; then
         log "ufw-state: ufw re-enabled"
+        # The enable loaded every rule, so an earlier failed reload no longer needs another try.
+        if grep -qi '^Status: active' <<<"$(/usr/sbin/ufw status 2>&1)"; then rm -f "$UFW_RELOAD_DUE"; fi
     else
         log "ufw-state: ufw re-enable failed — $out"
     fi
