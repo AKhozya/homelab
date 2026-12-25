@@ -33,21 +33,22 @@ spec:
             - sh
             - -c
             - |
-              echo "Waiting for LinkWarden database..."
+              echo "Waiting for the connection pooler to accept connections..."
               MAX_RETRIES=60
               RETRY_COUNT=0
 
               until pg_isready -h main-postgres-rw-pooler.databases.svc.cluster.local -p 5432 -U linkwarden -d linkwarden > /dev/null 2>&1; do
                 RETRY_COUNT=$((RETRY_COUNT + 1))
                 if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
-                  echo "ERROR: Database not ready after ${MAX_RETRIES} attempts"
+                  echo "ERROR: pg_isready could not confirm that the connection pooler accepts connections after ${MAX_RETRIES} attempts"
                   exit 1
                 fi
-                echo "Waiting for database (attempt $RETRY_COUNT/$MAX_RETRIES)..."
+                echo "Waiting for the connection pooler (attempt $RETRY_COUNT/$MAX_RETRIES)..."
                 sleep 2
               done
 
-              echo "Database is ready!"
+              # pg_isready proves neither that PostgreSQL is up nor that the database exists.
+              echo "The connection pooler accepts connections."
           resources:
             requests:
               cpu: "10m"

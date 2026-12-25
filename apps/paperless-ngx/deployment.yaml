@@ -2,10 +2,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: paperless-ngx
-  annotations:
-    # Remove after the first reconcile: server-side apply cannot switch a live Deployment to
-    # Recreate, so Flux deletes and creates this one once. PVCs stay.
-    kustomize.toolkit.fluxcd.io/force: enabled
 spec:
   replicas: 1
   revisionHistoryLimit: 2
