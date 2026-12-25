@@ -1212,13 +1212,13 @@ release_stalls() {
 }
 # gone_pid PID: PID, exactly one number, has exited. A zombie counts: its parent may reap it late,
 # and kill -0 still finds it. ps prints nothing for a PID that does not exist. If it fails for
-# another reason, its message in $st makes the PID count as not gone.
+# another reason, its message in $st or a status above 1 makes the PID count as not gone.
 gone_pid() {
-  local st
+  local st rc=0
   [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || return 1
-  st=$(ps -o stat= -p "$1" 2>&1)
+  st=$(ps -o stat= -p "$1" 2>&1) || rc=$?
   st=${st//[[:space:]]/}
-  [[ -z $st || $st == Z* ]]
+  [[ $st == Z* || (-z $st && $rc -le 1) ]]
 }
 # all_gone ROLE: the stubs recorded at least one ROLE process, and gone_pid holds for each.
 all_gone() {
@@ -1242,6 +1242,8 @@ t_gone_pid() {
     return 1
   }
   chk_true "gone_pid: if ps fails, the process is not gone" not gone_pid "$pid"
+  ps() { return 2; }
+  chk_true "gone_pid: if ps fails without a message, the process is not gone" not gone_pid "$pid"
   unset -f ps
 }
 now_us() { printf '%s' "${EPOCHREALTIME/[.,]/}"; }
