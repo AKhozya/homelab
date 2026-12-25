@@ -46,6 +46,21 @@ data:
       - name: cloudflare-route-sync
         interval: 1m
         rules:
+          - alert: CloudflareRoutesNotSent
+            expr: |
+              sum(
+                count_over_time({namespace="cloudflare-tunnel", container="sync-tunnel-config"} |= "Route send FAILED" [1h])
+              ) > 0
+            for: 0m
+            labels:
+              severity: warning
+            annotations:
+              summary: "A cloudflared pod could not confirm its routes at Cloudflare"
+              description: >-
+                The tunnel runs with the routes stored at Cloudflare. A hostname removed from git can
+                still be public, and a new one can be missing. Read the reason in Loki:
+                {namespace="cloudflare-tunnel", container="sync-tunnel-config"}. Fix it, delete one
+                cloudflared pod, then check that the next hourly route-sync run logs "in sync".
           # If the Job verifies a write, it logs the line "updated"; no other line it prints
           # contains that word. The 65-minute window keeps the alert firing across consecutive
           # hourly writes, and the sum drops per-pod labels so they stay one alert. A firing
