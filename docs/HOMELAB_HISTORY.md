@@ -18,6 +18,19 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-25 — Fixes and cuts from the repo-wide clean-up audit
+
+An audit of every tracked file looked for code and text that does no work. These changes came first; each is its own PR.
+
+| Item | Change |
+|---|---|
+| PostgreSQL rebuild | `postInitTemplateSQL` in `cluster.yaml` named the extension `uuid-ossp` without quotes, which is a syntax error, so a cluster built from Git would have stopped at its first start. The line had never run, because the live cluster is older than it. No other file in the repo names the extension, so the line is gone |
+| Bot sync | the sync sidecar reset the bot's homelab checkout to `origin/main` even if it held commits that were never pushed. It now only fast-forwards: Git keeps local commits, and refuses if the two histories diverge. At pod start, the init container first puts such commits on a branch `unpushed-<time>`, and skips its reset if Git cannot create the branch |
+| Secret backup | 24 exports in `secrets-backup.sh` ignored every `kubectl` error, so an archive could lack a Secret while the script reported success. Now a failed export stops the run, and so does a JSON export that is not a Secret. A failed run removes its plaintext files, and the files are readable by their owner only |
+| SOPS check | it accepted a Secret if one value was encrypted. Now it tests each value: if one is neither empty nor null, it must start with the SOPS marker |
+| Dashboards | the seven Grafana boards in `monitoring/configs/grafana-dashboards/` are gone (16,647 lines). The operator does not use them. Four pointed at a data source that no longer exists. The Blocky board and the boards of the kube-prometheus-stack chart stay |
+| `agents/` | the public copy no longer holds tests, or the three skills that are not about this cluster (`chezmoi-sync`, `catch-up`, `context-layer-architect`). Dotfiles keeps all of them |
+
 ### 2026-12-24 — Lost MySQL write during a planned move, and its fix
 
 The reboot run moved the MySQL primary from `main-mysql-mysql-1` to `main-mysql-mysql-0`. The move reported success, but one heartbeat row stayed only on the old primary. After its node rebooted, that pod crash-looped with `local data is ahead of the primary`, and phase 2 skipped `worker-node-2`.
