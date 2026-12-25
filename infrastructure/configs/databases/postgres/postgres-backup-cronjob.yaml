@@ -7,7 +7,6 @@ spec:
   schedule: "0 3 * * *"
   timeZone: "UTC"
   startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 3
   concurrencyPolicy: Forbid
   jobTemplate:

@@ -785,7 +785,11 @@ sees it at `/data`). There is no library PVC, so a restore writes onto the NAS.
 ```bash
 # 0) Pick a source tar + verify. The NAS pool is reachable from your workstation over
 #    the rsync daemon; the W2 copy (/mnt/extra-storage/immich-backup/<ts>/) is identical
-#    if you prefer restoring from the node instead.
+#    if you prefer restoring from the node instead. If the last copy to the NAS failed, the
+#    newest set is only on W2, under /mnt/extra-storage/immich-backup/: normally in .unpushed/,
+#    or, after a disk error, in .unpushed.old/ or the newest dated folder. So look there first:
+#    step 2 deletes the live library. To use a W2 set, copy its two files (immich-library.tar and
+#    immich-library.tar.sha256) into a new dated folder on the NAS pool, then set TS to it.
 NAS=192.168.1.136
 RU=$(kubectl get secret -n backup-replication nas-rsync-credentials -o jsonpath='{.data.rsync-user}' | base64 -d)
 RP=$(kubectl get secret -n backup-replication nas-rsync-credentials -o jsonpath='{.data.rsync-password}' | base64 -d)
