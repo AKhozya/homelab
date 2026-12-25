@@ -1,0 +1,37 @@
+=====================================================
+Host:      harness-node
+Started:   2026-10-01 04:00:00 UTC
+Month tag: 2026-10
+=====================================================
+
+── LYNIS ──
+# Version:
+3.1.7
+
+# Hardening index:
+hardening_index=67
+
+# Warnings:
+count=2
+warning[]=FIRE-4512|iptables module(s) loaded, but no rules active|-|-|
+warning[]=LOGG-2138|klogd is not running, which could lead to missing kernel messages in log files|-|-|
+
+# Suggestions:
+count=3
+suggestion[]=BOOT-5264|Consider hardening system services|Run '/usr/bin/systemd-analyze security SERVICE' for each service|-|
+suggestion[]=KRNL-5820|If not required, consider explicit disabling of core dump in /etc/security/limits.conf file|-|-|
+suggestion[]=AUTH-9230|Configure password hashing rounds in /etc/login.defs|-|-|
+
+── RKHUNTER ──
+# Version:
+Rootkit Hunter 1.4.6
+
+# Warnings:
+Warning: a test warning
+
+# Summary from /var/log/rkhunter.log:
+[19:55:57] Possible rootkits: 0
+
+=====================================================
+Finished:  2026-10-01 04:00:00 UTC
+=====================================================

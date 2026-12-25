@@ -204,7 +204,7 @@ if [ "$RESULT" != "success" ] || [ "${FAILED:-0}" -gt 0 ]; then
     "$([ -n "$FATAL_ERR" ] && printf 'stderr: %s\n' "$FATAL_ERR")" \
     "${RECAP:-(recap missing)}")
 
-  "$NOTIFY_BIN" "$(printf '❌ node-config drift-heal FAILED (result=%s changed=%s failed=%s)\n%s\n\n%s\n\n📄 Full dump: %s\n📦 Archive: %s\n🔎 journalctl -u node-maintenance-config.service --no-pager -n 200\n📂 Live log: %s\n📸 ufw-diag: ls -lt /var/log/node-maintenance/ufw-diag-*.txt' \
+  "$NOTIFY_BIN" "$(printf '❌ node-config drift-heal FAILED (result=%s changed=%s failed=%s)\n%s\n\n%s\n\n📄 Full dump: %s\n📦 Archive: %s\n📂 Live log: %s\n📸 ufw-diag: ls -lt /var/log/node-maintenance/ufw-diag-*.txt' \
     "$RESULT" "$CHANGED" "$FAILED" "$HOSTS_LINE" "$TG_BODY" "$DUMP" "$ARCHIVE" "$LOG")"
 elif [ "${CHANGED:-0}" -gt 0 ]; then
   # Per-host breakdown from PLAY RECAP (e.g. "worker-node: 2, worker-node-2: 1")
@@ -214,7 +214,7 @@ elif [ "${CHANGED:-0}" -gt 0 ]; then
     | grep -E 'changed=[1-9]' \
     | sed -E 's/^([^ ]+) .* changed=([0-9]+).*/\1: \2/' \
     | awk 'NR>1 {printf ", "} {printf "%s", $0} END {if (NR) printf "\n"}')
-  "$NOTIFY_BIN" "⚙️ node-config drift-heal applied $CHANGED change(s) [${HOSTS_DETAIL:-unknown}]. journalctl -u node-maintenance-config.service -n 80"
+  "$NOTIFY_BIN" "⚙️ node-config drift-heal applied $CHANGED change(s) [${HOSTS_DETAIL:-unknown}]. Log: $LOG"
 fi
 
 # telegram-notify.sh reports its own failure. A failed send must not mark the drift-heal failed.

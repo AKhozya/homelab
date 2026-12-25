@@ -173,7 +173,7 @@ systemctl enable --now node-maintenance-config.timer
 if [ "$SYNC_ONLY" -eq 0 ] && [ -x /usr/bin/ansible-playbook ] && [ -f /etc/node-maintenance/ansible/node-config.yml ]; then
   echo "==> Running initial node-config drift-heal"
   systemctl start --wait node-maintenance-config.service || {
-    echo "ERROR: initial node-config run failed; see journalctl -u node-maintenance-config.service" >&2
+    echo "ERROR: initial node-config run failed; see /var/log/node-maintenance/config-latest.log" >&2
     exit 1
   }
 fi

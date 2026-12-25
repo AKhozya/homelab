@@ -42,8 +42,8 @@
   tags: [security-scan]
 
 # install.sh installs telegram-notify.sh and its credentials on the CP only. Copy them to every host,
-# or each worker-side ExecStopPost/notify path (this role's scan-failure notify, the firewall role's
-# check-phase2-flag-age) fails silently. The control node is the CP, so its copy is the source.
+# or each worker-side notify path (this role's scan-failure notify, ufw-heal-post-k3s.sh's CNI heal
+# alert) fails silently. The control node is the CP, so its copy is the source.
 - name: Deploy telegram-notify.sh (CP-installed copy -> all hosts)
   ansible.builtin.copy:
     src: /usr/local/sbin/telegram-notify.sh

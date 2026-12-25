@@ -1,0 +1,2 @@
+RELOAD_OK, was missing: /usr/sbin/iptables ufw-logging-deny
+/usr/sbin/ip6tables ufw6-user-input

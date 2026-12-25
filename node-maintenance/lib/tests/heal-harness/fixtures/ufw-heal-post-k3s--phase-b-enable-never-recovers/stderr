@@ -1,0 +1,25 @@
+[ufw-heal] watchdog: ufw inactive, missing canary chains: none — starting heal
+[ufw-heal] phase-c: per-chain repair starting
+[ufw-heal] phase-c: repair complete
+[ufw-heal] phase-b: ufw reload attempt 1/3
+[ufw-heal] phase-b: reload failed or was skipped: Firewall not enabled (skipping reload)
+[ufw-heal] phase-b: ufw is inactive — recovering: flush-all + force-enable
+[ufw-heal] phase-b: recovery failed: ERROR: problem running iptables
+[ufw-heal] phase-b: ufw reload attempt 2/3
+[ufw-heal] phase-b: reload failed or was skipped: Firewall not enabled (skipping reload)
+[ufw-heal] phase-b: ufw is inactive — recovering: flush-all + force-enable
+[ufw-heal] phase-b: recovery failed: ERROR: problem running iptables
+[ufw-heal] phase-b: ufw reload attempt 3/3
+[ufw-heal] phase-b: reload failed or was skipped: Firewall not enabled (skipping reload)
+[ufw-heal] phase-b: ufw is inactive — recovering: flush-all + force-enable
+[ufw-heal] phase-b: recovery failed: ERROR: problem running iptables
+[ufw-heal] phase-b: all reload attempts failed
+[ufw-heal] phase-e: final ufw reload attempt 1/3
+[ufw-heal] phase-e: UFW inactive after a failed reload — phase-f reports it and the watchdog recovers it
+[ufw-heal] phase-d: probe-set healthy
+[ufw-heal] phase-g: portmap entry rules restored and verified (/usr/sbin/iptables)
+[ufw-heal] phase-h: iptables: first read missing:filter/INPUT>KUBE-EXTERNAL-SERVICES,filter/FORWARD>KUBE-EXTERNAL-SERVICES,filter/INPUT>KUBE-NODEPORTS,filter/FORWARD>KUBE-SERVICES,filter/OUTPUT>KUBE-SERVICES,filter/FORWARD>KUBE-FORWARD,filter/INPUT>KUBE-PROXY-FIREWALL,filter/OUTPUT>KUBE-PROXY-FIREWALL,filter/FORWARD>KUBE-PROXY-FIREWALL,nat/OUTPUT>KUBE-SERVICES,nat/PREROUTING>KUBE-SERVICES,nat/POSTROUTING>KUBE-POSTROUTING,filter/INPUT>KUBE-FIREWALL,filter/OUTPUT>KUBE-FIREWALL
+[ufw-heal] phase-h: ip6tables: first read ok
+[ufw-heal] phase-h: iptables: canary deleted
+[ufw-heal] phase-h: kube-proxy jumps present in iptables ip6tables
+[ufw-heal] phase-f: FAIL — ufw is not confirmed active: Status: inactive

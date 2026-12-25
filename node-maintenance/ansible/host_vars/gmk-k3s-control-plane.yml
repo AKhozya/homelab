@@ -26,7 +26,7 @@ nic_tuning_iface: enp3s0
 nic_tuning_force_speed: 1000
 
 # ---- Blocky DNS fallback (role blocky_fallback) ----
-# LAN only: a rule without a source would also open port 53 on the CP's public IPv6 address.
+# LAN only: a rule without a source would also open port 53 over IPv6.
 ufw_rules_host:
   - { comment: "Blocky fallback DNS from LAN", rule: allow, from_ip: 192.168.1.0/24, to_port: 53, proto: udp }
   - { comment: "Blocky fallback DNS from LAN", rule: allow, from_ip: 192.168.1.0/24, to_port: 53, proto: tcp }

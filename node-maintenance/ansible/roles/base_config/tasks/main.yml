@@ -452,10 +452,9 @@
 
 # Swap state assertion. Each host has different mechanism (CP=swapfile,
 # W1=partition, W2=LVM-LV) → host_vars carry path + fstab entry. This role does
-# NOT create swap (an init-time concern). It asserts only that swap is active and
-# that the fstab entry is present, so a reboot restores swap. Drift = no swap →
-# fail task → telegram alert.
-- name: Assert swap fstab entry present (host-specific)
+# NOT create swap (an init-time concern). It adds the fstab entry if it is missing, so
+# a reboot restores swap. Only inactive swap fails the run → telegram alert.
+- name: Ensure swap fstab entry present (host-specific)
   ansible.builtin.lineinfile:
     path: /etc/fstab
     line: "{{ swap_fstab_entry }}"

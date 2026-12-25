@@ -1,0 +1,11 @@
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] watchdog: ufw unknown, missing canary chains: ip6tables:ufw6-user-input — starting heal
+[ufw-heal] phase-c: per-chain repair starting
+[ufw-heal] phase-c: missing chain: /usr/sbin/ip6tables ufw6-user-input
+[ufw-heal] phase-c: repair complete
+[ufw-heal] phase-b: ufw reload attempt 1/3
+[ufw-heal] phase-b: reload succeeded (attempt 1)
+[ufw-heal] phase-e: SKIP — phase-b reloaded
+[ufw-heal] phase-d: probe-set healthy
+[ufw-heal] phase-f: ufw active — heal OK

@@ -4,7 +4,5 @@
 [firewall-preflight] modprobe: ensuring 10 modules loaded
 [firewall-preflight] modprobe: loaded=10 failed=0
 [firewall-preflight] ufw-state: ENABLED=yes + active — ok
-[firewall-preflight] chain-repair: starting
-[firewall-preflight] chain-repair: repaired=0
 [firewall-preflight] probe: ufw status verbose=ok (total=1 fails=0)
 [firewall-preflight] complete

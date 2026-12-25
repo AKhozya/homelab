@@ -165,11 +165,19 @@ for lib in empty-lib partial-lib; do
 	chk "7 guard, $lib: names that library" 1 "$(echo "$out" | grep -c "cannot load $T/$lib.sh")"
 	chk "7 guard, $lib: stops before any systemctl call" 0 "$(if [ -f "$T/systemctl-calls" ]; then wc -l <"$T/systemctl-calls" | tr -d ' '; else echo 0; fi)"
 done
-# Every caller's guard, with an empty library. The seven guards list three different function sets.
+# The guards of the two scripts that create chains, with a library that lacks ufw_drop_created_chains.
+awk '/^ufw_drop_created_chains\(\)/{skip=1} skip&&/^}/{skip=0; next} !skip' "$LIB" >"$T/no-drop-lib.sh"
+chk "7 no-drop lib really lacks ufw_drop_created_chains" 0 "$(grep -c '^ufw_drop_created_chains()' "$T/no-drop-lib.sh")"
+for s in ufw-preheal.sh ufw-heal-post-k3s.sh; do
+	out="$(NODE_SCRIPT_LIB="$T/no-drop-lib.sh" with_stub bash "$ROLES/firewall/files/$s" 2>&1)"
+	chk "7 guard, $s, no-drop lib: exits 1" 1 "$?"
+	chk "7 guard, $s, no-drop lib: names the library" 1 "$(echo "$out" | grep -c "cannot load $T/no-drop-lib.sh")"
+done
+# Every caller's guard, with an empty library.
 for s in clusterip_heal/files/clusterip-heal.sh clusterip_heal_cp/files/clusterip-heal-cp.sh \
 	node_isolation_heal/files/node-isolation-heal.sh immich_gpu_node/files/immich-gpu-heal.sh \
 	firewall_preflight/files/firewall-preflight.sh k3s_config/files/k3s-wait-ready.sh \
-	firewall/files/ufw-heal-post-k3s.sh; do
+	firewall/files/ufw-heal-post-k3s.sh firewall/files/ufw-preheal.sh; do
 	rm -f "$T/systemctl-calls"
 	out="$(NODE_SCRIPT_LIB="$T/empty-lib.sh" with_stub bash "$ROLES/$s" 2>&1)"
 	chk "7 guard, ${s##*/}: exits 1 on an empty library" 1 "$?"
@@ -182,6 +190,47 @@ chk "8 lib: bash -n" 0 "$(bash -n "$LIB" >/dev/null 2>&1; echo $?)"
 # The trace shows the `.` itself; any other traced line is a command the library runs.
 # shellcheck source=../../ansible/roles/base_config/files/node-script-lib.sh
 chk "8 lib: no top-level command" 0 "$( (PS4='+'; set -x; . "$LIB") 2>&1 | grep -v '^+*\. ' | grep -c '^+')"
+
+# 9. ufw_create_missing_chains and ufw_drop_created_chains, against stub iptables binaries. `have`
+# lists the chains that exist, `busy` the ones whose -L exits 4.
+reset
+cat >"$STUBS/ipt4" <<'EOF'
+#!/usr/bin/env bash
+echo "${0##*/} $*" >>"$T/ipt-calls"
+case $1 in
+-L)
+	grep -qx -- "$2" "$T/busy" && exit 4
+	grep -qx -- "$2" "$T/have" || exit 1
+	;;
+-N) echo "$2" >>"$T/have" ;;
+-X) exit 4 ;;
+esac
+EOF
+chmod +x "$STUBS/ipt4" && cp "$STUBS/ipt4" "$STUBS/ipt6"
+export T
+IPTABLES="$STUBS/ipt4" IP6TABLES="$STUBS/ipt6"
+mkdir -p "$T/rules"
+export UFW_RULES_DIR="$T/rules"
+printf '%s\n' '*filter' ':ufw-before-input - [0:0]' ':ufw-not-local - [0:0]' ':INPUT ACCEPT [0:0]' '-A ufw-before-input -j RETURN' >"$T/rules/before.rules"
+printf '%s\n' '*filter' ':ufw-user-input - [0:0]' ':ufw-busy - [0:0]' >"$T/rules/user.rules"
+printf '%s\n' '*filter' ':ufw6-user-input - [0:0]' >"$T/rules/user6.rules"
+echo ufw-before-input >"$T/have"
+echo ufw-busy >"$T/busy"
+: >"$T/ipt-calls"
+created="$(ufw_create_missing_chains)"
+chk "9 create: prints each missing chain, and no present, busy or built-in one" \
+	"$(printf '%s\n' "$IPTABLES ufw-not-local" "$IPTABLES ufw-user-input" "$IP6TABLES ufw6-user-input")" "$created"
+chk "9 create: creates exactly those" "$(printf '%s\n' 'ipt4 -N ufw-not-local' 'ipt4 -N ufw-user-input' 'ipt6 -N ufw6-user-input')" \
+	"$(grep -- ' -N ' "$T/ipt-calls")"
+chk "9 create: a second run finds nothing" "" "$(ufw_create_missing_chains)"
+: >"$T/ipt-calls"
+ufw_drop_created_chains <<<"$created"
+chk "9 drop: returns 0 although -X refuses" 0 "$?"
+chk "9 drop: -X with the binary of each family" "$(printf '%s\n' 'ipt4 -X ufw-not-local' 'ipt4 -X ufw-user-input' 'ipt6 -X ufw6-user-input')" \
+	"$(cat "$T/ipt-calls")"
+: >"$T/ipt-calls"
+printf '\n' | ufw_drop_created_chains
+chk "9 drop: an empty list deletes nothing" "" "$(cat "$T/ipt-calls")"
 
 echo "---- $pass passed, $fail failed ----"
 [ "$fail" -eq 0 ]

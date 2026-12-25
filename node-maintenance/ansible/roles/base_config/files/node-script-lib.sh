@@ -53,3 +53,37 @@ ufw_chains_hash() {
 		"$IP6TABLES_SAVE" 2>/dev/null | grep -E '^:ufw6-|^-A ufw6-' || true
 	} | sha256sum | awk '{print $1}'
 }
+
+# Creates each chain that UFW's rule files declare and the kernel lacks, and prints one
+# "<iptables binary> <chain>" line for it. iptables exits 1 for a missing chain. Any other failure,
+# such as a busy lock, says nothing about the chain, so this function skips it.
+# The new chain is empty: it filters nothing, but passes every check that only lists it. If this
+# function prints a line, the caller must reload UFW, and if the reload fails, pass the lines to
+# ufw_drop_created_chains.
+# The caller sets IPTABLES and IP6TABLES. UFW_RULES_DIR lets the offline tests use their own files.
+ufw_create_missing_chains() {
+	: "${IPTABLES:?set by the caller}" "${IP6TABLES:?set by the caller}"
+	local dir=${UFW_RULES_DIR:-/etc/ufw} v bin chain rc
+	for v in "" 6; do
+		bin=$IPTABLES
+		[ -z "$v" ] || bin=$IP6TABLES
+		while read -r chain; do
+			rc=0
+			"$bin" -L "$chain" -n >/dev/null 2>&1 || rc=$?
+			[ "$rc" -eq 1 ] || continue
+			"$bin" -N "$chain" || true
+			echo "$bin $chain"
+		done < <(cat "$dir/before$v.rules" "$dir/after$v.rules" "$dir/user$v.rules" 2>/dev/null |
+			sed -n "s/^:\(ufw$v-[A-Za-z0-9_-]*\).*/\1/p")
+	done
+}
+
+# Deletes the chains named on stdin, in the format above. -X refuses a chain that holds a rule or
+# that a rule jumps to, so a chain that UFW has refilled stays.
+ufw_drop_created_chains() {
+	local bin chain
+	while read -r bin chain; do
+		[ -n "$chain" ] || continue
+		"$bin" -X "$chain" >/dev/null 2>&1 || true
+	done
+}

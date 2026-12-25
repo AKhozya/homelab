@@ -109,7 +109,7 @@ PIO = bytes([3, 4, 64, 0xC0]) + struct.pack(">II", 2592000, 604800) + bytes(4) +
 
 
 class ParseRA(unittest.TestCase):
-    # Hand-built bytes. Replace with an RA captured from the eero once IPv6 is on (plan W3).
+    # Hand-built bytes for cases that the captures in ras.json do not contain.
     def test_rdnss_after_a_prefix_option(self):
         self.assertEqual(probe.parse_ra_rdnss(ra(PIO, rdnss_opt(300, "fd00:db8:2::53", "2001:4860:4860::8888"))),
                          [("fd00:db8:2::53", 300), ("2001:4860:4860::8888", 300)])

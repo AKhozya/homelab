@@ -11,7 +11,7 @@
 # Resilience layers (2026-04-29 hardening):
 #   L0  preflight role runs first (settle barrier, xtables-lock probe)
 #   L1  pre-heal task: per-chain repair + ufw reload ONLY if a chain was missing
-#       (unconditional reload wedged W2's k3s tunnel 2026-07-10 — see task below)
+#       (unconditional reload wedged W2's k3s tunnel 2026-07-10 — see ufw-preheal.sh)
 #   L2  per-task retries: until/retries=10 delay=20 → 200s window/task
 #   L3  block/rescue around UFW rule set: on rescue → diag snapshot +
 #       ufw-heal-post-k3s.sh. The fingerprint stays uncached, so the next run
@@ -58,57 +58,20 @@
   changed_when: "'SET' in _martians.stdout"
   tags: [firewall]
 
-- name: Pre-heal — per-chain repair then ufw reload
-  ansible.builtin.shell: |
-    set -o pipefail
-    set +e
-    status=$(/usr/sbin/ufw status 2>&1 || true)
-    if echo "$status" | grep -qiE "inactive|not enabled"; then
-      echo "UFW_INACTIVE"
-      exit 0
-    fi
-    repaired=0
-    for rules_file in /etc/ufw/before.rules /etc/ufw/after.rules /etc/ufw/user.rules; do
-      [ -f "$rules_file" ] || continue
-      for chain in $(grep -E '^:[a-zA-Z0-9_-]+' "$rules_file" | awk -F'[: ]' '{print $2}'); do
-        if ! /usr/sbin/iptables -L "$chain" -n >/dev/null 2>&1; then
-          /usr/sbin/iptables -N "$chain" 2>/dev/null && repaired=$((repaired + 1))
-        fi
-      done
-    done
-    for rules_file in /etc/ufw/before6.rules /etc/ufw/after6.rules /etc/ufw/user6.rules; do
-      [ -f "$rules_file" ] || continue
-      for chain in $(grep -E '^:[a-zA-Z0-9_-]+' "$rules_file" | awk -F'[: ]' '{print $2}'); do
-        if ! /usr/sbin/ip6tables -L "$chain" -n >/dev/null 2>&1; then
-          /usr/sbin/ip6tables -N "$chain" 2>/dev/null && repaired=$((repaired + 1))
-        fi
-      done
-    done
-    # Reload ONLY when a chain was actually missing (repaired > 0). The reload
-    # exists to restore UFW rules over freshly-recreated chains; with nothing
-    # repaired there is nothing to restore. An unconditional `ufw reload` on a
-    # healthy node is a full iptables flush+rebuild that races the k3s agent↔CP
-    # websocket tunnel (127.0.0.1:6444 client LB) — the reload dropped the
-    # tunnel on W2 2026-07-10, wedging the node NotReady and blackholing host
-    # SSH (65300) for ~90min until a manual power-cycle. Skip = idempotent no-op.
-    if [ "$repaired" -eq 0 ]; then
-      echo "NOHEAL_NEEDED repaired=0 (no missing chains — ufw reload skipped)"
-      exit 0
-    fi
-    for attempt in 1 2 3; do
-      if /usr/sbin/ufw reload >/dev/null 2>&1; then
-        echo "RELOAD_OK repaired=$repaired attempt=$attempt"
-        exit 0
-      fi
-      sleep 5
-    done
-    echo "PREHEAL_FAILED repaired=$repaired"
-    exit 1
-  args:
-    executable: /bin/bash
+- name: Deploy ufw-preheal.sh
+  ansible.builtin.copy:
+    src: ufw-preheal.sh
+    dest: /usr/local/sbin/ufw-preheal.sh
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [firewall]
+
+- name: Pre-heal — per-chain repair, then ufw reload if a chain was missing
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/ufw-preheal.sh
   register: ufw_preheal
   changed_when: false
-  failed_when: ufw_preheal.rc != 0
   tags: [firewall]
 
 # Diag snapshot script — used by rescue block AND on-demand by operator.

@@ -1,0 +1,38 @@
+ufw status
+sleep 2
+ufw status
+sleep 2
+ufw status
+logger -t ufw-heal -- ufw\ status\ is\ unclear:\ ERROR:\ cannot\ start
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+sleep 5
+ufw status
+sleep 2
+ufw status
+sleep 2
+ufw status
+logger -t ufw-heal -- ufw\ status\ is\ unclear:\ ERROR:\ cannot\ start
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- watchdog:\ ufw\ unknown\,\ missing\ canary\ chains:\ none\ —\ starting\ heal
+logger -t ufw-heal -- phase-c:\ per-chain\ repair\ starting
+iptables -L ufw-before-input -n
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-before-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- phase-c:\ repair\ complete
+logger -t ufw-heal -- watchdog:\ no\ declared\ chain\ is\ missing\ —\ ufw\ reload\ skipped
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- phase-d:\ probe-set\ healthy
+ufw status
+logger -t ufw-heal -- phase-f:\ FAIL\ —\ ufw\ is\ not\ confirmed\ active:\ ERROR:\ cannot\ start

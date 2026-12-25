@@ -25,8 +25,8 @@
 #   L1  restart k3s-agent (rebuild tunnel/LB/CNI)     wedged >= RESTART_AFTER_S
 #   L2  controlled self-reboot (LAST RESORT — the      wedged >= REBOOT_BASE_S + NODE_INDEX
 #       only thing that recovered W2), STAGGERED per      * REBOOT_STAGGER_S, AND cp_direct
-#       node so two simultaneously-isolated workers        down, AND no peer answers on
-#       never reboot together (leaderless rolling        PEER_PORT, AND an L1 already tried.
+#       node so two simultaneously-isolated workers        down, AND no peer answers on any
+#       never reboot together (leaderless rolling        of PEER_PORTS, AND an L1 tried.
 #       reboot → HA DB loses ≤1 replica).
 #
 # DRY_RUN=1 (safe script fallback — the ansible-managed env file sets the live value):

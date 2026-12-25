@@ -1,5 +1,5 @@
 [Unit]
-Description=Rolling restart of k3s/k3s-agent (serial, lease-config apply)
+Description=Rolling K3s restart, one node at a time (applies config, installs k3s_version)
 Documentation=https://github.com/AKhozya/homelab/tree/main/node-maintenance
 After=network-online.target
 Wants=network-online.target
@@ -23,7 +23,7 @@ ExecStartPre=/bin/sh -c 'install -d -m 0750 -o root -g adm /var/log/node-mainten
 ExecStart=/usr/local/sbin/node-maintenance-lock.sh wait -- /usr/bin/ansible-playbook /etc/node-maintenance/ansible/rolling-restart-k3s.yml -i /etc/node-maintenance/ansible/inventory.yml
 # Archive each run + retain 30 most recent (it runs less often than the config unit).
 ExecStopPost=/bin/sh -c 'cp -f /var/log/node-maintenance/rolling-restart-latest.log /var/log/node-maintenance/rolling-restart-archive/rolling-restart-$(date -u +%%Y%%m%%dT%%H%%M%%SZ).log 2>/dev/null; ls -1t /var/log/node-maintenance/rolling-restart-archive/rolling-restart-*.log 2>/dev/null | tail -n +31 | xargs -r rm -f --'
-ExecStopPost=/bin/sh -c '[ "$SERVICE_RESULT" != "success" ] && /usr/local/sbin/telegram-notify.sh "❌ node-maintenance-rolling-restart failed (result=$SERVICE_RESULT exit=$EXIT_STATUS). Log: journalctl -u node-maintenance-rolling-restart.service -n 80" || true'
+ExecStopPost=/bin/sh -c '[ "$SERVICE_RESULT" != "success" ] && /usr/local/sbin/telegram-notify.sh "❌ node-maintenance-rolling-restart failed (result=$SERVICE_RESULT exit=$EXIT_STATUS). Log: /var/log/node-maintenance/rolling-restart-latest.log" || true'
 StandardOutput=append:/var/log/node-maintenance/rolling-restart-latest.log
 StandardError=append:/var/log/node-maintenance/rolling-restart-latest.log
 # Measured 2.5min on 2026-10-07. Worst case is 4 × (150s Ready wait + 30s pause)

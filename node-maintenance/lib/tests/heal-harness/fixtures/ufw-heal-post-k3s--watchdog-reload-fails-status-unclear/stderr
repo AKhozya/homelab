@@ -1,0 +1,29 @@
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] watchdog: ufw unknown, missing canary chains: ip6tables:ufw6-user-input — starting heal
+[ufw-heal] phase-c: per-chain repair starting
+[ufw-heal] phase-c: missing chain: /usr/sbin/ip6tables ufw6-user-input
+[ufw-heal] phase-c: repair complete
+[ufw-heal] phase-b: ufw reload attempt 1/3
+[ufw-heal] phase-b: reload failed or was skipped: ERROR: problem running iptables
+[ufw-heal] pinned ENABLED=yes in /etc/ufw/ufw.conf
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] phase-b: ufw does not report inactive — no flush-all
+[ufw-heal] phase-b: ufw reload attempt 2/3
+[ufw-heal] phase-b: reload failed or was skipped: ERROR: problem running iptables
+[ufw-heal] pinned ENABLED=yes in /etc/ufw/ufw.conf
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] phase-b: ufw does not report inactive — no flush-all
+[ufw-heal] phase-b: ufw reload attempt 3/3
+[ufw-heal] phase-b: reload failed or was skipped: ERROR: problem running iptables
+[ufw-heal] pinned ENABLED=yes in /etc/ufw/ufw.conf
+[ufw-heal] ufw status is unclear: ERROR: problem running ip6tables
+[ufw-heal] phase-b: ufw does not report inactive — no flush-all
+[ufw-heal] phase-b: all reload attempts failed
+[ufw-heal] phase-e: final ufw reload attempt 1/3
+[ufw-heal] phase-e: final ufw reload attempt 2/3
+[ufw-heal] phase-e: final ufw reload attempt 3/3
+[ufw-heal] phase-e: final reload failed
+[ufw-heal] phase-d: probe-set UNHEALTHY — missing: ip6tables:ufw6-user-input
+[ufw-heal] WARN: probe set still unhealthy after repair
+[ufw-heal] phase-f: FAIL — ufw is not confirmed active: ERROR: problem running ip6tables

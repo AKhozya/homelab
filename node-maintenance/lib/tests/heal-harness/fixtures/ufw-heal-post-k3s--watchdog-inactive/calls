@@ -1,5 +1,15 @@
 ufw status
-logger -t ufw-heal -- watchdog:\ ufw\ not\ active\ —\ starting\ heal
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+sleep 5
+ufw status
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- watchdog:\ ufw\ inactive\,\ missing\ canary\ chains:\ none\ —\ starting\ heal
 logger -t ufw-heal -- phase-c:\ per-chain\ repair\ starting
 logger -t ufw-heal -- phase-c:\ repair\ complete
 systemctl is-active --quiet k3s-agent.service
@@ -14,4 +24,4 @@ ip6tables -L ufw6-logging-deny -n
 ip6tables -L ufw6-user-input -n
 logger -t ufw-heal -- phase-d:\ probe-set\ healthy
 ufw status
-logger -t ufw-heal -- phase-f:\ ufw\ inactive\ \(ENABLED=no\,\ no\ recovery\ attempted\)\ —\ exiting\ clean
+logger -t ufw-heal -- phase-f:\ FAIL\ —\ ufw\ is\ not\ confirmed\ active:\ Status:\ inactive

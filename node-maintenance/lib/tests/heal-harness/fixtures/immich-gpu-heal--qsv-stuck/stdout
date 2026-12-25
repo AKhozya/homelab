@@ -1,0 +1,1 @@
+immich-gpu-heal: prior vainfo QSV probe still stuck (D-state) — NOT launching another; immich_gpu_qsv_stuck=1 (needs a host cold-restart).

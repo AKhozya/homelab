@@ -38,16 +38,16 @@ nodes and applies these roles in order:
 | `base_config` | all | logrotate, journald limits, sudoers, the `node-maintenance` user, fstrim and paccache timers, the reflector mirrorlist config and its weekly timer, and the shared shell library (below) |
 | `k3s_config` | all | writes `/etc/rancher/k3s/config.yaml`, templated per group and host, and the K3s drop-in `20-iptables-mode.conf` (`IPTABLES_MODE=nft`). The role runs `systemctl daemon-reload` on every run. At the next K3s start, systemd passes `IPTABLES_MODE=nft` to K3s. K3s reads `config.yaml` when it starts. The role never restarts K3s. |
 | `k3s_image_gc` | all | a weekly `crictl rmi --prune` |
-| `firewall_preflight` | all | settles the packet filter and runs sanity checks before any firewall change; it runs again before the workers-only roles |
+| `firewall_preflight` | all | settles the packet filter, turns UFW back on if the config says `ENABLED=yes` but UFW reports inactive, and runs sanity checks before any firewall change; it runs again before the workers-only roles |
 | `firewall` | all | UFW policies, base, group and host rules, and route rules. It only adds rules and never resets; see [SECURITY.md](../docs/SECURITY.md#node-firewall) |
 | `hardening` | all | the sshd drop-in, sysctls, `kubelet.yaml`, the systemd watchdog and timeouts, K3s service drop-ins, resolved (LLMNR off), NVMe and SATA udev and modprobe rules, CPU and NVMe tmpfiles |
 | `nic_tuning` | the three physical nodes (each host's `nic_tuning_iface`; `immich-vm` has none) | turns EEE (Energy-Efficient Ethernet) off through `nic-tune@.service`, and on the CP also forces the Intel I226-V NIC to 1 Gbps; it removes the old `igc-tune@` unit |
 | `security_scan` | all | the monthly scan timer and script |
 | `ad_hoc` | on demand | tasks run only by tag, such as firmware (see below) |
 | `immich_gpu_node` | `immich-vm` | the GPU node's heal script, watchdog units, sysctl and kernel-command-line guards, and the local-path bind mount |
-| `clusterip_heal` | workers | a watchdog: if a probe through a ClusterIP fails (a stuck DNAT rule after a reboot), it restarts `k3s-agent`. Journal tag `clusterip-heal`. |
+| `clusterip_heal` | workers | a watchdog: if a probe through a ClusterIP fails (a stuck DNAT rule after a reboot), it restarts `k3s-agent`. If the API server does not answer on the CP's own address either, the fault is on the CP, so the watchdog logs that and restarts nothing. Journal tag `clusterip-heal`. |
 | `node_isolation_heal` | the two physical workers | if a worker loses the CP, it first restarts `k3s-agent`, then reboots itself on a staggered timer. Active since 2026-07-23. |
-| `clusterip_heal_cp` | CP | a watchdog that probes CoreDNS from inside a pod's network namespace and restarts K3s with `timeout 120` if the probe confirms a wedge (rc 1). The conditions before a restart (two route checks, the resync wait, the second probe, the count save and the evidence) are in the [networking condition table](../docs/subsystems/networking.md#ufw-firewall-post-reboot-drift-gotcha). The role writes `LAN_IFACE` to `/etc/default/clusterip-heal-cp`. Journal tag `clusterip-heal-cp`. |
+| `clusterip_heal_cp` | CP | a watchdog that calls the API server's ClusterIP from inside the CoreDNS pod's network namespace and restarts K3s with `timeout 120` if the probe confirms a wedge (rc 1). The conditions before a restart (two route checks, the resync wait, the second probe, the count save and the evidence) are in the [networking condition table](../docs/subsystems/networking.md#ufw-firewall-post-reboot-drift-gotcha). The role writes `LAN_IFACE` to `/etc/default/clusterip-heal-cp`. Journal tag `clusterip-heal-cp`. |
 | `nas_watch` | CP | watches the NAS's SSH and firewall hardening |
 | `db_switchover` | CP | installs `db-switchover.sh` and the phase 2 driver `db-switchover-phase2.sh` (see [below](#database-switchover-db-switchoversh)) |
 | `blocky_fallback` | CP | runs a second Blocky DNS server under systemd on 192.168.1.127:53, outside Kubernetes, for the eero's secondary DNS. Its config comes from `apps/blocky/config.yml`; `blocky validate` gates each change. |
@@ -63,7 +63,7 @@ Run it by hand:
 ```bash
 sudo systemctl start node-maintenance-config.service
 # Check last run
-journalctl -u node-maintenance-config.service -n 80 --no-pager
+sudo tail -n 80 /var/log/node-maintenance/config-latest.log
 # Dry-run (no changes):
 sudo ansible-playbook --check -D -i /etc/node-maintenance/ansible/inventory.yml \
   /etc/node-maintenance/ansible/node-config.yml
@@ -92,6 +92,8 @@ script that sources it.
 | `textfile_write PATH` | the 4 heal watchdogs, `firewall-preflight.sh`, `ufw-state-metric.sh` | writes a node-exporter metric atomically, mode 0644; returns 1 on failure, and the callers ignore that |
 | `state_write PATH FIELD...` | the 4 heal watchdogs | writes a one-line state file atomically, mode 0600; returns 1 on failure. If the save before a restart or reboot fails, the watchdog skips that action |
 | `ufw_chains_hash` | `firewall-preflight.sh`, `k3s-wait-ready.sh`, `ufw-heal-post-k3s.sh` | hashes the ufw chains only, the settle signal |
+| `ufw_create_missing_chains` | `ufw-preheal.sh`, `ufw-heal-post-k3s.sh` | creates each chain that UFW's rules files declare and the kernel lacks, and prints it. The new chain is empty until a `ufw reload` |
+| `ufw_drop_created_chains` | `ufw-preheal.sh`, `ufw-heal-post-k3s.sh` | after a failed reload, deletes those chains if they are still empty: with empty chains, `ufw status` reports active |
 
 If the library is missing or lacks a function a script needs, that script logs `cannot load …`
 and exits 1. Where that shows:
@@ -101,13 +103,13 @@ and exits 1. Where that shows:
 | the 4 heal watchdogs | the failed unit (`NodeSystemdUnitFailed`) and the stale metric file (`NodeHealWatchdogStale`) |
 | `k3s-wait-ready.sh` | the failed unit; `ufw-heal-post-k3s.service` then skips at boot, as `/run/k3s-ready` is missing |
 | `ufw-heal-post-k3s.sh` | `ufw-heal-watchdog.service`, from its timer. The boot unit is skipped: see the `k3s-wait-ready.sh` row |
-| `firewall-preflight.sh` | the Ansible task fails the host, so the run's failure notice fires and the host skips its later plays |
+| `firewall-preflight.sh`, `ufw-preheal.sh` | the Ansible task fails the host, so the run's failure notice fires and the host skips its later plays |
 
 | Test | Runs where | Command |
 |---|---|---|
 | library unit tests | CI (`node-script-tests`) and the workstation | `bash node-maintenance/lib/tests/test-node-script-lib.sh` |
 | Telegram retry timing, message content and delivery metrics | CI (`node-script-tests`) and the workstation | `bash node-maintenance/lib/tests/test-telegram-notify.sh` |
-| whole-script harness: every changed script in stubbed scenarios, compared byte for byte with fixtures recorded from the pre-library scripts | the workstation (Docker, privileged) | `node-maintenance/lib/tests/heal-harness/run-all.sh check` |
+| whole-script harness: every changed script in stubbed scenarios, compared byte for byte with the last accepted recorded output | the workstation (Docker, privileged) | `node-maintenance/lib/tests/heal-harness/run-all.sh check` |
 | k3s version verdict: which version moves the rolling restart allows | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh` |
 | GitHub release downloads (`tasks/get-url-retry.yml`): 3 retries 5, 10 and 20 s apart, against a fake server that answers GitHub's `618 jwt:expired` | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-get-url-retry.sh` |
 
@@ -119,7 +121,7 @@ reports the expected config:
 
 ```bash
 sudo systemctl start node-maintenance-rolling-restart.service
-journalctl -u node-maintenance-rolling-restart.service -n 80 --no-pager
+sudo tail -n 80 /var/log/node-maintenance/rolling-restart-latest.log
 ```
 
 The CP goes first, then each worker. `serial: 1` means at most one node is down at a time. Before it
@@ -349,8 +351,8 @@ Each node runs the scan on its own; nothing coordinates them.
 | Script | `/usr/local/sbin/node-maintenance-security-scan.sh`; its source is `ansible/roles/security_scan/files/security-scan.sh` |
 | Tools | `lynis audit system --quick`, `rkhunter --check --sk --rwo --nocolors` |
 | Summary log | `/var/log/node-maintenance/security-scan-YYYY-MM.log`, kept 12 months, `root:adm` 0640 |
-| Full logs | `/var/log/lynis.log`, `/var/log/lynis-report.dat`, `/var/log/rkhunter.log`, kept 6 months |
-| Alerts | Telegram if the scan fails to run (the unit's `ExecStopPost`). The monthly review reads the findings. |
+| Full logs | `/var/log/lynis.log` and `/var/log/rkhunter.log`, kept 6 months. `/var/log/lynis-report.dat`: only the latest |
+| Alerts | Telegram if lynis or rkhunter is missing or does not finish (the unit's `ExecStopPost`). The monthly review reads the findings. |
 
 The timer keeps `Persistent=false`: if a node is down at the scheduled time, it skips that month's
 scan. Each node's stamp file still dates from July 2026, so `Persistent=true` would start a
@@ -466,7 +468,7 @@ running ip6tables".
 | Task | Retries | Delay | Why |
 |------------|---------|-------|-----|
 | `ansible.builtin.package` (pacman) | 3 | 30s | mirror 5xx or DNS errors, `/var/lib/pacman/db.lck`, GPG timeout |
-| `community.general.ufw` | 5 | 10s | brief `ip6tables` races with kube-router and fail2ban |
+| `community.general.ufw` | 10 | 20s | brief `ip6tables` races with kube-router and fail2ban |
 | `fwupdmgr update` (firmware apply) | 3 | 20s | LVFS server 5xx during fetch or verify |
 | `systemd-resolved` restart handler | 2 | 5s | DNS churn during CP reboots |
 | `git fetch` in `lib/sync-from-git.sh` (not ansible) | 3 | 5s, 30s, 60s | GitHub briefly refuses the deploy key ("Permission denied (publickey)") |
@@ -487,21 +489,33 @@ These are **not** retried, so they fail at once:
 | `node-maintenance-config.service` | 15min | the playbook's time limit, with worst-case retries across all roles |
 | `node-maintenance-phase1.service` | 30min | the CP's update and reboot |
 | `node-maintenance-phase2.service` | 90min | the two physical workers, one at a time, each updated and rebooted with pauses to settle, then `immich-vm` |
+| `node-maintenance-rolling-restart.service` | 40min | up to 15 min waiting for the lock, then each node's Ready wait and pause |
 
 ### UFW repair at boot (`ufw-heal-post-k3s.service`)
 
-On every boot, `/usr/local/sbin/ufw-heal-post-k3s.sh` runs once:
+On every boot, `/usr/local/sbin/ufw-heal-post-k3s.sh` runs once. The table lists its phases in the order they run:
 
 | Phase | Action |
 |---|---|
-| A | Wait until kube-router stops changing the rules: the `KUBE-ROUTER-INPUT` chain exists and the `ip6tables-save` line count is the same in two samples 5 s apart. Give up waiting after 120 s and go on. |
-| B | Wait up to 30 s for kube-proxy's IPv4 mangle canary, then `ufw reload`, up to three attempts. If a reload fails or reports that it skipped (`skipping reload`, `not enabled`), recover with `ufw-init flush-all` and `ufw --force enable` |
-| C | Repair each chain: read the `:<chain>` lines from the UFW rules files and `ip6tables -N` any that are missing |
+| A | Wait until a hash of the UFW chains stays the same for three 5 s windows. Give up waiting after 90 s and go on. |
+| C | Create each chain that the UFW rules files declare and the kernel lacks. The chain is empty until the next reload |
+| B | Wait up to 30 s for kube-proxy's IPv4 mangle canary, then `ufw reload`, up to three attempts. If a reload fails or reports that it skipped (`skipping reload`, `not enabled`), delete phase C's empty chains, and write `ENABLED=yes` to `ufw.conf`. Only if `ufw status` then says `Status: inactive`, recover with `ufw-init flush-all` and `ufw --force enable` |
+| E | If phase B reloaded or recovered UFW, skip phase E: a second reload can race K3s's iptables writes at boot, fail, and leave UFW inactive. If every phase B attempt failed, wait up to 30 s for the same canary and reload again |
 | D | Check that `ufw-logging-deny`, `ufw6-logging-deny`, `ufw-user-input` and `ufw6-user-input` exist |
-| E | If a phase B reload succeeds, skip phase E: a second reload can race K3s's iptables writes at boot, fail, and leave UFW inactive. If every phase B attempt failed, wait up to 30 s for the same canary and reload again |
-| F | Check that `ufw status verbose` says `Status: active` (or inactive if `ENABLED=no`); exit non-zero only on a real failure |
 | G | If recovery ran `flush-all`, restore the portmap CNI entry rules (hostPort traffic), which only a pod start would re-add |
 | H | If recovery ran `flush-all`, poll for up to 75 s every jump a kube-proxy full sync adds from a built-in chain: 14 per family (`filter` `INPUT`, `FORWARD` and `OUTPUT`, `nat` `PREROUTING`, `OUTPUT` and `POSTROUTING`). Phase H checks IPv4 always, and IPv6 only if IPv6's mangle `KUBE-PROXY-CANARY` or `nat` `KUBE-SERVICES` chain exists; if neither does, success covers IPv4 alone, and the journal says `no IPv6 kube-proxy markers observed`. If a read confirms a missing jump and more than 10 s remain both in the 75 s and before the script deadline, phase H can delete that family's mangle canary to request a kube-proxy full sync: at most 3 deletes per family, each at least 15 s after the previous one. At each delete, phase H writes the time to `/run/ufw-heal-kube-proxy-resync` before it waits. The CP's `clusterip_heal_cp` reads that stamp. If work time remains after the 75 s, phase H checks the jumps once more without deleting a canary. If time runs out before phase H reads a family after its last delete, the alert reports that family's recovery as unverified |
+| F | Check that `ufw status` says `Status: active`; anything else, `ENABLED=no` included, exits non-zero |
+
+`ufw-heal-watchdog.timer` runs the same script every 5 minutes with `--watchdog`, which skips phase A:
+
+| If the watchdog finds | It |
+|---|---|
+| UFW active and the four phase D chains present | exits 0 and logs nothing |
+| anything else, in two reads 5 s apart | runs the phases from C |
+| that UFW does not report inactive, and phase C found no missing chain | skips the reload (B and E), because a needless `ufw reload` can cut a node off the network. Phases D and F report the fault |
+
+The watchdog also turns UFW back on after a manual `ufw disable`. To keep UFW off while you debug, first run
+`sudo systemctl stop ufw-heal-watchdog.timer`. The next drift-heal run still turns UFW and the timer on again.
 
 The script limits each wait, `ufw status` read and `iptables` call to a work budget, and sets time aside to report a failure:
 
@@ -532,7 +546,7 @@ Alerts, in the `firewall-alerts` group of the `homelab-alerts` VMRule:
 |---|---|
 | `UfwDisabled` (critical, 5m) | the config is switched off |
 | `UfwServiceInactive` (critical, 5m) | the systemd unit has stopped |
-| `UfwChainsUnhealthy` (critical, 5m) | the `ip6tables` rules loaded only in part. `ufw-heal-watchdog.timer` runs the repair script every 5 minutes, so it clears within about 10 minutes; drift-heal also repairs it before its firewall step. |
+| `UfwChainsUnhealthy` (critical, 5m) | a probe chain is missing, so UFW's rules loaded only in part. `ufw-heal-watchdog.timer` checks the same chains every 5 minutes and reloads UFW, so the alert usually clears within about 10 minutes; drift-heal also repairs it before its firewall step. If the reload fails, `ufw-heal-watchdog.service` fails: read `journalctl -t ufw-heal`. |
 
 ## Recovery
 

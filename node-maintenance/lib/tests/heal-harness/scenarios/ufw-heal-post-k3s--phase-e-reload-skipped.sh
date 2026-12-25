@@ -19,3 +19,11 @@ status*)
 	;;
 esac
 EOS
+# The flush-all in phase B makes phases G and H run. Here they find every rule in place.
+k3s_running
+kube_proxy_model
+for fam in iptables ip6tables; do
+	kp $fam canary
+	kp $fam kube-services
+	kp $fam jumps
+done

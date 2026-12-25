@@ -138,7 +138,7 @@ check "$INC: the driver task runs the driver" test "$(yq '.[0]["ansible.builtin.
 # The switch and the paths in group_vars, and the driver's own defaults.
 GV="$A/group_vars/all.yml"
 DRV="$A/roles/db_switchover/files/db-switchover-phase2.sh"
-# The switch-on PR changes only the value, so this checks the type, not the value.
+# Either value is valid, so this checks only the type.
 check "group_vars: db_switchover_phase2 is a boolean" test "$(yq '.db_switchover_phase2 | tag' "$GV")" = '!!bool'
 check "group_vars: the driver path" test "$(yq '.dbsw_phase2_driver' "$GV")" = /etc/node-maintenance/bin/db-switchover-phase2.sh
 check "group_vars: the run root is the driver's" grep -qF \

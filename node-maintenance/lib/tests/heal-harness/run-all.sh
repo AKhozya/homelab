@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Whole-script equivalence harness for the node scripts that use node-script-lib.sh.
+# Whole-script regression harness for the node heal, firewall and security-scan scripts.
 #   run-all.sh record [NAME...]   run scenarios and save their outputs as fixtures
 #   run-all.sh check  [NAME...]   run scenarios and diff each output against its fixture
 # A run of every scenario (no NAME) then lists each call of a shared helper (write_state,

@@ -1,6 +1,6 @@
 #!/bin/bash
 # firewall-preflight.sh
-# Settle barrier + per-chain repair, run BEFORE any community.general.ufw or
+# Settle barrier + recovery of an inactive UFW, run BEFORE any community.general.ufw or
 # /usr/sbin/ufw call from ansible during drift-heal.
 #
 # Settle signal since 457c67a5 (2026-04-28):
@@ -15,8 +15,10 @@
 #   1. Settle: xtables-lock-free + ufw-hash-stable (3× 5s windows). Max 90s.
 #   2. Modprobe expanded netfilter module set
 #   3. Recover ufw when ufw.conf says ENABLED=yes but ufw reports inactive
-#   4. Per-chain repair (idempotent iptables -N)
-#   5. Probe `ufw status verbose` and count failures per node
+#   4. Probe `ufw status verbose` and count failures per node
+#
+# It creates no missing chain: a new chain is empty until a reload, and this role runs on all nodes
+# at once. The firewall role's pre-heal task creates and reloads, one node at a time.
 #
 # Exits 0: preflight is best-effort, and hard UFW failures surface in the
 # subsequent ufw tasks.
@@ -30,8 +32,6 @@ set -uo pipefail
 
 LOG_TAG="firewall-preflight"
 CNI_HEAL_FAILED=0
-IPTABLES=/usr/sbin/iptables
-IP6TABLES=/usr/sbin/ip6tables
 # ufw_chains_hash in node-script-lib.sh reads these two.
 # shellcheck disable=SC2034
 IPTABLES_SAVE=/usr/sbin/iptables-save
@@ -156,32 +156,6 @@ phase_modprobe() {
     log "modprobe: loaded=$loaded failed=$failed"
 }
 
-phase_chain_repair() {
-    log "chain-repair: starting"
-    local repaired=0
-    local v4_files=(/etc/ufw/before.rules /etc/ufw/after.rules /etc/ufw/user.rules)
-    local v6_files=(/etc/ufw/before6.rules /etc/ufw/after6.rules /etc/ufw/user6.rules)
-    for f in "${v4_files[@]}"; do
-        [ -f "$f" ] || continue
-        while read -r chain; do
-            [ -z "$chain" ] && continue
-            if ! "$IPTABLES" -L "$chain" -n >/dev/null 2>&1; then
-                "$IPTABLES" -N "$chain" 2>/dev/null && repaired=$((repaired + 1))
-            fi
-        done < <(grep -E '^:[a-zA-Z0-9_-]+' "$f" 2>/dev/null | awk -F'[: ]' '{print $2}')
-    done
-    for f in "${v6_files[@]}"; do
-        [ -f "$f" ] || continue
-        while read -r chain; do
-            [ -z "$chain" ] && continue
-            if ! "$IP6TABLES" -L "$chain" -n >/dev/null 2>&1; then
-                "$IP6TABLES" -N "$chain" 2>/dev/null && repaired=$((repaired + 1))
-            fi
-        done < <(grep -E '^:[a-zA-Z0-9_-]+' "$f" 2>/dev/null | awk -F'[: ]' '{print $2}')
-    done
-    log "chain-repair: repaired=$repaired"
-}
-
 # Probe `ufw status verbose` end-to-end (the exact call
 # community.general.ufw makes internally). Increments a persistent counter
 # on failure. Used to compare per-node failure rates over time.
@@ -223,7 +197,9 @@ phase_probe_ufw_status() {
 }
 
 # Detect ufw state mismatch (ENABLED=yes in /etc/ufw/ufw.conf but
-# `ufw status` returns inactive) and recover via flush-all + force-enable.
+# `ufw status` says "Status: inactive") and recover via flush-all + force-enable.
+# If ufw status fails instead, the rules can still be loaded (one missing ufw6-user chain is
+# enough), and flush-all would also remove the portmap and kube-proxy jumps. So no flush then.
 # Triggers when ufw silently flipped to disabled mid-runtime (e.g. post-pacman
 # kernel-module wipe → ip6tables errors). Stale kernel chains from prior
 # session block plain `ufw enable` with "iptables-restore line 2 failed:
@@ -236,7 +212,11 @@ phase_ufw_state_recover() {
         log "ufw-state: ENABLED=${enabled_conf:-unset} — skip recover"
         return 0
     fi
-    if status_out=$(/usr/sbin/ufw status 2>/dev/null) && grep -qi "Status: active" <<<"$status_out"; then
+    if ! status_out=$(/usr/sbin/ufw status 2>&1) || ! grep -qiE '^Status: (active|inactive)' <<<"$status_out"; then
+        log "ufw-state: ufw status is unclear — no flush-all, left to the firewall role: $status_out"
+        return 0
+    fi
+    if grep -qi '^Status: active' <<<"$status_out"; then
         log "ufw-state: ENABLED=yes + active — ok"
         return 0
     fi
@@ -271,7 +251,6 @@ main() {
     phase_settle
     phase_modprobe
     phase_ufw_state_recover
-    phase_chain_repair
     phase_probe_ufw_status
     log "complete"
     [ "$CNI_HEAL_FAILED" -eq 0 ] || exit 3

@@ -20,7 +20,7 @@
 #
 # pre, post-cordon and final log to stderr and to $LOG_DIR/<run id>.log. Each ends with one line:
 #   <UTC ts> run=<id> worker=<w> step=<step> verdict=<v> moves="<db>:<from>><to> ..." reason="<text>"
-# The plan: docs/plans/2026-12-12-db-switchover-plan-b-implementation.md, "Driver contract".
+# What phase 2 does with each verdict: node-maintenance/README.md, "Database steps in phase 2".
 
 if [ "${BASH_VERSINFO[0]:-0}" -lt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]:-0}" -lt 2 ]; }; then
   echo "db-switchover-phase2.sh: usage: needs bash 5.2 or later, not ${BASH_VERSION:-unknown}" >&2
@@ -358,7 +358,7 @@ in_list() { # WORD LIST...
   return 1
 }
 
-# valid_result CMD RC FILE BEFORE: Plan A "Result validity". FILE must hold exactly one line;
+# valid_result CMD RC FILE BEFORE: FILE must hold exactly one line, and that line must fit CMD and RC;
 # R_* hold its fields.
 valid_result() {
   local cmd=$1 rc=$2 f=$3 before=${4:-} content='' size line db LC_ALL=C
@@ -457,7 +457,7 @@ classify() {
     case $rc in
     0) if ((C_VALID)); then C_CLASS=go; else C_CLASS=skip; fi ;;
     2 | 10) C_CLASS=skip ;;
-    # 20, 21, and any status outside {0, 2, 10, 20, 21}: the marker may exist (Plan A:252).
+    # 20, 21, and any status outside {0, 2, 10, 20, 21}: the marker may exist.
     *) C_CLASS=stop ;;
     esac
   else
