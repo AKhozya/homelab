@@ -54,6 +54,14 @@ if [ ! -d "${BACKUP_DIR}/secrets" ]; then
         echo "❌ ERROR: Failed to decrypt backup. Check your passphrase."
         exit 1
     fi
+else
+    if [ "${USE_EXISTING_SECRETS:-}" != 1 ]; then
+        echo "❌ .backup/secrets/ already exists, so it is not clear what to restore. Nothing was changed."
+        echo "   To use the newest archive, delete the folder and run this script again."
+        echo "   To use the folder as it is, run: USE_EXISTING_SECRETS=1 bash .backup/secrets-restore.sh"
+        exit 1
+    fi
+    echo "⚠️  Restoring from .backup/secrets/, NOT from an encrypted archive."
 fi
 
 if [ ! -d "${BACKUP_DIR}/secrets" ]; then
@@ -274,9 +282,9 @@ fi
 echo "📦 Restoring OIDC integration secrets..."
 
 # Only grafana-oidc is a standalone secret — all other OIDC configs are in
-# their app secrets (already restored above). After restore, you must also:
-#   - Re-configure OIDC in immich and audiobookshelf web UIs (stored in internal DB)
-#   - All other apps get OIDC from env vars / mounted secrets (automatic via Flux)
+# their app secrets (already restored above), except for two apps. Immich keeps its OIDC
+# settings in its PostgreSQL database and Audiobookshelf in its config volume, so the data
+# restore brings them back.
 if [ -f "${BACKUP_DIR}/secrets/grafana-oidc.json" ]; then
     kubectl apply -f "${BACKUP_DIR}/secrets/grafana-oidc.json"
 fi
@@ -315,23 +323,7 @@ echo ""
 echo "✅ All secrets restored successfully!"
 echo ""
 echo "📋 Next steps:"
-echo "   1. Bootstrap Flux:"
-echo "      flux bootstrap github --owner=AKhozya --repository=homelab --path=clusters --personal"
-echo ""
-echo "   2. Wait for Flux to reconcile (2-5 minutes):"
-echo "      watch kubectl get kustomization -A"
-echo ""
-echo "   3. Check all resources are deploying:"
-echo "      kubectl get helmrelease -A"
-echo "      kubectl get pods -A"
-echo ""
-echo "   4. Verify applications are accessible:"
-echo "      - https://grafana.h0melab.work"
-echo "      - https://authentik.h0melab.work"
-echo "      - https://immich.h0melab.work"
-echo "      - https://paperless.h0melab.work"
-echo "      - https://linkwarden.h0melab.work"
-echo "      - https://stirling.h0melab.work"
-echo "      - https://pricebuddy.h0melab.work"
-echo "      etc."
+echo "   1. Go on with step 5 of docs/disaster-recovery/README.md. It starts CoreDNS before Flux."
+echo "   2. If Flux is healthy, delete .backup/secrets/. It holds every secret in plaintext,"
+echo "      the age key included."
 echo ""
