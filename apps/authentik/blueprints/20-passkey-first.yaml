@@ -2,7 +2,7 @@ version: 1
 metadata:
   name: homelab-passkey-first-identification
   labels:
-    blueprints.goauthentik.io/description: "Create homelab-passwordless-webauthn-validate stage + homelab-authentication-webauthn-passwordless flow + homelab-passkey-setup-flow (used by Phase 3 inline enrollment). Patch default-authentication-identification: set webauthn_stage (Conditional UI autofill, 2025.12+) + passwordless_flow (button fallback). Password stage at order 20 of main flow remains untouched as recovery path."
+    blueprints.goauthentik.io/description: "Create homelab-passwordless-webauthn-validate stage + homelab-authentication-webauthn-passwordless flow + homelab-passkey-setup-flow. Patch default-authentication-identification: set webauthn_stage (Conditional UI autofill, 2025.12+) + passwordless_flow (button fallback)."
 entries:
   # 1. WebAuthn-only validate stage (used by passwordless flow)
   - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
@@ -62,7 +62,7 @@ entries:
       invalid_response_action: retry
       policy_engine_mode: any
 
-  # 5. Passkey enrollment configure_flow (target for inline passkey enrollment)
+  # 5. Flow in which a signed-in user enrols a passkey
   - model: authentik_flows.flow
     state: present
     identifiers:
