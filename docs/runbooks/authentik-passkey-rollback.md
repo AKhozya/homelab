@@ -9,28 +9,48 @@
 - Login broken for akadmin
 - Conditional UI doesn't surface the credential + passwordless button missing
 - Blueprint apply errors blocking other Authentik changes
-- The TOTP/WebAuthn device-ID collision in the UI (upstream #18232, see [Known behaviors](#known-behaviors--gotchas)) blocks device management
 
 ## API endpoint cheatsheet
 
-```bash
-TOKEN=$(kubectl get secret -n authentik authentik -o jsonpath='{.data.AUTHENTIK_BOOTSTRAP_TOKEN}' | base64 -d)
+The server image has no curl. This function runs the request with Python inside the server pod. The API token stays in the pod, which already has it in its environment. The function needs the pod to be running.
 
+```bash
+# Usage: ak_api METHOD PATH [JSON]. It prints the reply. On an HTTP error it prints the status and the body, and fails.
+ak_api() {
+  kubectl exec -n authentik deploy/authentik-server -- python -c '
+import os, sys, urllib.error, urllib.request
+method, path, body = sys.argv[1:4]
+req = urllib.request.Request(
+    "http://localhost:9000/api/v3" + path,
+    data=body.encode() or None,
+    method=method,
+    headers={
+        "Authorization": "Bearer " + os.environ["AUTHENTIK_BOOTSTRAP_TOKEN"],
+        "Content-Type": "application/json",
+    },
+)
+try:
+    print(urllib.request.urlopen(req, timeout=30).read().decode())
+except urllib.error.HTTPError as e:
+    sys.exit(f"HTTP {e.code}: {e.read().decode()}")
+' "$1" "$2" "${3:-}"
+}
+```
+
+Not run, because they need the token:
+
+```bash
 # Blueprint instances (note path: /api/v3/managed/blueprints/, paginated default page_size=20)
-kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/managed/blueprints/?page_size=100"
+ak_api GET "/managed/blueprints/?page_size=100"
 
 # WebAuthn devices (cluster-wide)
-kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/authenticators/admin/webauthn/"
+ak_api GET "/authenticators/admin/webauthn/"
 
 # Identification stage
-kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/stages/identification/?name=default-authentication-identification"
+ak_api GET "/stages/identification/?name=default-authentication-identification"
 
 # MFA validate
-kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/stages/authenticator/validate/?name=default-authentication-mfa-validation"
+ak_api GET "/stages/authenticator/validate/?name=default-authentication-mfa-validation"
 ```
 
 ## Quick rollback (single phase)
@@ -51,20 +71,16 @@ flux reconcile kustomization apps --timeout=120s
 
 1. Use `state: absent` on the entry to fully delete the entity (only safe for entities the blueprint created — e.g. `homelab-*` flows/stages/bindings).
 2. Patch the entity manually via API (see "Manual field reset" below).
-3. Restore from the pre-flight Authentik snapshot (`~/authentik-snapshot-2026-04-19.tgz`).
 
 ## Manual field reset (e.g. unset `webauthn_stage` after Phase 2 revert)
 
-```bash
-TOKEN=$(kubectl get secret -n authentik authentik -o jsonpath='{.data.AUTHENTIK_BOOTSTRAP_TOKEN}' | base64 -d)
-ID_PK=$(kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/stages/identification/?name=default-authentication-identification" \
-  | jq -r '.results[0].pk')
+Define `ak_api` from the [cheatsheet](#api-endpoint-cheatsheet) first. Not run:
 
-kubectl exec -n authentik deploy/authentik-server -- curl -s -X PATCH \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"webauthn_stage": null, "passwordless_flow": null, "user_fields": ["email", "username"], "sources": []}' \
-  "http://localhost:9000/api/v3/stages/identification/$ID_PK/"
+```bash
+ID_PK=$(ak_api GET "/stages/identification/?name=default-authentication-identification" | jq -r '.results[0].pk')
+
+ak_api PATCH "/stages/identification/${ID_PK:?}/" \
+  '{"webauthn_stage": null, "passwordless_flow": null, "user_fields": ["email", "username"], "sources": []}'
 ```
 
 Every PATCH must include `user_fields` and `sources`: the serializer requires at least one of them to be non-empty, even on a partial update.
@@ -73,24 +89,13 @@ Every PATCH must include `user_fields` and `sources`: the serializer requires at
 
 This section reverts phases 0-3. It also removes blueprint `40-remove-password-binding.yaml` (added 2026-06-05, `5a79e178`) and restores the password binding, first. It keeps `50-homepage-forward-auth.yaml` (added 2026-07-25, `21071530`).
 
-Restore the **password** binding first. Blueprint 40 removed the password stage from `default-authentication-flow`. Reverting phase 3 sets the MFA stage back to `not_configured_action: skip`. With both in place, a user without an MFA device signs in with a username alone, on an internet-facing hostname. So before any revert below:
+Restore the **password** binding first. Blueprint 40 deletes the password stage's binding from `default-authentication-flow`. An Authentik upgrade can put the binding back, because it can re-apply Authentik's own default blueprint. So the binding may or may not exist now. Reverting phase 3 sets the MFA stage back to `not_configured_action: skip`. With `skip` and no password binding, a user without an MFA device signs in with a username alone, on an internet-facing hostname. So before any revert below:
 
-1. Remove blueprint 40, so it does not delete the binding again: delete `apps/authentik/blueprints/40-remove-password-binding.yaml` and its line in `apps/authentik/kustomization.yaml`, commit and push, then `flux reconcile kustomization apps --with-source`. A `git revert` of `5a79e178` can conflict, because blueprint 50's line was added next to it later.
-2. Recreate the binding. Reverting the file does not bring it back. These identifiers come from blueprint 40; this snippet has not been run:
-
-   ```bash
-   kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
-   from authentik.flows.models import Flow, FlowStageBinding
-   from authentik.stages.password.models import PasswordStage
-   b, created = FlowStageBinding.objects.get_or_create(
-       target=Flow.objects.get(slug='default-authentication-flow'),
-       stage=PasswordStage.objects.get(name='default-authentication-password'),
-       order=20)
-   print(b.pk, created)
-   "
-   ```
-
-3. Check that a sign-in asks for the password before you revert the phases.
+1. In a worktree, delete `apps/authentik/blueprints/40-remove-password-binding.yaml` and its line in `apps/authentik/kustomization.yaml`, so that blueprint 40 does not delete the binding again. Do not use `git revert`: blueprint 50 later added a neighbouring line, so reverting `5a79e178` can cause a conflict.
+2. Commit, and merge with `agents/skills/_shared/merge-worktree.sh "$(git branch --show-current)"`. If it exits 0 or 3, go on; otherwise stop and read its message.
+3. Run `flux reconcile kustomization apps --with-source`.
+4. Recreate the binding with step 2 of [Lockout recovery](#lockout-recovery-worst-case--cannot-log-in-at-all). Reverting the file does not bring it back.
+5. Check that a sign-in asks for the password before you revert the phases.
 
 The phase commits edited `apps/base/authentik/`, before `b92a8032` moved it to `apps/authentik/`:
 
@@ -125,18 +130,16 @@ If a revert removes a key, or the whole blueprint, the field keeps the value tha
 
 ## Verify post-rollback state
 
-```bash
-TOKEN=$(kubectl get secret -n authentik authentik -o jsonpath='{.data.AUTHENTIK_BOOTSTRAP_TOKEN}' | base64 -d)
+Define `ak_api` from the [cheatsheet](#api-endpoint-cheatsheet) first. Not run:
 
+```bash
 # Identification should be back to defaults
-kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/stages/identification/?name=default-authentication-identification" \
+ak_api GET "/stages/identification/?name=default-authentication-identification" \
   | jq '.results[] | {webauthn_stage, passwordless_flow}'
 # Expected: both null
 
 # MFA validate back to skip
-kubectl exec -n authentik deploy/authentik-server -- curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:9000/api/v3/stages/authenticator/validate/?name=default-authentication-mfa-validation" \
+ak_api GET "/stages/authenticator/validate/?name=default-authentication-mfa-validation" \
   | jq '.results[] | {device_classes, not_configured_action}'
 # Expected: device_classes includes all 6, not_configured_action: skip
 ```
@@ -160,34 +163,143 @@ print(v.device_classes, v.not_configured_action)
 
 ## Lockout recovery (worst case — cannot log in at all)
 
-1. Open a shell in the worker and reset the stages through the Django ORM:
+**Do these steps in order.** Step 3 lets an account without an MFA device skip the MFA check. If the password stage is not in the sign-in flow at that moment, such an account signs in with a username alone, on an internet-facing hostname. So step 2 puts the password back first, and step 5 makes MFA required again. **If you ran step 3, you must finish step 5, even if you cannot sign in.** Until then, an account without an MFA device needs only its password.
+
+**Nothing undoes step 3 for you.** These settings live in the Authentik database, which Flux does not manage. Authentik checks its blueprints when a worker starts and once an hour, but that check applies only a file whose content has changed. Do not merge a change to `apps/authentik/blueprints/` until you complete step 5: such a change has made Authentik re-apply the unchanged files too, and blueprint 40 deletes the password binding.
+
+The commands that change something here have not been run.
+
+1. Try a one-time sign-in link first. It changes no sign-in setting, and it works without a password or an MFA device:
 
    ```bash
-   kubectl exec -n authentik deploy/authentik-worker -it -- ak shell
+   kubectl exec -n authentik deploy/authentik-worker -- ak create_recovery_key 10 akadmin
    ```
 
-   ```python
+   The command prints a path. Open `https://authentik.h0melab.work<path>` within 10 minutes. Anyone who has the link can sign in as akadmin until it is used or expires, so do not share it. If you are in, register a new passkey in the user settings and stop here.
+
+2. Put the password stage back into the sign-in flow. If it is there already, this changes nothing:
+
+   ```bash
+   kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
+   from authentik.flows.models import Flow, FlowStageBinding
+   from authentik.stages.password.models import PasswordStage
+   b, created = FlowStageBinding.objects.get_or_create(
+       target=Flow.objects.get(slug='default-authentication-flow'),
+       stage=PasswordStage.objects.get(name='default-authentication-password'),
+       order=20)
+   print('password binding:', b.pk, 'created:', created)
+   "
+   ```
+
+   Go on only if it prints a `password binding:` line. If you do not know the akadmin password, set a new one: `kubectl exec -it -n authentik deploy/authentik-worker -- ak changepassword akadmin`.
+
+3. Reset the stages. The `assert` stops the script before any change if the password binding is missing. The script makes all its changes or none:
+
+   ```bash
+   kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
+   from django.db import transaction
+   from authentik.flows.models import FlowStageBinding
    from authentik.stages.identification.models import IdentificationStage
    from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
-   s = IdentificationStage.objects.get(name="default-authentication-identification")
-   s.webauthn_stage = None
-   s.passwordless_flow = None
-   s.save()
-   v = AuthenticatorValidateStage.objects.get(name="default-authentication-mfa-validation")
-   v.not_configured_action = "skip"
-   v.device_classes = ["static", "totp", "webauthn", "duo", "sms", "email"]
-   v.configuration_stages.clear()
-   v.save()
+   assert FlowStageBinding.objects.filter(
+       target__slug='default-authentication-flow',
+       stage__name='default-authentication-password').exists(), 'no password binding: do step 2 first'
+   with transaction.atomic():
+       s = IdentificationStage.objects.get(name='default-authentication-identification')
+       s.webauthn_stage = None
+       s.passwordless_flow = None
+       s.save()
+       v = AuthenticatorValidateStage.objects.get(name='default-authentication-mfa-validation')
+       v.not_configured_action = 'skip'
+       v.device_classes = ['static', 'totp', 'webauthn', 'duo', 'sms', 'email']
+       v.configuration_stages.clear()
+       v.save()
+   print('stages reset')
+   "
    ```
 
-2. If irrecoverable, restore the pre-flight snapshot:
+   | If | Then |
+   |---|---|
+   | it prints `stages reset` | restart the server pods, because they can still serve the old settings: `agents/skills/_shared/restart-workload.sh authentik app=authentik,component=server 300`. Then go to step 4 |
+   | it prints anything else, or the connection drops | MFA may already be off, even after an error: the database can save the change before the message reaches you. Run the script again; a second run gives the same result. If you give up instead, do step 5 |
+
+4. Sign in with the username and the password. If the account has an MFA device, Authentik still asks for it: `skip` applies only to an account without one. For akadmin, use the TOTP code if the passkey does not work.
+
+5. **Straight after you sign in, or if you give up**, put the enforced settings back. Blueprint 30 sets `not_configured_action` to `configure` again:
 
    ```bash
-   tar xzf ~/authentik-snapshot-2026-04-19.tgz -C /tmp
-   # Manually re-apply pre-change state via API PATCH calls using the snapshot JSON
+   kubectl exec -n authentik deploy/authentik-worker -- ak apply_blueprint custom/30-enforce.yaml
    ```
 
-3. Last resort: restore the `authentik` database from the nightly `pg_dump` with the [DR runbook's PostgreSQL steps](../disaster-recovery/README.md#postgresql). Restore only `authentik.dump`, not every dump in the archive. Changes since that night's 03:00 dump are lost. There is no point-in-time recovery: the cluster keeps logical dumps only, by design ([BACKUP_STRATEGY.md](../BACKUP_STRATEGY.md)).
+   The command can exit 0 without applying the file, so read the values back:
+
+   ```bash
+   kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
+   from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
+   v = AuthenticatorValidateStage.objects.get(name='default-authentication-mfa-validation')
+   print(v.not_configured_action, v.device_classes, [x.name for x in v.configuration_stages.all()])
+   "
+   # Expected: configure ['webauthn', 'totp'] ['default-authenticator-webauthn-setup']
+   ```
+
+   If the values differ, write them without the blueprint, then read them back again with the command above:
+
+   ```bash
+   kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
+   from django.db import transaction
+   from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
+   from authentik.stages.authenticator_webauthn.models import AuthenticatorWebAuthnStage
+   with transaction.atomic():
+       v = AuthenticatorValidateStage.objects.get(name='default-authentication-mfa-validation')
+       v.not_configured_action = 'configure'
+       v.device_classes = ['webauthn', 'totp']
+       v.save()
+       v.configuration_stages.set([AuthenticatorWebAuthnStage.objects.get(name='default-authenticator-webauthn-setup')])
+   print('enforcement restored')
+   "
+   ```
+
+   If the values match, restart the server pods, because they can still serve the old ones ([Cache caveat](#cache-caveat)):
+
+   ```bash
+   agents/skills/_shared/restart-workload.sh authentik app=authentik,component=server 300
+   ```
+
+   If passkeys work again, bring back the passkey prompt and the button, then read both values back:
+
+   ```bash
+   kubectl exec -n authentik deploy/authentik-worker -- ak apply_blueprint custom/20-passkey-first.yaml
+   kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
+   from authentik.stages.identification.models import IdentificationStage
+   s = IdentificationStage.objects.get(name='default-authentication-identification')
+   print(s.webauthn_stage, '|', s.passwordless_flow)
+   "
+   # Expected: Stage homelab-passwordless-webauthn-validate | Flow Passwordless Authentication (homelab-authentication-webauthn-passwordless)
+   ```
+
+   If the values match, restart the server pods again with the command above. If they do not, read the worker's log for the blueprint error, then check that you can sign in with the password and MFA. The password binding can stay.
+
+6. Last resort: restore the `authentik` database from the nightly `pg_dump`. Changes since that night's 03:00 dump are lost. There is no point-in-time recovery: the cluster keeps logical dumps only, by design ([BACKUP_STRATEGY.md](../BACKUP_STRATEGY.md)).
+
+   First stop Authentik, because a write during the restore can leave the database half old and half new. Flux must be suspended, or it starts the pods again within a minute. While it is suspended, no change to any app is applied:
+
+   ```bash
+   flux suspend kustomization apps &&
+     kubectl scale deployment -n authentik authentik-server authentik-worker --replicas=0 &&
+     kubectl wait --for=delete pod -n authentik -l app=authentik --timeout=180s &&
+     echo "AUTHENTIK STOPPED"
+   ```
+
+   If it does not print `AUTHENTIK STOPPED`, do not start the restore. Fix the cause and run the block again.
+
+   Then follow the [DR runbook's PostgreSQL steps](../disaster-recovery/README.md#postgresql). **Those steps restore every database in the archive, and that would discard the newer data of the other apps.** So in the workstation block, replace the line `for DUMP in "/tmp/$TS"/*.dump; do` with `for DUMP in "/tmp/$TS/authentik.dump"; do`.
+
+   If the restore prints `RESTORE FAILED`, keep Authentik stopped, fix the cause and run the restore again. If it succeeds, start everything:
+
+   ```bash
+   kubectl scale deployment -n authentik authentik-server authentik-worker --replicas=2 &&
+     flux resume kustomization apps
+   ```
 
 ## Blueprint discovery troubleshooting
 
@@ -210,11 +322,10 @@ agents/skills/_shared/restart-workload.sh authentik app=authentik,component=work
 
 ## Related issues
 
-- Authentik upstream issues monitored: #18232, #19580, #20934, #21418
+- Authentik upstream issues monitored: #19580, #20934, #21418
 - Issue #20700 (client hints, 2026.5) — additive, not a rollback trigger
 
 ## Known behaviors / gotchas
 
 - **WebAuthn devices API returns `rp_id: null` at registration**: the field is display-only and fills in after the first sign-in with that passkey. The credential works either way, so `rp_id: null` on a new enrolment does not mean it is broken.
 - **`/api/v3/managed/blueprints/` is paginated**: default 20/page. Use `?page_size=100` to list all 25+ on a typical install (20 defaults + 5 custom).
-- **TOTP/WebAuthn pk collision in UI** (#18232): deleting via UI checkboxes can target the wrong device class. Always delete WebAuthn devices via API by UUID / integer pk.

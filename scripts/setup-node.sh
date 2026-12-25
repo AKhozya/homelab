@@ -79,10 +79,9 @@ if [ "$NODE_TYPE" = "control-plane" ]; then
     pacman -S --noconfirm --needed ansible jq rsync logrotate python-kubernetes
 fi
 
-# AUR firmware (mkinitcpio warning suppressors). Kept in bash, not ansible, for two reasons.
-# The kewlfft.aur module needs a per-user makepkg.conf on the node-maintenance user
-# to guarantee a writable BUILDDIR that overrides any system /etc/makepkg.conf.d/ entry.
-# These packages install once and never update, so drift-heal gains nothing.
+# AUR firmware (mkinitcpio warning suppressors). This needs yay or paru, and no setup step
+# installs either one on a physical node, so a fresh node skips it. After the install, the
+# maintenance runs update the packages (yay_cmd and yay_aur_cmd in ansible group_vars/all.yml).
 echo "Installing AUR firmware..."
 # kernel-modules-hook does not belong here: it lives in `extra`, not the AUR.
 # ansible's pacman_packages_base installs it on every node-config run.
@@ -96,9 +95,10 @@ fi
 if [ -n "$AUR_HELPER" ]; then
     SUDO_USER=${SUDO_USER:-$(who | head -1 | awk '{print $1}')}
     if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
-        # Per-user makepkg.conf override: guarantees writable BUILDDIR/SRCDEST/
-        # PKGDEST so AUR builds work as a regular user even if a system-wide
-        # /etc/makepkg.conf.d/ entry points them at root-owned dirs.
+        # makepkg.conf for the operator who runs this script: guarantees writable
+        # BUILDDIR/SRCDEST/PKGDEST so AUR builds work as a regular user even if a
+        # system-wide /etc/makepkg.conf.d/ entry points them at root-owned dirs.
+        # roles/base_config writes the one for the node-maintenance user.
         USER_HOME=$(eval echo "~$SUDO_USER")
         USER_MAKEPKG="$USER_HOME/.makepkg.conf"
         if [ ! -f "$USER_MAKEPKG" ]; then
@@ -211,8 +211,8 @@ echo "       Setup Complete"
 echo "=============================================="
 echo ""
 echo "Bootstrap applied:"
-echo "  - AUR firmware: aic94xx/ast/wd719x/upd72020x (mkinitcpio warning suppressors)"
-echo "  - User makepkg.conf: writable BUILDDIR/SRCDEST/PKGDEST override for AUR builds"
+echo "  - AUR firmware (aic94xx/ast/wd719x/upd72020x, silences mkinitcpio warnings):"
+echo "    see the messages above. The script skips it without yay or paru"
 if [ "$NODE_TYPE" = "control-plane" ]; then
     echo "  - Ansible stack: ansible, jq, rsync, logrotate, python-kubernetes"
 fi
@@ -242,6 +242,12 @@ else
     echo "     /tmp/install-worker-ready.sh (install-worker.sh with the CP's public key) and"
     echo "     prints the scp + ssh commands that run it on each worker. Do not run"
     echo "     install-worker.sh from the repo: its key placeholder makes it exit."
-    echo "  2. Reboot (or restart k3s-agent) after first CP ansible run picks up new config"
+    if [ "$HOSTNAME" = "immich-vm" ]; then
+        echo "  2. NEVER reboot this guest from inside it: that wedges the GPU. After the first CP"
+        echo "     ansible run, shut it down and start it from the NAS host. The immich-vm section"
+        echo "     of docs/setup/K3S_SETUP.md has the commands."
+    else
+        echo "  2. Reboot (or restart k3s-agent) after first CP ansible run picks up new config"
+    fi
 fi
 echo ""

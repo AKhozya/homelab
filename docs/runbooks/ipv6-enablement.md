@@ -178,7 +178,7 @@ Passed on 2026-11-15 after PR #1516. If Blocky has restarted and the CP's new Al
 Ran on 2026-11-15 with `device reapply`, which applies the change without taking the link down. A watcher saw no drop for the NAS or immich-vm.
 - [x] `sudo nmcli connection modify "Wired connection 2" ipv6.method link-local && sudo nmcli device reapply enp90s0`.
 - [x] Check: `ip -6 -br addr show dev enp90s0 scope global` is empty.
-- Revert: `sudo nmcli connection modify "Wired connection 2" ipv6.method auto && sudo nmcli device reapply enp90s0`.
+- Revert: in the ZettOS web UI, open Network and turn IPv6 back on for LAN2. Do not change `Wired connection 2`: ZettOS now saves the setting in the connection `LAN2-enp90s0`, and NetworkManager activates that one at boot. If you turn IPv6 on, the `NASIPv6On` alert fires.
 
 ### Task 6: The IPv6-on window (operator and agent)
 | Step | Who | Action | Pass | If it fails |
