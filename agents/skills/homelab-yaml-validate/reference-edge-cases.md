@@ -4,7 +4,7 @@ Read this when a validation step gives a result you do not expect, or when you n
 
 ## Immutable-field false positive
 
-**Immutable-field false-positive — handled by `validate.sh`.** Editing a live `Job`'s `spec.template` (any immutable field) makes `--dry-run=server` fail with `field is immutable` (it attempts an UPDATE), even though the manifest is valid and Flux delete+recreates it via `kustomize.toolkit.fluxcd.io/force: enabled`. `validate.sh` auto-detects `field is immutable` + the `force` annotation and reports PASS. CI (offline kubeconform, no cluster) never hits it. (W8 2026-05-25, uptime-kuma-setup Job.)
+**Immutable-field false-positive — handled by `validate.sh`.** Editing a live `Job`'s `spec.template` (any immutable field) makes `--dry-run=server` fail with `field is immutable` (it attempts an UPDATE), even though the manifest is valid and Flux delete+recreates it via `kustomize.toolkit.fluxcd.io/force: enabled`. `validate.sh` reports PASS if every error line is `field is immutable` and each object that the error names has the `force` annotation with the value `enabled`. CI (offline kubeconform, no cluster) never hits it. (W8 2026-05-25, uptime-kuma-setup Job.)
 
 ## Init container guard — background
 
@@ -16,7 +16,7 @@ For multi-init deployments (home-assistant: `config-setup` + `hacs-install`), th
 
 Major-only (`:8`) or major.minor (`:1.0`, `:1.24`) tags float silently — the gap that hid `seleniumbase-scrapper:v1.0` + `claude-telegram-bot:1.24` (F-23, closed 2026-05-29). The `image-pin` job in `validate.yaml` runs it too, and `ci-ok`, which covers it, is a required check on every PR (AGENTS.md).
 
-PASS = `major.minor.patch[-variant]` or `@sha256:` digest. HelmRelease docs skipped (chart-version pinning), SOPS skipped, yq `---` doc-separators filtered. Allowlist (accept 2-component) for native-2-component upstreams: postgres/postgresql (`18.4`). seleniumbase-scrapper left the allowlist on 2026-10-02, when upstream published `v1.0.1`. To add an upstream that legitimately lacks 3-component tags, extend `twocomp_ok_re` in the script.
+PASS = `major.minor.patch[-variant]` or `@sha256:` digest. The script checks image tags in HelmRelease `spec.values` too. The script cannot see a chart-default image (no tag in values): the pinned chart version pins it. SOPS skipped, yq `---` doc-separators filtered. Allowlist (accept 2-component) for native-2-component upstreams: postgres/postgresql (`18.4`). seleniumbase-scrapper left the allowlist on 2026-10-02, when upstream published `v1.0.1`. To add an upstream that legitimately lacks 3-component tags, extend `twocomp_ok_re` in the script.
 
 ## Helm chart render — incident and fatal conditions
 
@@ -40,7 +40,7 @@ A skipped chart must never read as a passing one, so the script exits 1 on each 
 
 | Engine | How the user exists |
 |---|---|
-| Postgres | Secret with the annotation `cnpg.io/cluster: main-postgres` and the label `cnpg.io/reload: "true"`, role in `managed.roles` |
+| Postgres | Secret with the label `cnpg.io/reload: "true"`, role in `managed.roles` |
 | MySQL | No Percona `User` CR exists. Create the user by hand with SQL (`CREATE USER` + `GRANT`) through `db-operations/scripts/mysql-exec.sh <db> -`, with the SQL on stdin so the password stays out of argv. Add its `CREATE USER` line, with a placeholder password, to `docs/disaster-recovery/mysql-create-dbs.sql`. |
 
 ## Server-side apply conflict

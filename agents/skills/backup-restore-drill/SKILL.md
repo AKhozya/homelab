@@ -6,7 +6,7 @@ user-invocable: false
 
 # Backup restore drill
 
-Authoritative mechanics: `docs/BACKUP_STRATEGY.md` (per-engine restore commands) + `docs/disaster-recovery/README.md` (full DR runbook, secret decrypt, restore ordering). This skill = drill orchestration + safety rails + evidence; do NOT restate the runbook.
+Authoritative mechanics: `docs/disaster-recovery/README.md` (every restore command, secret decrypt, restore ordering) + `docs/BACKUP_STRATEGY.md` (backup schedule, checklist). This skill = drill orchestration + safety rails + evidence; do NOT restate the runbook.
 
 ## Hard rails
 

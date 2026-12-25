@@ -18,7 +18,7 @@ set -euo pipefail
 Relax only with explicit local override:
 - `kubectl get x || true` — expected failure, ignore
 - `set +e; ...; set -e` — bounded section needing failure passthrough
-- `set -u` only — if script intentionally relies on unset-var defaults (rare)
+- `${VAR:-default}` — a variable that may be unset; no need to turn `set -u` off
 
 ## Anti-patterns (catch in review)
 
@@ -31,7 +31,7 @@ Relax only with explicit local override:
 | `cd dir && cmd` | breaks safe-bash allow patterns; hangs | `git -C dir cmd` or pass `--cwd`/`-C` |
 | `/tmp/$$` | predictable, race condition | `mktemp` |
 | a temp file or folder with no cleanup trap | it stays on disk after an error or a Ctrl-C, and it can hold a secret | `tmp=$(mktemp -d)`, then on the next line `trap 'rm -rf "$tmp"' EXIT`. In bash, the EXIT trap also runs when SIGINT or SIGTERM ends the script. Do not add `INT TERM` to that trap: the script can then carry on after the signal |
-| `wget X` no fallback | silent fail | `wget -qO- X \|\| { echo fail >&2; exit 1; }` |
+| `wget -q X` no fallback | the script stops with no message | `wget -qO- X \|\| { echo fail >&2; exit 1; }` |
 | `if [ $? -eq 0 ]` | brittle | `if cmd; then` directly |
 | `for f in $(ls)` | breaks on spaces/newlines | `for f in *.sh` or `find -print0 \| while IFS= read -r -d ''` |
 | `read line < file` no `-r` | mangles backslashes | `read -r line` always |

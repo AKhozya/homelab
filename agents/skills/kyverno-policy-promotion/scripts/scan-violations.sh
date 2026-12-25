@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scan-violations.sh — read-only PolicyReport aggregator
+# scan-violations.sh — PolicyReport aggregator. Read-only, except for --force-regen
 #
 # Usage:
 #   scan-violations.sh                    # cluster-wide scan, human table
@@ -9,11 +9,11 @@
 #   scan-violations.sh --policy <name> --json
 #
 # Exit codes:
-#   4 = --force-regen could not restart the reports controller AFTER deleting every report.
-#       Reports are invalidated; the run is NOT a scan result.
+#   4 = --force-regen could not delete the reports, or could not restart the reports
+#       controller after it deleted them. The run is NOT a scan result.
 #   0 = clean (no PolicyReport fails, reports present)
 #   1 = violations present (listed on stdout)
-#   2 = usage / dependency error
+#   2 = usage / dependency error, or the reports could not be read
 #   3 = false-clean suspected (0 fail AND 0 pass → reports absent/incomplete;
 #       re-run with --force-regen), or --force-regen timed out before the
 #       report set stopped growing
@@ -120,8 +120,12 @@ pass_count() { result_count "$1" "$2" pass; }
 
 if [[ "$FORCE_REGEN" -eq 1 ]]; then
   echo "[regen] deleting all PolicyReports (Kyverno-generated, not git-managed)…" >&2
-  kubectl delete policyreport -A --all >/dev/null 2>&1 || true
-  kubectl delete clusterpolicyreport --all >/dev/null 2>&1 || true
+  # If old reports stay, they cover every pod and their count is stable, so the poll below would
+  # accept them as the new set.
+  if ! kubectl delete policyreport -A --all >/dev/null || ! kubectl delete clusterpolicyreport --all >/dev/null; then
+    echo "[regen] FATAL: could not delete every report. Do NOT treat this run as a scan result." >&2
+    exit 4
+  fi
   echo "[regen] restarting ${REGEN_DEPLOY}..." >&2
   # NOT `rollout restart`: the bot lost workload `patch` on 2026-08-06. If the restart fails,
   # stop: regeneration is incomplete, and reports may be absent or stale.
@@ -134,7 +138,10 @@ if [[ "$FORCE_REGEN" -eq 1 ]]; then
   echo "[regen] polling until the report set stops growing (timeout ${REGEN_TIMEOUT}s)…" >&2
   elapsed=0 last=-1 same=0 missing=-1
   while :; do
-    probe="$(kubectl get policyreport -A -o json 2>/dev/null || echo '{"items":[]}')"
+    if ! probe="$(kubectl get policyreport -A -o json)"; then
+      echo "[regen] FATAL: could not read the reports while they were being rebuilt. Read them again without --force-regen once the API answers." >&2
+      exit 2
+    fi
     # All results, not the --policy subset: the filtered count can stay unchanged while the
     # controller writes reports for other resources.
     n="$(result_count "$probe" "")"
@@ -161,7 +168,10 @@ if [[ "$FORCE_REGEN" -eq 1 ]]; then
 fi
 
 # If no reports exist, the freshness guard below exits 3; an empty set never reads as clean.
-RAW="$(kubectl get policyreport -A -o json 2>/dev/null || echo '{"items":[]}')"
+if ! RAW="$(kubectl get policyreport -A -o json)"; then
+  echo "error: could not read the policy reports. This says nothing about violations; do not use --force-regen for it." >&2
+  exit 2
+fi
 
 # Build flat list of fail rows: {ns, scope_kind, scope_name, policy, rule, message}
 FAILS="$(printf '%s' "$RAW" | jq -c '

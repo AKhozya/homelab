@@ -20,7 +20,8 @@
 #
 # Exit: 0 GREEN | 5 PENDING (run not finished) | 10 CONTENT-RED (block, fix manifest)
 #       11 INFRA-RED (nothing merges; on main, re-run) | 12 CANCELLED (sha never validated —
-#       re-run; NOT infra-red) | 2 misuse | 3 gh/jq missing
+#       re-run; NOT infra-red) | 2 misuse | 3 no verdict (gh or jq missing,
+#       a gh call failed, or no run or job found)
 
 set -euo pipefail
 
@@ -42,18 +43,23 @@ command -v jq >/dev/null || {
   exit 2
 }
 
-runs="$(gh run list --workflow="$WORKFLOW" --branch "$branch" --limit "$depth" \
-  --json databaseId,headSha,conclusion,status 2>/dev/null)"
+# wait-for-ci.sh looks for its sha in the last 15 runs, so read at least as many here.
+if ! listed="$(gh run list --workflow="$WORKFLOW" --branch "$branch" --limit "$((depth > 15 ? depth : 15))" \
+  --json databaseId,headSha,conclusion,status)"; then
+  echo "UNKNOWN: gh could not list the runs. Nothing is classified; try again" >&2
+  exit 3
+fi
+runs="$(jq --argjson n "$depth" '.[:$n]' <<<"$listed")"
 [[ "$(jq 'length' <<<"$runs")" -gt 0 ]] || {
-  echo "no $WORKFLOW runs on $branch" >&2
+  echo "UNKNOWN: no $WORKFLOW runs on $branch" >&2
   exit 3
 }
 
 # Target run: matching sha if given, else most recent.
 if [[ -n "$want_sha" ]]; then
-  target="$(jq --arg s "$want_sha" 'map(select(.headSha|startswith($s)))[0] // empty' <<<"$runs")"
+  target="$(jq --arg s "$want_sha" 'map(select(.headSha|startswith($s)))[0] // empty' <<<"$listed")"
   [[ -n "$target" ]] || {
-    echo "no run for sha $want_sha on $branch" >&2
+    echo "UNKNOWN: no run for sha $want_sha on $branch" >&2
     exit 3
   }
 else
@@ -82,8 +88,17 @@ if [[ "$conclusion" == "cancelled" ]]; then
   exit 12
 fi
 
-jobs="$(gh run view "$id" --json jobs --jq '.jobs' 2>/dev/null || echo '[]')"
+# Without the job list, the rules below would call a runner fault CONTENT-RED, and the answer to
+# that is to revert the merge.
+if ! jobs="$(gh run view "$id" --json jobs --jq '.jobs')" || [[ -z "$jobs" ]]; then
+  verdict "UNKNOWN: gh could not read the jobs. Nothing is classified; try again" >&2
+  exit 3
+fi
 total="$(jq 'length' <<<"$jobs")"
+if [[ "$total" -eq 0 ]]; then
+  verdict "UNKNOWN: GitHub lists no jobs for this run. Read it on GitHub" >&2
+  exit 3
+fi
 failed="$(jq '[.[]|select(.conclusion=="failure")]|length' <<<"$jobs")"
 # Fail-to-start: run is red yet NO job executed a single step (billing block / runner
 # outage). Conclusion-agnostic on purpose: GitHub leaves some fail-to-start jobs with a

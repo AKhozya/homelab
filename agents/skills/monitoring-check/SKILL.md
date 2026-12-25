@@ -30,14 +30,21 @@ bash ~/.agents/skills/_shared/vmalert-state.sh            # --quiet for problems
 **Test the EXACT expr live before commit (audit script only checks metric/job existence, not that the expr FIRES right):** query it via `/api/v1/query` — healthy state → empty (no false-fire); prove the firing direction by running the `==0`/threshold against a sibling counter that is currently 0 (e.g. `controller_runtime_reconcile_errors_total{...}==0` returns `0`, so the filter matches when value is 0); confirm absent-series → empty (no double-fire with a broader `up==0` alert like ScrapeTargetDown). 2026-06-15 `072eeaac` `VMOperatorReconcileStalled` (operator up but reconcile loop stalled) shipped this way — see memory `gotcha_vmalert_flux_metrics`.
 
 Never put a raw threshold on a cumulative counter or gauge (`_total`, redis `slowlog_length`): once tripped it fires for ever. Alert on `increase(m[24h])` or `delta` instead.
-If you query vmalert or VMSingle by hand, read `reference-cases.md` § "Traps that the alert scripts handle" first (control characters, `ALERTS{}` lag, cumulative counters).
+If you query vmalert or VMSingle by hand, read `reference-cases.md` § "Traps that the alert scripts handle" first (`echo` into `jq`, `ALERTS{}` lag, cumulative counters).
 
 ## VictoriaMetrics Health
 ```bash
 bash ~/.agents/skills/monitoring-check/scripts/check-vm.sh   # memory + series + targets
 ```
-`check-vm.sh` and `check-loki.sh` use `kubectl port-forward`, which the claude-telegram bot's RBAC
-does not grant. From the bot, query vmsingle through the API service proxy instead (homelab
+These scripts use `kubectl port-forward`, which the claude-telegram bot's RBAC does not grant:
+
+| Folder | Scripts |
+|---|---|
+| `scripts/` here | `check-vm.sh`, `check-loki.sh` |
+| `_shared/` | `vmalert-state.sh`, `vmagent-queue-check.sh`, `alert-cascade-check.sh`, `vmrules-metric-audit.sh` |
+
+From the bot, query vmsingle
+and vmalert through the API service proxy instead (homelab
 `docs/subsystems/monitoring.md`, "Reads from the claude-telegram pod").
 
 ## Alert won't clear — triage decision tree
@@ -132,16 +139,15 @@ The claude-telegram bot reads three services through the API server's service pr
 | VMAlert | `vmalert-vmalert:8080` |
 | Alertmanager | `kube-prometheus-stack-alertmanager:9093` |
 
-Any other service or port returns 403 for the bot. The operator's `kubectl exec ... wget` probes: use `127.0.0.1`, NOT `localhost`.
+Any other service or port returns 403 for the bot. For the operator, the proxy returns 502 for VMAgent, Grafana and Loki, so those need a port-forward. Do not `kubectl exec` into a pod to probe it: the Grafana, Alertmanager and Loki images have no `wget`.
 
-| Service | Endpoint |
-|---------|----------|
-| VMSingle | `http://127.0.0.1:8429/health` |
-| VMAgent | `http://127.0.0.1:8429/health` |
-| VMAlert | `http://127.0.0.1:8080/health` |
-| Alertmanager | `http://127.0.0.1:9093/-/healthy` |
-| Grafana | `http://127.0.0.1:3000/api/health` |
-| Loki | `http://127.0.0.1:3100/ready` |
+| Service | Health check | Healthy reply |
+|---------|----------|---|
+| VMSingle, VMAlert | the service proxy, `<path>` = `health` | `OK` |
+| Alertmanager | the service proxy, `<path>` = `-/healthy` | `OK` |
+| VMAgent | `kubectl port-forward -n monitoring svc/vmagent-vmagent 18430:8429`, then `curl http://127.0.0.1:18430/health` in another shell | `OK` |
+| Grafana | `kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 13000:80`, then `curl http://127.0.0.1:13000/api/health` in another shell | `"database": "ok"` |
+| Loki | `check-loki.sh` | `ready` |
 
 Before you judge a VMSingle memory, series, alert, Popeye or Kyverno number, read `reference-cases.md` § "Baselines".
 For Popeye, compare the trend between runs, not the absolute score.

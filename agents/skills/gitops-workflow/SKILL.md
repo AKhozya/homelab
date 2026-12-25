@@ -92,7 +92,7 @@ Review is **pre-commit**, not pre-push. The homelab `AGENTS.md` "Pre-commit revi
 
 | Constraint | Value |
 |---|---|
-| reviewer reach | STATIC, git-only |
+| reviewer reach | static: it reads the diff and the repo's files |
 | verdict | one message, no loop |
 | findings | process via `receiving-code-review` |
 | re-review | delta-scoped |
@@ -106,7 +106,7 @@ Reviewers MUST check the diff against `.claude/review-invariants.md` — semanti
 
 **If the change is docs, markdown or assets only, skip the 3c watch and `fr`.** The required checks still run on the PR, so the merge waits for them. If you need why, read reference-edge-cases.md § "Why a docs-only change skips the 3c watch and `fr`". If the diff is non-trivial, complete 3b before you commit, docs-only changes included (homelab `AGENTS.md`). Mixed md+yaml change → watch CI normally.
 
-If you read a CI result or change `validate.yaml`, read reference-edge-cases.md § "validate.yaml jobs" for its jobs, legs and run time.
+If you read a CI result or change `validate.yaml`, read reference-edge-cases.md § "validate.yaml jobs" for its jobs and legs.
 
 **If CI is red, do not run `fr`.** Withholding `fr` delays reconciliation until Flux polls. It does not prevent deployment.
 If you need the poll intervals behind this, read reference-edge-cases.md § "Why withholding `fr` is not a gate".
@@ -132,7 +132,7 @@ Then read reference-edge-cases.md § "Actions billing block".
 
 ### 4. Flux Reconciliation
 
-**Full-stack** (preferred): `fr`, a script in `~/.local/bin` on the Mac, and on each of cp, w1 and w2 if that node has moved to bash. immich-vm and the bot pod do not have it. It refreshes the helm repos together, then reconciles the git source, then seven Kustomizations, `coredns` included. It runs the Kustomizations one at a time, in a fixed order that respects every declared dependency.
+**Full-stack** (preferred): `fr`, a script in `~/.local/bin` on the Mac, and on cp, w1 and w2. immich-vm and the bot pod do not have it. It refreshes the helm repos together, then reconciles the git source, then seven Kustomizations, `coredns` included. It runs the Kustomizations one at a time, in a fixed order that respects every declared dependency.
 
 If a Kustomization reconciles out of the order you expect, read reference-edge-cases.md § "`fr` serial order vs the dependency graph".
 

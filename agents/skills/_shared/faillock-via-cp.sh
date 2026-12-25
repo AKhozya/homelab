@@ -4,8 +4,8 @@
 # NOPASSWD sudo on workers.
 #
 # Usage: faillock-via-cp.sh <node> [<user>]
-#   <node> = worker-node | worker-node-2
-#   <user> = akhozya (default) | z3us
+#   <node> = worker-node | worker-node-2 | immich-vm
+#   <user> = akhozya | z3us (default: the node's admin, z3us on worker-node-2)
 #
 # Requires: user enters CP sudo password ONCE (akhozya@CP — separate faillock
 # from worker, unaffected by worker lock).
@@ -19,21 +19,23 @@
 set -euo pipefail
 
 NODE="${1:-}"
-USER_="${2:-akhozya}"
 if [ -z "$NODE" ]; then
   cat >&2 <<EOF
-usage: $0 <worker-node|worker-node-2> [<user>]
+usage: $0 <worker-node|worker-node-2|immich-vm> [<user>]
 EOF
   exit 2
 fi
 
 case "$NODE" in
-worker-node | worker-node-2) ;;
+worker-node | immich-vm) ADMIN=akhozya ;;
+worker-node-2) ADMIN=z3us ;;
 *)
-  echo "unsupported node: $NODE (use worker-node or worker-node-2)" >&2
+  echo "unsupported node: $NODE (use worker-node, worker-node-2 or immich-vm)" >&2
   exit 2
   ;;
 esac
+
+USER_="${2:-$ADMIN}"
 
 # Whitelist the user like the node: $USER_ is interpolated into the remote ansible -a
 # argument — reject anything but the two real accounts.

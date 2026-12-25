@@ -21,11 +21,17 @@ DNS egress lives in ONE place: `apps/components/allow-dns-egress/` (egress-only 
 components:
   - ../components/allow-dns-egress
 ```
-Then OMIT the per-app DNS egress block (re-adding it = duplication, the thing R5 removed). Every standard app uses this. **Exceptions, NOT wired** (keep their own DNS, don't touch): `blocky` (kube-dns podSelector + DoT 853 + public resolvers) and `obsidian` (ns-wide `podSelector:{}` NP that also feeds its `couchdb-init` Job's DNS). `rustdesk` is not wired either: its two policies deny all egress.
+Then OMIT the per-app DNS egress block (re-adding it = duplication, the thing R5 removed). Every standard app uses this. **Exceptions** (they do not use the component; leave them so):
+
+| App | Its own DNS egress |
+|---|---|
+| `blocky` | kube-dns podSelector, DNS-over-HTTPS on 443, and plain 53 to look up the resolvers |
+| `obsidian` | an NP for the whole namespace (`podSelector:{}`), which its `couchdb-init` Job also uses |
+| `rustdesk` | none: its two policies deny all egress |
 
 Two traps when reasoning about it:
 - **An egress NP isolates Job pods.** Any NP with `policyTypes:[Egress]` selecting a pod flips it unrestricted→deny-except-listed. The component EXCLUDES Jobs via `podSelector.matchExpressions:[{key: batch.kubernetes.io/job-name, operator: DoesNotExist}]` (canonical label on K3s ≥1.27) so egress-naked provisioning Jobs aren't clamped DNS-only and broken on next run. A `podSelector:{}` egress NP without this exclusion silently breaks Jobs.
-- **A nsless component NP only lands where SOME `namespace:` transformer exists.** The component NP has no `metadata.namespace`; it inherits from a base or overlay `namespace:`. An app with no transformer anywhere (was: authentik, uptime-kuma) lands the NP in `default` — add `namespace:` to its overlay. But do NOT add it where the base already sets it (double-declare = build break).
+- **The component NP has no `metadata.namespace`.** The app's `kustomization.yaml` must set `namespace:`, or the NP lands in `default`.
 - An app whose egress was DNS-only ends at `egress: []` (keep `policyTypes:[Ingress, Egress]`; DNS from the baseline). e.g. homehub, meilisearch.
 
 ## Hardening a provisioning Job that NEEDS egress (R5-followup, 2026-05-29)

@@ -6,7 +6,8 @@
 #   --count   "total=N running=R unhealthy=U stale=S"
 #   --json    unhealthy pods [{namespace, name, phase, ready, reason}]
 #   (default) unhealthy pods table
-# Fetch failure prints "unavailable" / "(fetch failed)" — never rendered as clean.
+# Fetch failure never renders as clean: --count prints "?" for each number, --json prints
+# "unavailable", the table prints "(fetch failed)". The exit code stays 0.
 
 set -euo pipefail
 fmt="${1:-text}"
@@ -31,7 +32,7 @@ case "$fmt" in
     | "total=\(length)"
       + " running=\(map(select(.status.phase == "Running" and is_ready)) | length)"
       + " unhealthy=\(map(select(is_unhealthy)) | length)"
-      + " stale=\(map(select(is_stale)) | length)"' || echo "unavailable"
+      + " stale=\(map(select(is_stale)) | length)"' || echo "total=? running=? unhealthy=? stale=?"
   ;;
 --json)
   kubectl get pods -A -o json 2>/dev/null | jq "$DEFS"'

@@ -11,27 +11,20 @@ Chart exposes `priorityClassName` (top-level or per-component) and renders into 
 
 ## When postRenderers JSON6902 is required (chart has no hook)
 
-Verified upstream at the versions named — these omitted any `priorityClassName` value then. Since `88fe2598` (2026-09-28), chart values set it for cert-manager, victoria-metrics-operator and alloy. Check a chart's values before you add a postRenderer.
-- ❌ **ps-operator 1.1.0** (Percona Server for MySQL operator) — Commit I.
-- ❌ **cert-manager 1.20.2** — Commit G (3 deployments).
-- ❌ **kyverno 3.8.1** — Commit G (4 deployments).
-- ❌ **kube-prometheus-stack 86.0.1** — chart-managed Deployments + DaemonSet (operator/grafana/KSM/node-exporter) — Commit G. (Alertmanager STS uses native values path above.)
-- ❌ **victoria-metrics-operator 0.63.1** — Commit G.
-- ❌ **loki (grafana) 7.0.0** — STS + Deploy + DS — Commit G.
-- ❌ **alloy (grafana) 1.8.2** — DaemonSet — Commit G.
+Use a postRenderer only if the chart version that the HelmRelease pins has no `priorityClassName` value for the workload. ps-operator (Percona Server for MySQL operator) is such a chart. Charts add this value over time. So an existing postRenderer in the repo does not prove that the chart still needs one.
 
 ## Chart-support detection workflow
 
-Before editing HR, probe upstream — 30 seconds saves a no-op push:
+Before editing HR, probe the pinned chart version:
 
 ```bash
-CHART_URL_BASE="https://raw.githubusercontent.com/<org>/<chart-repo>/main/charts/<chart>"
-# 1. values.yaml has priorityClassName key?
-curl -sf "$CHART_URL_BASE/values.yaml" | grep -i priorityclass
-# 2. deployment template consumes .Values.priorityClassName?
-curl -sf "$CHART_URL_BASE/templates/deployment.yaml" | grep -i priorityclass
+# 1. Does the chart have a priorityClassName key?
+helm show values <chart> --repo <repo-url> --version <pinned> | grep -n -i priorityclass
+# 2. Does the key reach every workload? "none" = it does not reach this one.
+helm template <release> <chart> --repo <repo-url> --version <pinned> --set <key>=homelab-standard |
+  yq -N 'select(.spec.template.spec) | .kind + " " + .metadata.name + " " + (.spec.template.spec.priorityClassName // "none")'
 ```
-Both empty → use postRenderers. Either non-empty → use `values.priorityClassName` (or sub-path).
+Use the values key for each workload it reaches, and postRenderers only for a workload that no key reaches.
 
 ## Canonical postRenderers patch shape
 
