@@ -11,7 +11,7 @@ Spike S2 captured most of these bytes from the cluster on 2026-11-29 (`docs/plan
 | File | Source | Edit |
 |---|---|---|
 | `pods.json` | `before-pods.json` | `jq '{apiVersion, kind, metadata: {}, items: [.items[] \| {apiVersion, kind, metadata: (.metadata \| {name, namespace, uid, labels, creationTimestamp} + (if .deletionTimestamp then {deletionTimestamp} else {} end)), spec: {nodeName: .spec.nodeName}, status: (.status \| {phase, podIP, conditions: [.conditions[]? \| {type, status}], containerStatuses: [.containerStatuses[]? \| {name, ready, started, state}]})}]}'` keeps per pod its name, namespace, uid, labels, `creationTimestamp`, `deletionTimestamp`, `nodeName`, phase, `podIP`, each condition's type and status, and each container status's name, ready, started and state; it changes no value |
-| `pods-refreshed.json` | `after-refresh-pods.json` | the same `jq` program |
+| `pods-changed.json` | `after-refresh-pods.json` | the same `jq` program, then only the three pods that differ from `pods.json`. The harness puts them into `pods.json` at start-up and calls the result `pods-refreshed.json` |
 | `orc-raft-health.json` | `raft-health.json` | none |
 | `orc-raft-leader.json` | `raft-leader.json` | none |
 | `orc-master.txt` | `before-orc-which-cluster-master.txt` | none |
@@ -23,7 +23,7 @@ Spike S2 captured most of these bytes from the cluster on 2026-11-29 (`docs/plan
 | `hap0.txt`, `hap1.txt` | `before-haproxy-0-replicas.txt`, `before-haproxy-1-replicas.txt` | none |
 | `hap0-refreshed.txt`, `hap1-refreshed.txt` | `after-refresh-haproxy-0-replicas.txt`, `after-refresh-haproxy-1-replicas.txt` | none |
 | `endpointslices.json` | `2026-12-01-primary-endpointslices.json` (read-only capture, 2026-12-01) | `jq '(.items[0].endpoints[0].targetRef.uid) = "71465405-66be-4a48-9e68-910211e96cf4"'` gives the endpoint the UID of `main-mysql-mysql-0` in `pods.json` |
-| `endpointslices-refreshed.json` | `2026-12-01-primary-endpointslices.json` | `jq '.items[0].endpoints[0] \|= (.addresses = ["10.42.1.172"] \| .nodeName = "worker-node" \| .targetRef.name = "main-mysql-mysql-1" \| .targetRef.uid = "b71ed770-e8b2-4918-9338-f8c218870ade")'` points the endpoint at `main-mysql-mysql-1` |
+| `endpointslices-refreshed.json` | built from `endpointslices.json` at start-up, not stored | `jq` points the endpoint at `main-mysql-mysql-1` |
 | `takeover-reply.txt` | `takeover-output.txt` (the spike's takeover reply) | none |
 | `pg-cluster.json` | read-only capture, 2026-12-07: `kubectl -n databases get clusters.postgresql.cnpg.io main-postgres -o json` | `jq '{apiVersion, kind, metadata: {name: .metadata.name, namespace: .metadata.namespace}, status: (.status \| {phase, currentPrimary, targetPrimary, readyInstances, instances, instanceNames, instancesStatus, instancesReportedState, timelineID, currentPrimaryTimestamp, targetPrimaryTimestamp})}'` keeps the fields the script reads and a few for context; it changes no value |
 | `pg-repl.txt`, `pg-repl-none.txt` | read-only capture, 2026-12-07: the script's `psql -XAtq -v ON_ERROR_STOP=1 -F '\|' -c '<query>'` in `main-postgres-12` (the primary) and in `main-postgres-11` (the replica: 0 bytes, exit 0) | none |
@@ -113,7 +113,7 @@ The harness builds the states below at run time:
 | `source_node_cordoned`, `replica_node_unschedulable` and other cordon tests | `nodes.json` | `jq` sets `spec.unschedulable` of one node to `true` |
 | `replica_node_unschedulable` | `pods.json` | `jq` moves `main-mysql-mysql-1` to `immich-vm`, which runs no HAProxy pod |
 | `no_orc_answers` | the pod's secret files | the file holds `wrong` while the fake server expects the fixture password |
-| the move stages | `pods.json`, `pods-refreshed.json` | `pods-del1.json`: `pods.json` with the entry of `main-mysql-haproxy-0` replaced by its entry in `pods-refreshed.json` (a new UID, Ready). `pods-del2.json`: both HAProxy entries replaced. `pods-back-del1.json` and `pods-back-del2.json`: the same edits from `pods-refreshed.json` to `pods.json` |
+| the move stages | `pods.json`, the built `pods-refreshed.json` | `pods-del1.json`: `pods.json` with the entry of `main-mysql-haproxy-0` replaced by its entry in `pods-refreshed.json` (a new UID, Ready). `pods-del2.json`: both HAProxy entries replaced. `pods-back-del1.json` and `pods-back-del2.json`: the same edits from `pods-refreshed.json` to `pods.json` |
 | `move_back` | `takeover-reply.txt` | `sed` changes `main-mysql-mysql-1.` to `main-mysql-mysql-0.` |
 | every move: the downtime reply `orc-downtime.out` | `takeover-reply.txt` | `sed` gives the line the old primary's name. The real client answered `begin-downtime` in the same `host:port` form against orchestrator 3.2.6-19 in a local container on 2026-12-24 |
 | every move: the lost-transactions answer `lost<N>.out` of the new primary | none (hand-written) | `-`, the query's own text for an empty `GTID_SUBTRACT` |

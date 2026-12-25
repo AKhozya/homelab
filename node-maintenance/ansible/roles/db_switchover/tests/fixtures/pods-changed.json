@@ -1,0 +1,218 @@
+{
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-haproxy-0",
+        "namespace": "databases",
+        "uid": "4e233412-cca3-468b-a78f-d3d0c90ec0b3",
+        "labels": {
+          "app.kubernetes.io/component": "proxy",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "haproxy",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "0",
+          "controller-revision-hash": "main-mysql-haproxy-6f99bcb4f7",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-haproxy-0"
+        },
+        "creationTimestamp": "2026-11-29T16:31:27Z"
+      },
+      "spec": {
+        "nodeName": "worker-node-2"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.2.151",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "haproxy",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T16:31:30Z"
+              }
+            }
+          },
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T16:31:31Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-haproxy-1",
+        "namespace": "databases",
+        "uid": "c668abf3-b4c5-47cc-a2f3-1472a7fa6480",
+        "labels": {
+          "app.kubernetes.io/component": "proxy",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "haproxy",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "main-mysql-haproxy-6f99bcb4f7",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-haproxy-1"
+        },
+        "creationTimestamp": "2026-11-29T16:31:06Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.219",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "haproxy",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T16:31:08Z"
+              }
+            }
+          },
+          {
+            "name": "mysql-monit",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T16:31:08Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "main-mysql-mysql-1",
+        "namespace": "databases",
+        "uid": "b71ed770-e8b2-4918-9338-f8c218870ade",
+        "labels": {
+          "app.kubernetes.io/component": "database",
+          "app.kubernetes.io/instance": "main-mysql",
+          "app.kubernetes.io/managed-by": "percona-server-mysql-operator",
+          "app.kubernetes.io/name": "mysql",
+          "app.kubernetes.io/part-of": "percona-server",
+          "apps.kubernetes.io/pod-index": "1",
+          "controller-revision-hash": "main-mysql-mysql-6765bbf798",
+          "mysql.percona.com/primary": "true",
+          "statefulset.kubernetes.io/pod-name": "main-mysql-mysql-1"
+        },
+        "creationTimestamp": "2026-11-29T13:31:44Z"
+      },
+      "spec": {
+        "nodeName": "worker-node"
+      },
+      "status": {
+        "phase": "Running",
+        "podIP": "10.42.1.172",
+        "conditions": [
+          {
+            "type": "PodReadyToStartContainers",
+            "status": "True"
+          },
+          {
+            "type": "Initialized",
+            "status": "True"
+          },
+          {
+            "type": "Ready",
+            "status": "True"
+          },
+          {
+            "type": "ContainersReady",
+            "status": "True"
+          },
+          {
+            "type": "PodScheduled",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "mysql",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:51Z"
+              }
+            }
+          },
+          {
+            "name": "pt-heartbeat",
+            "ready": true,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-11-29T13:33:52Z"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
