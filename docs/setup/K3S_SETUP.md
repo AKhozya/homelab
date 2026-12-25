@@ -201,7 +201,7 @@ argument, or reads it from a running `k3s` or `k3s-agent` unit, and does three t
 
 | # | Step |
 |---|---|
-| 1 | Installs the bootstrap packages: the Ansible stack (control plane only) and the AUR firmware packages that silence mkinitcpio's missing-firmware warnings |
+| 1 | Installs the Ansible stack (control plane only). If `yay` or `paru` is installed, it also installs the AUR firmware packages that silence mkinitcpio's missing-firmware warnings. No setup step installs either helper on a physical node. So a fresh node skips the firmware |
 | 2 | Writes the kernel parameters into the systemd-boot entries, which Ansible does not manage |
 | 3 | Creates the empty `/etc/rancher/k3s/` directory |
 

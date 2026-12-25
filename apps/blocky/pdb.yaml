@@ -6,9 +6,9 @@ metadata:
   labels:
     app: blocky
 spec:
-  # LAN DNS resolver: draining both replicas at once blackholes name resolution for every
-  # client on the network. minAvailable 1 of 2 still permits the rolling update, which is
-  # already maxSurge 0 / maxUnavailable 1.
+  # LAN DNS resolver: draining both replicas at once leaves LAN clients only the fallback resolver
+  # on the control plane. minAvailable 1 of 2 still permits the rolling update, which is already
+  # maxSurge 0 / maxUnavailable 1.
   minAvailable: 1
   unhealthyPodEvictionPolicy: AlwaysAllow
   selector:

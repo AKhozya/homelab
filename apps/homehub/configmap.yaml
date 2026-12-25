@@ -11,7 +11,8 @@ data:
 
     feature_toggles:
       shopping_list: true
-      media_downloader: true
+      # The NetworkPolicy gives the pod no internet access, so downloads cannot work.
+      media_downloader: false
       pdf_compressor: true
       qr_generator: true
       notes: true

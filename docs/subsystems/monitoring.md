@@ -56,7 +56,7 @@ Alert classes worth knowing:
 
 ## VMAgent relabel-drops (filtered before remoteWrite, in `vmagent.yaml`)
 - `flag`, `config_parameter`, `kube_pod_tolerations`, `etcd_bookmark_counts`
-- High-cardinality `_bucket` series: `apiserver_watch_list_duration_seconds_bucket`, `kyverno_(policy_execution|admission_review)_duration_seconds_bucket`, `controller_runtime_reconcile_time_seconds_bucket`, `workqueue_(queue|work)_duration_seconds_bucket`, `rest_client_request_duration_seconds_bucket`, `vm_promscrape_push_data_duration_seconds_bucket`
+- High-cardinality `_bucket` series: `apiserver_watch_list_duration_seconds_bucket`, `kyverno_(validating_policy_execution|admission_review|http_requests)_duration_seconds_bucket`, `controller_runtime_reconcile_time_seconds_bucket`, `workqueue_(queue|work)_duration_seconds_bucket`, `rest_client_request_duration_seconds_bucket`, `vm_promscrape_push_data_duration_seconds_bucket`
 - `container_memory_(mapped_file|max_usage_bytes|swap|total_inactive_file_bytes)`, `container_(sockets|threads)`, `container_spec_cpu_(period|shares)`, `container_cpu_(system|user)_seconds_total`
 - Loop-device fs metrics: `(container_fs_.+|node_filesystem_.+);loop\d+`
 
@@ -89,8 +89,14 @@ The claude-telegram bot has no `pods/exec` in `monitoring`: exec into node-expor
 - Standard kube-prometheus-stack dashboards: cluster-total, pod-total, workload-total, node-exporter, kubelet, etc.
 
 ## Alertmanager
-- 2 STS replicas; receivers: `telegram` (default), `telegram-backup` (backup alerts), `deadman` (Watchdog → healthchecks.io), `null`
-- Routing severity-based (critical/warning/info); `alertmanager-overrides` group in vmrules.yaml inhibits noisy alerts
+- 2 STS replicas
+
+  | Receiver | Gets |
+  |---|---|
+  | `telegram` | everything else (the default) |
+  | `telegram-backup` | backup alerts |
+  | `deadman` | the Watchdog alert, sent to healthchecks.io |
+- Routes match alert names, not severity. A critical alert hides the warning with the same name and namespace.
 - **Gotcha**: Go templates have NO `sub`/`add`/`mul`/`div` math funcs (use `len`)
 - Health check BOTH vmalert (`/api/v1/alerts`) AND Alertmanager (`/api/v2/alerts`): one can look clean while the other shows the problem
 

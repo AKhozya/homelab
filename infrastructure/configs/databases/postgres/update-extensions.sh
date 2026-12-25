@@ -2,8 +2,8 @@
 # Raises every installed extension in the immich database to the version the running
 # PostgreSQL image provides.
 #
-# Both postgres-update-extensions (daily) and immich-init-extensions (on every CNPG image
-# bump) mount this one file. If each workload keeps its own copy of the loop, a fix for a
+# Both postgres-update-extensions (daily) and immich-init-extensions (about once a
+# day, and on every CNPG image bump) mount this one file. If each workload keeps its own copy of the loop, a fix for a
 # false success reaches only one of them.
 #
 # Immich updates pgvector itself at startup as DB user `immich`, which does not own the

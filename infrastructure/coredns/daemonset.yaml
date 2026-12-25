@@ -8,7 +8,7 @@ metadata:
     k8s-app: kube-dns
     app.kubernetes.io/name: coredns-ha
 spec:
-  # DaemonSet, not Deployment: exactly one CoreDNS per node. A Deployment's soft topologySpread
+  # DaemonSet, not Deployment: one CoreDNS per node, except immich-vm, whose taint it does not tolerate. A Deployment's soft topologySpread
   # (ScheduleAnyway) can leave a node with no local replica. If a node loses its
   # overlay network but local pod networking still works, its local replica answers the queries
   # routed to it. That is a share of the queries, not all: the kube-dns Service sets no

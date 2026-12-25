@@ -11,7 +11,7 @@
   - Client key: `kubectl exec -n rustdesk deploy/rustdesk -c hbbs -- cat /data/id_ed25519.pub`
 - **Executor** (`executor` ns, `apps/executor/`) — MCP gateway on port 4400. The Mac reaches `executor.h0melab.work` through the LAN Ingress. It has no Cloudflare Tunnel hostname: Percy's Worker reaches the Service through the Workers VPC Service `executor` on the homelab tunnel, and that traffic skips Cloudflare Access. NP ingress from the `traefik`, `cloudflare-tunnel` and `uptime-kuma` namespaces on TCP 4400; egress TCP 443 to public addresses only. The VPC Service lives in the Cloudflare account, not in Git; its name, host and port, and the monthly check, are in `apps/executor/README.md`
 - **warp-beacon** (`rustdesk` ns, `apps/rustdesk/beacon-*.yaml`) — Cloudflare Zero Trust managed-network TLS beacon: `nginx-unprivileged` with a 10-yr self-signed cert on **192.168.1.129:18443** (same W1 ETP=Local pin). WARP clients probe it on network change, match the SHA-256 pinned in the ZT `home-lan` managed network → "Home LAN - direct" profile (tunnel nothing at home); unreachable away → Default profile (tunnel `.129/32`). NP: ingress 8443/TCP from LAN only, deny-all egress — **deliberately not tunnel-reachable** (off-LAN detection must fail). Cert rotation = coordinated event: subPath mounts don't hot-reload AND the dashboard fingerprint must change in the same window.
-- **CoreDNS** `10.43.0.10` cluster-internal (`infrastructure/coredns/`, coredns-ha DaemonSet). **Never `--disable=coredns`** — it deletes addon-owned kube-dns objects Flux can't recreate (Flux fetches source over the deleted DNS → all reconciles stall); break-glass: `kubectl apply -k infrastructure/coredns/`
+- **CoreDNS** `10.43.0.10` cluster-internal (`infrastructure/coredns/`, coredns-ha DaemonSet). K3s runs with its own CoreDNS disabled (`k3s_disable` in `node-maintenance/ansible/group_vars/control_plane.yml`), and Flux owns the objects. Keep that setting: without it K3s installs a second CoreDNS. If the cluster has no DNS, Flux cannot fetch the repo; break-glass: `kubectl apply -k infrastructure/coredns/`
 
 ## Service endpoints
 | Service | Endpoint | Used by |
@@ -25,11 +25,17 @@
 
 ## Traefik middlewares
 Defined in `traefik` ns, in `infrastructure/configs/traefik-middlewares/` (applied by `infrastructure-configs`, after the Traefik chart installs the Middleware CRD); referenced as `traefik-<name>@kubernetescrd`:
-`csp`, `csp-strict-enforced`, `csp-inline-enforced`, `csp-permissive-enforced`, `rate-limit-standard`, `rate-limit-high-frequency`, `redirect-https`, `security-headers`, `authentik-forward-auth`
+`csp-strict-enforced`, `csp-inline-enforced`, `csp-permissive-enforced`, `rate-limit-standard`, `rate-limit-high-frequency`, `redirect-https`, `security-headers`, `authentik-forward-auth`
 
 CSP tiers are **enforced-only**, with no `report-uri`. Tiers, membership and how to verify: [apps.md](apps.md).
 
-Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standard`, `redirect-https`, `security-headers`) for the kube-prometheus-stack ingresses, next to `alertmanager-basic-auth`.
+The `monitoring` namespace has its own set (`csp`, `rate-limit-standard`, `redirect-https`, `security-headers`) for the kube-prometheus-stack ingresses, next to `alertmanager-basic-auth`. Three of them differ from the ones above:
+
+| Middleware | Here | In `monitoring` |
+|---|---|---|
+| `rate-limit-standard` | 300 requests a minute | 100, on purpose |
+| `csp` | see the tiers in [apps.md](apps.md) | allows `unsafe-eval` |
+| `security-headers` | HSTS with `includeSubDomains` and `preload` | HSTS without them |
 
 ## NetworkPolicy invariants
 - NP on every ingress + every cross-ns egress (live count: HOMELAB_ANALYSIS.md; gap-finder: [`k8s-diagnostics`](../../agents/skills/k8s-diagnostics/SKILL.md))
@@ -47,7 +53,7 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
   | `cloudflared-route-sync-egress` | `app.kubernetes.io/name: cloudflared-route-sync` |
 
 ## Cloudflare Tunnel
-- Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = entry here, NOT a 2nd Ingress.**
+- Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = the hostname in both keys of that Secret, NOT a 2nd Ingress**: cloudflared sends `config.yaml` to Cloudflare, and the hourly route check compares `tunnel-config.json`.
 - Externally exposed (verified 2026-12-24 from SOPS; re-derive: `sops -d infrastructure/configs/cloudflare/cloudflared-config-secret.yaml | grep hostname`): authentik, couchdb, audiobooks, linkwarden, stirling, mealie, paperless, immich
 - Config sync via `PUT /accounts/{acct}/cfd_tunnel/{tunnel}/configurations` from the SOPS Secret. The account and tunnel IDs are in Secret `cloudflare-tunnel-mgmt-token`.
 
@@ -121,7 +127,7 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
    | `h0melab.work` and its subdomains | 192.168.1.129, 192.168.1.126 |
    | `percy.h0melab.work` and its subdomains | Cloudflare's IPs: Percy is a Cloudflare Worker custom domain |
 
-**Blocky `connectIPVersion: v4` is permanent** — K3s podCIDR is v4-only, dual-stack decided NOT-WORTH-IT. Blocky pods can't initiate v6; v4-only DoH upstreams cover all needs.
+**Blocky `connectIPVersion: v4` stays while the pod network is IPv4-only.** The dual-stack rebuild is deferred ([HOMELAB_ANALYSIS.md](../HOMELAB_ANALYSIS.md)); look at this setting again then. Blocky pods can't initiate v6; v4-only DoH upstreams cover all needs.
 
 **Blocky config** is plain text in `apps/blocky/config.yml`; its comments give the reason where a setting needs one. The SOPS Secret `apps/blocky/credentials-secret.yaml` holds only the Redis password and the query-log DSN, which the config reads with `file:` (Blocky v0.31+).
 
@@ -165,6 +171,6 @@ At boot, kube-proxy, flannel and fail2ban write netfilter rules while UFW's `ipt
 | every port | node IPs, pod and service networks | all |
 | 65300 (SSH) | LAN | all |
 | 8472/UDP (flannel) | LAN | worker-node-2 |
-| 53, UDP and TCP | `fc00::/7` (private IPv6) | control plane |
+| 53, UDP and TCP | LAN, `fc00::/7` (private IPv6) | control plane |
 
 No node holds a public IPv6 address. Every incoming rule names an IPv4 source, except the CP's DNS rule from `fc00::/7`. The firewall role refuses a rule with no source, because it would open its port over IPv6. `ufw_rules_absent` in `group_vars/all.yml` deletes the old no-source rules.

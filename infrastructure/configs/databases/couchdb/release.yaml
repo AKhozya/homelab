@@ -25,7 +25,6 @@ spec:
       retries: 3
       remediateLastFailure: true
   rollback:
-    recreate: true
     cleanupOnFail: true
   values:
     # critical tier: CouchDB outranks standard/batch under node pressure
@@ -102,6 +101,11 @@ spec:
       externalPort: 5984
 
     enableSearch: false
+
+    # The chart's policy opens port 5984 to every pod. Policies add up, so it would cancel the
+    # client list in networkpolicy.yaml.
+    networkPolicy:
+      enabled: false
 
     # Monitoring: VMServiceScrape couchdb (monitoring/configs/victoria-metrics/scrape-databases.yaml)
     # scrapes port 5984 with basic auth. The chart key is prometheusPort, not prometheus; its

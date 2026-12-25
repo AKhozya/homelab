@@ -18,6 +18,20 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-25 — Audit of the repo: seven groups of fixes
+
+An audit looked for leftover code and wrong facts. The owner approved the first seven groups of its ranked list.
+
+| Group | Change |
+|---|---|
+| Alerts | the namespace quota and StatefulSet alerts could never fire, and the out-of-memory alert stayed on. Two repeated alerts are gone |
+| Recovery instructions | the Authentik lock-out runbook, the config rollback and the secrets restore follow an order that works |
+| Apps and network | HomeHub, Mealie and Paperless stop the old pod before they start the new one, because two pods must not share one volume. The CouchDB chart's NetworkPolicy, which let every pod reach the database, is gone |
+| Check scripts | the shared skill scripts no longer report success for a check that did not run |
+| Backups | a failed CouchDB or Immich run no longer leaves data that nothing deletes |
+| Nodes | fixes to the heal watchdogs and the firewall role |
+| Comments and docs | facts that no longer hold, in about 40 files |
+
 ### 2026-12-25 — Three setup Jobs are gone
 
 A setup Job creates the first admin of an app. Kubernetes deleted each finished Job after 24 hours, and Flux then created it again, so these three ran every day.

@@ -447,13 +447,13 @@ spec:
     # This rule excludes the pods of the immich/immich-vm-heal CronJob. A NAS reboot fails some of
     # its 5-min runs, and each failed pod stays until its Job's 1h TTL, so this rule fired for 6 heal
     # pods in the 30 days to 2026-10-03. ImmichVMHealJobFailing and ImmichVMHealStale cover that CronJob.
-    # It also excludes backup pods. A failed restartPolicy: Never backup Job (pvc-backup,
+    # It also excludes Failed backup pods. A failed restartPolicy: Never backup Job (pvc-backup,
     # backup-replication) keeps its Failed pod until the Job's TTL. Without this exclusion, both this
-    # rule and BackupJobFailed report one failed backup. Trade-off: BackupJobRunningTooLong covers a
-    # backup pod stuck Pending, after about 2 h instead of this rule's 10 min.
+    # rule and BackupJobFailed report one failed backup. A Pending backup pod still fires here.
     - alert: PodPhaseNotRunning
       expr: |
-        kube_pod_status_phase{phase!~"Running|Succeeded", pod!~".*backup.*"} > 0
+        kube_pod_status_phase{phase!~"Running|Succeeded"} > 0
+        unless kube_pod_status_phase{phase="Failed", pod=~".*backup.*"}
         unless on(namespace, pod) kube_pod_status_phase{namespace="immich", pod=~"immich-vm-heal-[0-9]+-[a-z0-9]+"}
       for: 10m
       labels:
@@ -490,8 +490,13 @@ spec:
           more than 15 minutes — it is running but removed from Service endpoints. Causes include a failing readiness
           probe, an unready container, or a readiness gate."
 
+    # The reason series stays at 1 until the container ends for another reason, so increase()
+    # on it sees only the first kill. The end time of the last run changes with every kill.
     - alert: ContainerOOMKilled
-      expr: increase(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[5m]) > 0
+      expr: |-
+        kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+        and on(namespace, pod, container)
+        time() - kube_pod_container_status_last_terminated_timestamp < 600
       for: 1m
       labels:
         severity: warning
@@ -684,13 +689,14 @@ spec:
   - name: certificate-alerts
     interval: 60s
     rules:
+    # The namespace label is the scraped cert-manager pod's. exported_namespace holds the Certificate's.
     - alert: CertificateExpiringSoon
       expr: certmanager_certificate_expiration_timestamp_seconds - time() < 604800
       for: 1h
       labels:
         severity: warning
       annotations:
-        summary: "Certificate {{ $labels.name }} in {{ $labels.namespace }} expiring soon"
+        summary: "Certificate {{ $labels.name }} in {{ $labels.exported_namespace }} expiring soon"
         description: "Certificate {{ $labels.name }} will expire in less than 7 days. Remaining time: {{ $value | humanizeDuration }}"
 
     - alert: CertificateExpiringCritical
@@ -699,7 +705,7 @@ spec:
       labels:
         severity: critical
       annotations:
-        summary: "Certificate {{ $labels.name }} in {{ $labels.namespace }} expiring very soon"
+        summary: "Certificate {{ $labels.name }} in {{ $labels.exported_namespace }} expiring very soon"
         description: "Certificate {{ $labels.name }} will expire in less than 2 days! Remaining time: {{ $value | humanizeDuration }}"
 
     - alert: CertificateNotReady
@@ -708,7 +714,7 @@ spec:
       labels:
         severity: warning
       annotations:
-        summary: "Certificate {{ $labels.name }} in {{ $labels.namespace }} not ready"
+        summary: "Certificate {{ $labels.name }} in {{ $labels.exported_namespace }} not ready"
         description: "Certificate has been in NotReady state for more than 10 minutes. Check cert-manager logs and issuer status."
 
     # No CertificateRenewalFailed rule (removed 2026-06-06): certmanager_certificate_renewal_failure_count
@@ -726,14 +732,16 @@ spec:
         summary: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} has mismatched replicas"
         description: "Deployment has replica mismatch. Check pod status and resource availability. Difference: {{ printf \"%.0f\" $value }}"
 
+    # kube_statefulset_replicas is the wanted number. kube_statefulset_status_replicas counts the
+    # pods that exist, so it misses a pod that a quota or an admission policy refused.
     - alert: StatefulSetReplicasMismatch
-      expr: kube_statefulset_status_replicas_ready != kube_statefulset_status_replicas
+      expr: kube_statefulset_replicas - kube_statefulset_status_replicas_ready != 0
       for: 10m
       labels:
         severity: warning
       annotations:
         summary: "StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} has mismatched replicas"
-        description: "StatefulSet has {{ $labels.replicas }} desired but only {{ $labels.ready_replicas }} ready"
+        description: "Wanted pods minus ready pods: {{ $value }}. Check the pods and the events of the StatefulSet."
 
     - alert: DaemonSetNotScheduled
       expr: kube_daemonset_status_desired_number_scheduled - kube_daemonset_status_current_number_scheduled > 0
@@ -742,16 +750,7 @@ spec:
         severity: warning
       annotations:
         summary: "DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset }} not fully scheduled"
-        description: "DaemonSet has {{ $labels.desired }} desired but only {{ $labels.current }} scheduled"
-
-    - alert: PodsPending
-      expr: kube_pod_status_phase{phase="Pending"} > 0
-      for: 10m
-      labels:
-        severity: warning
-      annotations:
-        summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} stuck in Pending"
-        description: "Pod has been in Pending state for more than 10 minutes. Check for resource constraints or scheduling issues."
+        description: "Nodes that should run a pod of this DaemonSet but have none: {{ $value }}."
 
     - alert: KubernetesAPIServerDown
       expr: up{job="kubernetes"} == 0
@@ -924,7 +923,8 @@ spec:
         description: "PostgreSQL database is unreachable. Applications using this database will fail!"
 
     - alert: PostgreSQLPodNotRunning
-      expr: kube_pod_status_phase{namespace="databases",pod=~"main-postgres.*",phase!="Running"} > 0
+      # A node reboot can leave a finished main-postgres-rw-pooler-* pod behind.
+      expr: kube_pod_status_phase{namespace="databases",pod=~"main-postgres-[0-9]+",phase!="Running"} > 0
       for: 5m
       labels:
         severity: critical
@@ -963,13 +963,16 @@ spec:
         description: "{{ $value }} deadlocks detected in the last 5 minutes. May indicate application issues."
 
     - alert: PostgreSQLHighRollbackRate
-      expr: rate(cnpg_pg_stat_database_xact_rollback[5m]) / rate(cnpg_pg_stat_database_xact_commit[5m]) > 0.1 and rate(cnpg_pg_stat_database_xact_commit[5m]) > 1
+      expr: |-
+        rate(cnpg_pg_stat_database_xact_rollback[5m])
+        / (rate(cnpg_pg_stat_database_xact_rollback[5m]) + rate(cnpg_pg_stat_database_xact_commit[5m])) > 0.1
+        and rate(cnpg_pg_stat_database_xact_rollback[5m]) + rate(cnpg_pg_stat_database_xact_commit[5m]) > 1
       for: 5m
       labels:
         severity: warning
       annotations:
         summary: "High rollback rate on PostgreSQL {{ $labels.namespace }}/{{ $labels.datname }}"
-        description: "{{ printf \"%.1f\" $value }}% of transactions are rolling back. May indicate application errors."
+        description: "{{ $value | humanizePercentage }} of transactions are rolling back. May indicate application errors."
 
   - name: redis-alerts
     interval: 60s
@@ -1021,10 +1024,9 @@ spec:
         description: "Redis is using {{ printf \"%.1f\" $value }}% of max client connections."
 
     - alert: RedisSlowQueries
-      # delta over the window, not the raw gauge: redis_slowlog_length is a cumulative ring
-      # buffer (never auto-clears), so `> 50` false-fires on accumulated history. Alert on a
-      # burst of NEW slow queries instead.
-      expr: delta(redis_slowlog_length{namespace="databases"}[10m]) > 10
+      # The entry id, not redis_slowlog_length: Redis keeps the newest 128 entries. If the log fills,
+      # the length stops growing. The id grows with every slow query.
+      expr: increase(redis_slowlog_last_id{namespace="databases"}[10m]) > 10
       for: 5m
       labels:
         severity: warning
@@ -1349,8 +1351,10 @@ spec:
   - name: resource-exhaustion-alerts
     interval: 1m
     rules:
+    # Node CPU, not container_cpu_usage_seconds_total: cAdvisor reports that counter for each
+    # container and again for its pod and the node, so an unfiltered sum counts the same time more than once.
     - alert: ClusterCPUPressure
-      expr: (sum(rate(container_cpu_usage_seconds_total[5m])) / sum(machine_cpu_cores)) * 100 > 80
+      expr: (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 80
       for: 10m
       labels:
         severity: warning
@@ -1368,7 +1372,7 @@ spec:
         description: "Cluster memory usage is {{ printf \"%.1f\" $value }}% across all nodes. Consider scaling up or adding memory."
 
     - alert: ClusterCPUExhaustion
-      expr: (sum(rate(container_cpu_usage_seconds_total[5m])) / sum(machine_cpu_cores)) * 100 > 90
+      expr: (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
       for: 5m
       labels:
         severity: critical
@@ -1418,23 +1422,29 @@ spec:
         summary: "Multiple pods stuck in Pending state"
         description: "{{ $value }} pods are stuck in Pending state. Likely resource exhaustion or scheduling constraints."
 
+    # ignoring(type): the two sides differ in that label, so a plain division matches nothing.
     - alert: NamespaceMemoryQuotaExceeded
-      expr: kube_resourcequota{resource="requests.memory",type="used"} / kube_resourcequota{resource="requests.memory",type="hard"} * 100 > 90
+      expr: |-
+        kube_resourcequota{resource=~"(requests|limits)[.]memory",type="used"}
+        / ignoring(type) kube_resourcequota{resource=~"(requests|limits)[.]memory",type="hard"} * 100 > 90
       for: 5m
       labels:
         severity: warning
       annotations:
         summary: "Namespace {{ $labels.namespace }} approaching memory quota"
-        description: "Namespace {{ $labels.namespace }} is using {{ printf \"%.1f\" $value }}% of its memory quota. May not be able to schedule new pods."
+        description: "Namespace {{ $labels.namespace }} uses {{ printf \"%.1f\" $value }}% of its {{ $labels.resource }} quota. Kubernetes refuses a new pod that would exceed it."
 
+    # claude-telegram: its limits.cpu quota equals the limit of its one pod, so it always reads 100%.
     - alert: NamespaceCPUQuotaExceeded
-      expr: kube_resourcequota{resource="requests.cpu",type="used"} / kube_resourcequota{resource="requests.cpu",type="hard"} * 100 > 90
+      expr: |-
+        kube_resourcequota{resource=~"(requests|limits)[.]cpu",type="used",namespace!="claude-telegram"}
+        / ignoring(type) kube_resourcequota{resource=~"(requests|limits)[.]cpu",type="hard"} * 100 > 90
       for: 5m
       labels:
         severity: warning
       annotations:
         summary: "Namespace {{ $labels.namespace }} approaching CPU quota"
-        description: "Namespace {{ $labels.namespace }} is using {{ printf \"%.1f\" $value }}% of its CPU quota. May not be able to schedule new pods."
+        description: "Namespace {{ $labels.namespace }} uses {{ printf \"%.1f\" $value }}% of its {{ $labels.resource }} quota. Kubernetes refuses a new pod that would exceed it."
 
   # ==========================================================================
   # LOKI ALERTS - Log aggregation health monitoring
@@ -1443,7 +1453,8 @@ spec:
     interval: 1m
     rules:
     - alert: LokiDown
-      expr: up{job=~"loki.*"} == 0
+      # job="loki", not "loki.*": loki-canary is a test client. ScrapeTargetDown covers it.
+      expr: up{job="loki"} == 0
       for: 2m
       labels:
         severity: critical
@@ -1588,8 +1599,8 @@ spec:
       annotations:
         summary: "UFW primary chains missing on {{ $labels.node }}"
         description: "UFW canary chains (ufw-logging-deny, ufw-user-input, v6 equivalents) absent on {{ $labels.node }}.
-          Indicates partial ip6tables-restore load. ufw-heal-post-k3s.service should repair; drift-heal pre-heal also
-          catches within 10 min."
+          Indicates partial ip6tables-restore load. Repair on the node: sudo systemctl start ufw-heal-post-k3s.service.
+          If /run/k3s-ready is missing, that unit skips: start k3s-wait-ready.service first."
 
   # No etcd alerts: this K3s single-server cluster uses embedded SQLite, not etcd.
 
@@ -1751,9 +1762,8 @@ spec:
           description: |
             The last node-maintenance `yay` upgrade on {{ $labels.instance }} failed after its retry.
             The run itself was allowed to continue by design, so this will NOT show as a failed run.
-            Node stays on old packages until fixed — a pending kernel here also blocks the
-            reboot/cold-cycle that would activate it.
-            Logs: `grep -A5 immich-vm /var/log/node-maintenance/phase2-$(date +%d-%m-%Y).log` on CP.
+            The node stays on old packages until someone fixes the cause.
+            Logs on the CP: `sudo sh -c "grep -iE 'validity check|Failed to install' /var/log/node-maintenance/phase*.log"`.
             Common cause: pacman file conflict from a truncated package (empty `desc` in
             /var/lib/pacman/local/<pkg>/) → `sudo pacman -S --overwrite '/usr/*' <pkg>`.
 
@@ -1900,15 +1910,6 @@ spec:
   - name: redis-ha
     interval: 60s
     rules:
-    - alert: RedisHADown
-      expr: redis_up{namespace="databases"} == 0
-      for: 2m
-      labels:
-        severity: warning
-      annotations:
-        summary: "Redis pod down on {{ $labels.instance }} - replication degraded"
-        description: "A redis-replication or redis-sentinel pod is unreachable. HA is degraded but failover may still work depending on which pod."
-
     - alert: RedisHAAllDown
       # `or vector(0)`: if every redis pod is down, redis_up disappears and count() over the
       # empty vector returns no series, so `== 0` alone never fires in a total outage.
@@ -1991,17 +1992,19 @@ spec:
       # (measured NAS-reboot RTO ~11 min). Each failed Job stays for its 1h TTL
       # (heal-cronjob.yaml), so a bare `> 0` fires for up to an hour after one reboot.
       # 20 min is longer than that RTO, so a normal reboot stays silent and a stuck VM fires.
+      # max by (namespace) drops job_name: the CronJob starts a new Job every 5 min, and each
+      # failed Job would otherwise be a new alert with its own Telegram message.
       expr: |
-        (kube_job_status_failed{namespace="immich", job_name=~"immich-vm-heal.*"} > 0)
+        max by (namespace) (kube_job_status_failed{namespace="immich", job_name=~"immich-vm-heal.*"} > 0)
         unless on() (time() - kube_cronjob_status_last_successful_time{namespace="immich", cronjob="immich-vm-heal"} < 1200)
       for: 5m
       labels:
         severity: warning
       annotations:
-        summary: "immich-vm host watchdog job failed ({{ $labels.job_name }})"
-        description: "The immich-vm-heal CronJob (the NAS-side watchdog) exited non-zero. Check the reason= line: kubectl logs -n immich
-          job/{{ $labels.job_name }} (or Loki app.kubernetes.io/name=immich-vm-heal). drift_while_running /
-          ssh_unreachable need an operator (NAS-side virsh or key re-add)."
+        summary: "immich-vm host watchdog job fails"
+        description: "The immich-vm-heal CronJob (the NAS-side watchdog) exits non-zero. Read the reason= line in Loki:
+          {namespace=\"immich\", container=\"heal\"} |= \"reason=\". If it is drift_while_running, compare the domain on the NAS
+          with virsh. If it is ssh_unreachable, check that the NAS is up and still has the watchdog's public key."
     - alert: ImmichVMHealStale
       # No success in 30 min (6 missed 5-min runs) means the watchdog is suspended,
       # unschedulable or failing every run, so the VM would not auto-start after a NAS reboot.

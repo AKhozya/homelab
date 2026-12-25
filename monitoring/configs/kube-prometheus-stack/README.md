@@ -44,7 +44,7 @@ kubectl get secret -n monitoring grafana-admin-secret -o jsonpath='{.data.admin-
 
 | File | Scope |
 |---|---|
-| `grafana-networkpolicy.yaml` | ingress from any namespace on 3000; egress to DNS, the K8s API (dashboard sidecar), VictoriaMetrics, Alertmanager, Loki, and plugin downloads |
+| `grafana-networkpolicy.yaml` | ingress from any namespace on 3000; egress to DNS, the K8s API (dashboard sidecar), VictoriaMetrics, Alertmanager, Loki, and any address on 443 and 80 (plugin downloads, and the Authentik sign-in) |
 | `alertmanager-networkpolicy.yaml` | ingress on 9093 from the `monitoring`, `loki`, `uptime-kuma` and `traefik` namespaces and from `10.42.0.0/32` (the API server service proxy), plus gossip on 9094 between Alertmanager pods; egress to DNS, gossip, and webhook notifications |
 | `kube-state-metrics-networkpolicy.yaml` | metrics scrape only |
 | `prometheus-operator-networkpolicy.yaml` | ingress on 10250 from any source (metrics scrape, and the admission webhook the API server calls); egress to DNS and the K8s API |

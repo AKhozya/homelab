@@ -77,16 +77,8 @@ spec:
                   echo ""
 
                   # One per line, format namespace/pvc-name/source-pattern.
-                  # Excluded by design (do not add back without explicit reason):
-                  #   - CouchDB / PostgreSQL / MySQL data dirs — DB-native dumps (separate CronJobs)
-                  #   - immich/immich-library — weekly via immich-backup CronJob (63G, too big for daily)
-                  #   - immich/immich-ml-cache — regenerable ML cache (on immich-vm since 2026-09-06)
-                  #   - uptime-kuma — no PVC; its state lives in MySQL (emptyDir since 2026-05-22)
-                  #   - claude-telegram/claude-telegram-home-pvc — expendable (session-only state,
-                  #     bot self-rebuilds on restart, secrets live in SOPS)
-                  #   - loki/storage-loki-0, monitoring/vmsingle-vmsingle — log/metric buffers, ephemeral
-                  #   - stirling-pdf/stirling-pdf-{pipeline,tessdata}-pvc — regenerable runtime + downloadable model data
-                  #   - executor/executor-data — needs a stopped-pod copy; rebuilt instead (apps/executor/README.md)
+                  # docs/subsystems/backup-restore.md ("Excluded by design") lists each volume left out and
+                  # why. Read it before you add one.
                   # backup-replication's PVC_EXPECTED must equal the number of entries here.
                   CRITICAL_PVCS="
                   home-assistant/home-assistant-data-pvc/*home-assistant-data-pvc*

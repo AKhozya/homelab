@@ -5,6 +5,9 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  # Recreate: a rolling update runs the old and new pods against the same data volume at once.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: mealie
@@ -38,21 +41,22 @@ spec:
             - sh
             - -c
             - |
-              echo "Waiting for Database CRD to create ${POSTGRES_DB}..."
+              echo "Waiting for the PostgreSQL server to accept connections..."
               MAX_RETRIES=60
               RETRY_COUNT=0
 
               until pg_isready -h "$POSTGRES_SERVER" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" > /dev/null 2>&1; do
                 RETRY_COUNT=$((RETRY_COUNT + 1))
                 if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
-                  echo "ERROR: Database not created by CRD after ${MAX_RETRIES} attempts"
+                  echo "ERROR: pg_isready could not confirm that PostgreSQL accepts connections after ${MAX_RETRIES} attempts"
                   exit 1
                 fi
-                echo "Waiting for Database CRD (attempt $RETRY_COUNT/$MAX_RETRIES)..."
+                echo "Waiting for PostgreSQL (attempt $RETRY_COUNT/$MAX_RETRIES)..."
                 sleep 2
               done
 
-              echo "Database ${POSTGRES_DB} is ready!"
+              # pg_isready does not check that the database exists.
+              echo "PostgreSQL accepts connections."
           resources:
             requests:
               cpu: "10m"

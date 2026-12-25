@@ -29,7 +29,8 @@ spec:
     strategy:
       name: RetryOnFailure
       retryInterval: 10m
-  # The chart has no per-component serviceAccount, so these patches set it and the token automount.
+  # These patches set the service account and the token automount. Chart 0.14.0 also takes both from
+  # values (`controllers.main.serviceAccount.name`).
   postRenderers:
     - kustomize:
         patches:
@@ -87,8 +88,8 @@ spec:
                   # on python:3.13, the CPU image on 3.11. Bump it with the tag. A version-independent
                   # symlink does not work: root owns /opt/venv and the container runs as uid 1000.
                   mountPath: /opt/venv/lib/python3.13/site-packages/rapidocr/models
-          # A JSON patch op in
-          # the block above failed silently: Kustomize treats a multi-doc JSON-patch array as a
+          # Keep this patch apart from the one above. As one more op in that block it failed
+          # silently: Kustomize treats a multi-doc JSON-patch array as a
           # strategic merge patch if the target has no explicit patch type.
           - target:
               kind: Deployment
@@ -106,40 +107,6 @@ spec:
                         readinessProbe:
                           timeoutSeconds: 5
   values:
-    controllers:
-      main:
-        containers:
-          main:
-            env:
-              # Not the PgBouncer pooler: Immich's startup advisory lock needs one session, and
-              # transaction pooling does not keep it ("you don't own a lock of type ExclusiveLock").
-              DB_HOSTNAME: main-postgres-rw.databases.svc.cluster.local
-              DB_PORT: "5432"
-              DB_DATABASE_NAME: immich
-              DB_USERNAME: immich
-              # Immich prefers vchord if the CNPG image exposes it in pg_available_extensions.
-              # The immich role cannot create that superuser-only extension, so startup fails.
-              # Pin pgvector so a CNPG image update cannot switch extensions.
-              DB_VECTOR_EXTENSION: pgvector
-              DB_PASSWORD:
-                valueFrom:
-                  secretKeyRef:
-                    name: immich-db-password
-                    key: password
-              # REDIS_URL=ioredis://<base64(json)>, held in the SOPS secret immich-redis-url. The
-              # JSON is a plain ioredis client pointed at the opstree operator's master-following
-              # Service redis-replication-master (selector redis-role=master). On failover the
-              # operator repoints that Service to the promoted master, so ioredis reconnects to the
-              # same ClusterIP. Same pattern as paperless.
-              # Rejected: client-side Sentinel discovery held a stale master and needed a manual
-              # rollout restart (2026-06-28). ioredis failoverDetector:true also recovers, but leaks
-              # sentinel connections on every failover (known ioredis bug).
-              REDIS_URL:
-                valueFrom:
-                  secretKeyRef:
-                    name: immich-redis-url
-                    key: redis-url
-
     immich:
       metrics:
         enabled: true
@@ -204,21 +171,22 @@ spec:
                 - sh
                 - -c
                 - |
-                  echo "Waiting for Database CRD to create ${DB_DATABASE_NAME}..."
+                  echo "Waiting for the PostgreSQL server to accept connections..."
                   MAX_RETRIES=60
                   RETRY_COUNT=0
 
                   until pg_isready -h "$DB_HOSTNAME" -p "$DB_PORT" -U "$DB_USERNAME" -d "$DB_DATABASE_NAME" > /dev/null 2>&1; do
                     RETRY_COUNT=$((RETRY_COUNT + 1))
                     if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
-                      echo "ERROR: Database not ready after ${MAX_RETRIES} attempts"
+                      echo "ERROR: pg_isready could not confirm that PostgreSQL accepts connections after ${MAX_RETRIES} attempts"
                       exit 1
                     fi
-                    echo "Waiting for Database CRD (attempt $RETRY_COUNT/$MAX_RETRIES)..."
+                    echo "Waiting for PostgreSQL (attempt $RETRY_COUNT/$MAX_RETRIES)..."
                     sleep 2
                   done
 
-                  echo "Database ${DB_DATABASE_NAME} is ready!"
+                  # pg_isready does not check that the database exists.
+                  echo "PostgreSQL accepts connections."
               env:
                 - name: DB_HOSTNAME
                   value: main-postgres-rw.databases.svc.cluster.local
@@ -255,6 +223,36 @@ spec:
                 tag: v4.0.1
                 pullPolicy: IfNotPresent
               env:
+                # Set here, not under the shared controllers.main: the chart copies that block into the
+                # machine-learning pod too, which needs neither the database nor Redis.
+                # Not the PgBouncer pooler: Immich's startup advisory lock needs one session, and
+                # transaction pooling does not keep it ("you don't own a lock of type ExclusiveLock").
+                DB_HOSTNAME: main-postgres-rw.databases.svc.cluster.local
+                DB_PORT: "5432"
+                DB_DATABASE_NAME: immich
+                DB_USERNAME: immich
+                # Immich prefers vchord if the CNPG image exposes it in pg_available_extensions.
+                # The immich role cannot create that superuser-only extension, so startup fails.
+                # Pin pgvector so a CNPG image update cannot switch extensions.
+                DB_VECTOR_EXTENSION: pgvector
+                DB_PASSWORD:
+                  valueFrom:
+                    secretKeyRef:
+                      name: immich-db-password
+                      key: password
+                # REDIS_URL=ioredis://<base64(json)>, held in the SOPS secret immich-redis-url. The
+                # JSON is a plain ioredis client pointed at the opstree operator's master-following
+                # Service redis-replication-master (selector redis-role=master). On failover the
+                # operator repoints that Service to the promoted master, so ioredis reconnects to the
+                # same ClusterIP.
+                # Rejected: client-side Sentinel discovery held a stale master and needed a manual
+                # rollout restart (2026-06-28). ioredis failoverDetector:true also recovers, but leaks
+                # sentinel connections on every failover (known ioredis bug).
+                REDIS_URL:
+                  valueFrom:
+                    secretKeyRef:
+                      name: immich-redis-url
+                      key: redis-url
                 # iHD is the Intel media driver. The QSV accel setting lives in the admin UI
                 # ffmpeg settings, not here. A spike ran hevc_qsv at 25.3x, non-privileged.
                 LIBVA_DRIVER_NAME: iHD
@@ -355,8 +353,7 @@ spec:
               # The chart default timeoutSeconds of 1 is too tight. In the 2026-05-31 reboot
               # recovery the CPU-starved single ML worker could not answer /ping within 1s, so every
               # probe failed, startup used up its 600s budget and the pod got SIGTERM (2 restarts).
-              # Readiness is set in the postRenderer, because bjw-s ignores a custom readiness
-              # probe in values.
+              # The postRenderer sets the readiness probe.
               probes:
                 startup:
                   enabled: true

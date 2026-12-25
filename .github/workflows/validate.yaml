@@ -13,7 +13,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-${{ github.ref }}
+  # Push runs take a unique group, so a second merge never cancels the run of the first. The
+  # database switchover tests skip a push that left their files unchanged, so the later run can
+  # skip what the cancelled one had to test.
+  group: validate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -23,10 +26,10 @@ env:
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   # Must match what kustomize-controller embeds, or CI renders a different tree
   # than the cluster does. The helm-render job also uses it for postRenderers, which
-  # helm-controller applies: v1.7.3 embeds the same api version. Re-derive it on any Flux bump: the controller's go.mod
+  # helm-controller applies: it embeds the same api version. Re-derive it on any Flux bump: the controller's go.mod
   # names a sigs.k8s.io/kustomize/api version, and the kustomize CLI release built
   # on that api version is the match. A replace directive in that go.mod overrides
-  # the require line: v1.10.1 requires api v0.21.2 but replaces it with v0.21.1.
+  # the require line: v1.10.3 requires api v0.21.2 but replaces it with v0.21.1.
   KUSTOMIZE_VERSION: v5.8.1
   # Schema version for kubeconform (yannh/kubernetes-json-schema). Keep it at the live k3s
   # version: update it with any k3s upgrade, together with the KUBERNETES_VERSION default in

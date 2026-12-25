@@ -35,8 +35,6 @@ spec:
             - |
               set -eu
               echo "Copying ConfigMap files to writable config directory..."
-              # An unmounted volume is a failure, not "no config": the ls below discards
-              # its own error, so without this the pod would start with default config.
               if [ ! -d /tmp/configmap ]; then
                 echo "ERROR: /tmp/configmap is not mounted" >&2
                 exit 1

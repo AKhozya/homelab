@@ -42,7 +42,8 @@ spec:
         - name: hbbs
           image: rustdesk/rustdesk-server:1.1.16
           imagePullPolicy: IfNotPresent
-          # -k _ = only clients presenting the server pubkey may connect.
+          # -k _ checks the key only on the TCP connect request. The NetworkPolicy is the real
+          # limit: docs/subsystems/networking.md.
           # No -r: clients infer relay = ID-server-host:21117, which keeps hbbs
           # free of relay-healthcheck egress (NetworkPolicy is deny-all egress).
           command: ["hbbs", "-k", "_"]

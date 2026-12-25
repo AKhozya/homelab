@@ -1,8 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  # Write ValidatingPolicy (policies.kyverno.io/v1), not ClusterPolicy: Kyverno 1.20 removes
-  # the ClusterPolicy kind.
+  # Write ValidatingPolicy (policies.kyverno.io/v1), not ClusterPolicy: Kyverno
+  # deprecated ClusterPolicy and will remove it in a later release.
   - require-labels-vp.yaml
   - disallow-host-namespaces-vp.yaml
   - require-resource-limits-vp.yaml

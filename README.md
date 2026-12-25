@@ -10,7 +10,7 @@ the owner's production: there is no staging copy, so a merge to `main` goes live
 ![Secrets: SOPS](https://img.shields.io/badge/Secrets-SOPS_%2B_age-2E7D32)
 ![Policy: Kyverno](https://img.shields.io/badge/Policy-Kyverno-326CE5?logo=kubernetes&logoColor=white)
 [![CI](https://github.com/AKhozya/homelab/actions/workflows/validate.yaml/badge.svg)](https://github.com/AKhozya/homelab/actions/workflows/validate.yaml)
-![Apps](https://img.shields.io/badge/self--hosted_apps-18-blue)
+![Apps](https://img.shields.io/badge/self--hosted_apps-17-blue)
 ![Last commit](https://img.shields.io/github/last-commit/AKhozya/homelab)
 
 No one changes the cluster by hand. Secrets sit in the repo, encrypted. Admission policies (checks
@@ -23,7 +23,7 @@ the Kubernetes API runs before it accepts a workload) reject workloads that brea
 flowchart TB
     subgraph GH["GitHub"]
         REPO["homelab repo, branch main<br/>Kustomize · Helm · SOPS"]
-        CI["CI: validate.yaml<br/>a signal, not a gate"]
+        CI["CI: validate.yaml<br/>required checks on every PR"]
     end
     subgraph CF["Cloudflare"]
         TUN["Tunnel<br/>no inbound ports"]
@@ -141,20 +141,7 @@ flux-system  (Git source)
    └─ monitoring-controllers       VictoriaMetrics · Grafana · Loki · Popeye           ──▶ monitoring-configs
 ```
 
-Each push and pull request to `main` runs [`validate.yaml`](.github/workflows/validate.yaml):
-
-| Job | Checks |
-|---|---|
-| yamllint | YAML syntax and style |
-| shellcheck | shell scripts |
-| node-script-tests | offline tests for the node-maintenance scripts |
-| alert-rule-tests | unit tests for alert rules (vmalert-tool) |
-| sops-check | every Secret is SOPS-encrypted |
-| init-resources | every init container sets resource limits |
-| image-pin | no image uses a floating tag |
-| kubeconform | manifest schemas, across all seven Kustomize roots |
-| helm-render | every HelmRelease chart renders at its pinned version |
-| homelab-analysis-drift | key numbers in `docs/HOMELAB_ANALYSIS.md` still match the repo (warn-only) |
+Each push and pull request to `main` runs [`validate.yaml`](.github/workflows/validate.yaml). [`.github/workflows/README.md`](.github/workflows/README.md) lists its jobs.
 
 Flux deploys whatever reaches `main`. A check blocks a deploy only if a rule on `main` requires it:
 

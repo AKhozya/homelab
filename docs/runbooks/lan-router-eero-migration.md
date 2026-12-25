@@ -1,6 +1,6 @@
 # LAN router: replace the ISP router with an eero gateway
 
-**Status (2026-11-14):**
+**Status: finished.**
 
 | Item | State |
 |---|---|
@@ -9,7 +9,7 @@
 | home router | the eero |
 | ZTE | off; the operator keeps it for rollback |
 | node addresses | static on every node, so the DHCP renew below matters only for the NAS |
-| next | the "After a day" checks |
+| "After a day" checks | passed on 2026-12-22: `/run/systemd/resolve/resolv.conf` on all four nodes lists only 1.1.1.1 and 9.9.9.9 |
 
 ## Why
 
@@ -369,10 +369,9 @@ If the eero refuses a renew, the node can lose its address until the eero gives 
 
 | Item | Action |
 |---|---|
-| IPv6 | stays off on `test-eero`. The nodes lose their public IPv6 addresses; nothing in the repo uses them |
+| IPv6 | nothing to do here. It was off during this migration and went on afterwards: [ipv6-enablement.md](ipv6-enablement.md) |
 | `fe80::1` on the nodes | the ZTE's DHCPv6 lease still lists it as a DNS server in `/run/systemd/resolve/resolv.conf`, so CoreDNS forwards to it too. Check that it is gone from that file on each node. If it stays, the next reboot should remove it. Check the file again after that reboot |
 | docs | update `docs/subsystems/networking.md` and `docs/HOMELAB_HISTORY.md`: the eero is the router |
-| parked fallback branch | revisit it (next section) |
 | optional | rename `test-eero`; merge the eeros into one network: the next section |
 
 ### Merge the eeros into one network
@@ -476,7 +475,3 @@ Inference, not tested: if no cable connects the Cupboard eero's LAN port to the 
 |---|---|
 | Thread | the old network has Thread on. Check Thread in the surviving network, and turn it on if it is off. Then check smart-home devices that use it |
 | Living Room devices | the operator checks that the TV, Apple TV, PS5 and Xbox are online |
-
-## Parked related work
-
-Branch `wt-blocky-fallback` (local commit `8c0ab7f3`, not pushed) holds a Blocky DNS fallback role for the CP. Its design assumes the ZTE's two-DNS limit. Revisit it after the router decision.

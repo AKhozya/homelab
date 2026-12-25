@@ -11,7 +11,8 @@
 #
 # Deltas vs upstream base: image pinned (Renovate bumps the tag); arg -shared-dev-num=10 (Immich server + ML
 # time-share the single iGPU); nodeSelector binds it to the GPU node via the homelab/gpu=intel label
-# (set in host_vars/immich-vm.yml at the k3s join) + amd64.
+# (set in host_vars/immich-vm.yml at the k3s join) + amd64; a toleration for that node's taint.
+# The plugin talks only to the kubelet's socket, so the pod gets no API token.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -33,6 +34,7 @@ spec:
       labels:
         app: intel-gpu-plugin
     spec:
+      automountServiceAccountToken: false
       containers:
       - name: intel-gpu-plugin
         env:

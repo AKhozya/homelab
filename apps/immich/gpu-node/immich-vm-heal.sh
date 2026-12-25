@@ -19,7 +19,7 @@
 #     drift/missing, and `virsh start` on a shut-off domain. Everything else alerts.
 #
 # Exit 0 = healthy or fully healed. Non-zero = a fault the watchdog cannot fix
-# (surfaces via the JobFailed / heal-last-success VMRule → Telegram).
+# (ImmichVMHealJobFailing and ImmichVMHealStale report it in Telegram).
 set -eu
 
 NAS_HOST="${NAS_HOST:-192.168.1.136}"

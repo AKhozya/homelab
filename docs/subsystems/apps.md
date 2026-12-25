@@ -41,7 +41,7 @@ Each app has one directory under `apps/<name>/`. Image versions: pinned in each 
   | `apps/authentik/ingress.yaml` | no rate-limit (see the authentik item below) |
   | `apps/authentik/homepage-outpost-ingress.yaml` | redirect-https and security-headers only |
   | `infrastructure/configs/databases/couchdb/ingress.yaml` | `csp-strict-enforced` in place of the inline or permissive tier |
-- CSP tiers, all enforced. The global `csp` default equals the inline tier, so a new app cannot inherit `unsafe-eval` by accident. No tier sets `report-uri`, because a cluster-internal report sink is unreachable from the browser: check CSP in the browser console, not in Loki.
+- CSP tiers, all enforced. There is no default: an ingress whose chain names no CSP middleware gets none. The ingresses in `monitoring` use their own `csp` middleware. No tier sets `report-uri`, because a cluster-internal report sink is unreachable from the browser: check CSP in the browser console, not in Loki.
 
   | Middleware | `script-src` | Apps |
   |---|---|---|

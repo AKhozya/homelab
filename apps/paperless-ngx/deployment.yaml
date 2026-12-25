@@ -5,6 +5,9 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  # Recreate: a rolling update runs the old and new pods against the same data volume at once.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: paperless-ngx

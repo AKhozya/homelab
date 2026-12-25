@@ -1,0 +1,357 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # 946684800 is minute 0, so 946684860 + 7200 is minute 121.
+  - name: a second OOM kill of the same container fires again
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="app",pod="web-0",container="web",reason="OOMKilled"}'
+        values: '_ 1x180'
+      - series: 'kube_pod_container_status_last_terminated_timestamp{namespace="app",pod="web-0",container="web"}'
+        values: '_ 946684860x119 946692060x60'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: pod-alerts
+        alertname: ContainerOOMKilled
+        exp_alerts: &oom
+          - exp_labels: {severity: warning, namespace: app, pod: web-0, container: web, reason: OOMKilled}
+            exp_annotations:
+              summary: "Container web in app/web-0 was OOM killed"
+              description: "Container ran out of memory and was killed. Consider increasing memory limits."
+      - eval_time: 10m
+        groupname: pod-alerts
+        alertname: ContainerOOMKilled
+        exp_alerts: *oom
+      - eval_time: 11m
+        groupname: pod-alerts
+        alertname: ContainerOOMKilled
+        exp_alerts: []
+      - eval_time: 125m
+        groupname: pod-alerts
+        alertname: ContainerOOMKilled
+        exp_alerts: *oom
+      - eval_time: 140m
+        groupname: pod-alerts
+        alertname: ContainerOOMKilled
+        exp_alerts: []
+
+  - name: quota alerts compare used with hard, per resource
+    interval: 1m
+    input_series:
+      - series: 'kube_resourcequota{namespace="databases",resourcequota="q",resource="limits.cpu",type="used"}'
+        values: '19x20'
+      - series: 'kube_resourcequota{namespace="databases",resourcequota="q",resource="limits.cpu",type="hard"}'
+        values: '20x20'
+      - series: 'kube_resourcequota{namespace="databases",resourcequota="q",resource="requests.cpu",type="used"}'
+        values: '3x20'
+      - series: 'kube_resourcequota{namespace="databases",resourcequota="q",resource="requests.cpu",type="hard"}'
+        values: '5x20'
+      - series: 'kube_resourcequota{namespace="claude-telegram",resourcequota="q",resource="limits.cpu",type="used"}'
+        values: '3.5x20'
+      - series: 'kube_resourcequota{namespace="claude-telegram",resourcequota="q",resource="limits.cpu",type="hard"}'
+        values: '3.5x20'
+      - series: 'kube_resourcequota{namespace="databases",resourcequota="q",resource="requests.memory",type="used"}'
+        values: '95x20'
+      - series: 'kube_resourcequota{namespace="databases",resourcequota="q",resource="requests.memory",type="hard"}'
+        values: '100x20'
+      - series: 'kube_resourcequota{namespace="apps",resourcequota="q",resource="requests.cpu",type="used"}'
+        values: '91x20'
+      - series: 'kube_resourcequota{namespace="apps",resourcequota="q",resource="requests.cpu",type="hard"}'
+        values: '100x20'
+      - series: 'kube_resourcequota{namespace="apps",resourcequota="q",resource="limits.memory",type="used"}'
+        values: '91x20'
+      - series: 'kube_resourcequota{namespace="apps",resourcequota="q",resource="limits.memory",type="hard"}'
+        values: '100x20'
+      - series: 'kube_resourcequota{namespace="edge",resourcequota="q",resource="limits.cpu",type="used"}'
+        values: '90x20'
+      - series: 'kube_resourcequota{namespace="edge",resourcequota="q",resource="limits.cpu",type="hard"}'
+        values: '100x20'
+      - series: 'kube_resourcequota{namespace="edge",resourcequota="q",resource="limits.memory",type="used"}'
+        values: '90x20'
+      - series: 'kube_resourcequota{namespace="edge",resourcequota="q",resource="limits.memory",type="hard"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: resource-exhaustion-alerts
+        alertname: NamespaceCPUQuotaExceeded
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: apps, resourcequota: q, resource: requests.cpu}
+            exp_annotations:
+              summary: "Namespace apps approaching CPU quota"
+              description: "Namespace apps uses 91.0% of its requests.cpu quota. Kubernetes refuses a new pod that would exceed it."
+          - exp_labels: {severity: warning, namespace: databases, resourcequota: q, resource: limits.cpu}
+            exp_annotations:
+              summary: "Namespace databases approaching CPU quota"
+              description: "Namespace databases uses 95.0% of its limits.cpu quota. Kubernetes refuses a new pod that would exceed it."
+      - eval_time: 10m
+        groupname: resource-exhaustion-alerts
+        alertname: NamespaceMemoryQuotaExceeded
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: apps, resourcequota: q, resource: limits.memory}
+            exp_annotations:
+              summary: "Namespace apps approaching memory quota"
+              description: "Namespace apps uses 91.0% of its limits.memory quota. Kubernetes refuses a new pod that would exceed it."
+          - exp_labels: {severity: warning, namespace: databases, resourcequota: q, resource: requests.memory}
+            exp_annotations:
+              summary: "Namespace databases approaching memory quota"
+              description: "Namespace databases uses 95.0% of its requests.memory quota. Kubernetes refuses a new pod that would exceed it."
+
+  # Two CPUs, each idle half of the time. The cAdvisor series would read 200%.
+  - name: cluster CPU reads node time, not cAdvisor's nested counters
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{mode="idle",cpu="0",instance="n"}'
+        values: '0+30x20'
+      - series: 'node_cpu_seconds_total{mode="idle",cpu="1",instance="n"}'
+        values: '0+30x20'
+      - series: 'container_cpu_usage_seconds_total{id="/"}'
+        values: '0+120x20'
+      - series: 'container_cpu_usage_seconds_total{id="/pod"}'
+        values: '0+120x20'
+      - series: 'machine_cpu_cores{instance="n"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 19m
+        groupname: resource-exhaustion-alerts
+        alertname: ClusterCPUPressure
+        exp_alerts: []
+      - eval_time: 19m
+        groupname: resource-exhaustion-alerts
+        alertname: ClusterCPUExhaustion
+        exp_alerts: []
+
+  - name: both cluster CPU alerts fire at 95%
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{mode="idle",cpu="0",instance="n"}'
+        values: '0+3x20'
+    alert_rule_test:
+      - eval_time: 19m
+        groupname: resource-exhaustion-alerts
+        alertname: ClusterCPUPressure
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Cluster-wide CPU usage is high"
+              description: "Cluster CPU usage is 95.0% across all nodes. Consider scaling up or optimizing workloads."
+      - eval_time: 19m
+        groupname: resource-exhaustion-alerts
+        alertname: ClusterCPUExhaustion
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Cluster CPU resources nearly exhausted"
+              description: "Cluster CPU usage is 95.0%. Pod scheduling may fail. Immediate action required!"
+
+  - name: a dead loki-canary is not a dead Loki
+    interval: 1m
+    input_series:
+      - series: 'up{job="loki",instance="a"}'
+        values: '1x9 0x20'
+      - series: 'up{job="loki-canary",instance="b"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: loki-alerts
+        alertname: LokiDown
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: loki-alerts
+        alertname: LokiDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: loki, instance: a}
+            exp_annotations:
+              summary: "Loki is down"
+              description: "Loki instance a has been down for more than 2 minutes. Log ingestion is affected."
+
+  - name: failed immich-vm-heal Jobs give one alert
+    interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="immich",job_name="immich-vm-heal-1"}'
+        values: '1x60'
+      - series: 'kube_job_status_failed{namespace="immich",job_name="immich-vm-heal-2"}'
+        values: '_x5 1x55'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="immich",cronjob="immich-vm-heal"}'
+        values: '946684800x60'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: immich-gpu-node-alerts
+        alertname: ImmichVMHealJobFailing
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: immich-gpu-node-alerts
+        alertname: ImmichVMHealJobFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: immich}
+            exp_annotations:
+              summary: "immich-vm host watchdog job fails"
+              description: 'The immich-vm-heal CronJob (the NAS-side watchdog) exits non-zero. Read the reason= line in Loki:
+                {namespace="immich", container="heal"} |= "reason=". If it is drift_while_running, compare the domain on the NAS with virsh. If it
+                is ssh_unreachable, check that the NAS is up and still has the watchdog''s public key.'
+
+  # The pod that a quota refused does not exist, so status_replicas is 1 too.
+  - name: a StatefulSet pod that was never created fires
+    interval: 1m
+    input_series:
+      - series: 'kube_statefulset_replicas{namespace="databases",statefulset="couchdb"}'
+        values: '2x20'
+      - series: 'kube_statefulset_status_replicas{namespace="databases",statefulset="couchdb"}'
+        values: '1x20'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="databases",statefulset="couchdb"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: kubernetes-alerts
+        alertname: StatefulSetReplicasMismatch
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, statefulset: couchdb}
+            exp_annotations:
+              summary: "StatefulSet databases/couchdb has mismatched replicas"
+              description: "Wanted pods minus ready pods: 1. Check the pods and the events of the StatefulSet."
+
+  - name: a certificate alert names the certificate's namespace
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_ready_status{condition="False",name="web-tls",namespace="cert-manager",exported_namespace="app"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: certificate-alerts
+        alertname: CertificateNotReady
+        exp_alerts:
+          - exp_labels: {severity: warning, condition: "False", name: web-tls, namespace: cert-manager, exported_namespace: app}
+            exp_annotations:
+              summary: "Certificate web-tls in app not ready"
+              description: "Certificate has been in NotReady state for more than 10 minutes. Check cert-manager logs and issuer status."
+
+  # 946684800 is minute 0. The certificate expires one day after minute 90.
+  - name: both expiry alerts name the certificate's namespace
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{name="web-tls",namespace="cert-manager",exported_namespace="app"}'
+        values: '946776600x100'
+    alert_rule_test:
+      - eval_time: 90m
+        groupname: certificate-alerts
+        alertname: CertificateExpiringSoon
+        exp_alerts:
+          - exp_labels: {severity: warning, name: web-tls, namespace: cert-manager, exported_namespace: app}
+            exp_annotations:
+              summary: "Certificate web-tls in app expiring soon"
+              description: "Certificate web-tls will expire in less than 7 days. Remaining time: 1d 0h 0m 0s"
+      - eval_time: 90m
+        groupname: certificate-alerts
+        alertname: CertificateExpiringCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, name: web-tls, namespace: cert-manager, exported_namespace: app}
+            exp_annotations:
+              summary: "Certificate web-tls in app expiring very soon"
+              description: "Certificate web-tls will expire in less than 2 days! Remaining time: 1d 0h 0m 0s"
+
+  - name: a backup pod alerts while Pending, not after it failed
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_status_phase{namespace="databases",pod="postgres-backup-1-abc",phase="Pending"}'
+        values: '1x20'
+      - series: 'kube_pod_status_phase{namespace="databases",pod="postgres-backup-1-abc",phase="Failed"}'
+        values: '0x20'
+      - series: 'kube_pod_status_phase{namespace="kube-system",pod="pvc-backup-1-abc",phase="Pending"}'
+        values: '0x20'
+      - series: 'kube_pod_status_phase{namespace="kube-system",pod="pvc-backup-1-abc",phase="Failed"}'
+        values: '1x20'
+      - series: 'kube_pod_status_phase{namespace="mealie",pod="mealie-1",phase="Failed"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: pod-alerts
+        alertname: PodPhaseNotRunning
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, pod: postgres-backup-1-abc, phase: Pending}
+            exp_annotations:
+              summary: "Pod databases/postgres-backup-1-abc is not Running"
+              description: "Pod databases/postgres-backup-1-abc has been in Pending state for more than 10 minutes"
+          - exp_labels: {severity: warning, namespace: mealie, pod: mealie-1, phase: Failed}
+            exp_annotations:
+              summary: "Pod mealie/mealie-1 is not Running"
+              description: "Pod mealie/mealie-1 has been in Failed state for more than 10 minutes"
+
+  - name: a finished pooler pod is not a PostgreSQL failure
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_status_phase{namespace="databases",pod="main-postgres-rw-pooler-75976f57-6gs9b",phase="Succeeded"}'
+        values: '1x20'
+      - series: 'kube_pod_status_phase{namespace="databases",pod="main-postgres-12",phase="Failed"}'
+        values: '0x9 1x11'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: database-alerts
+        alertname: PostgreSQLPodNotRunning
+        exp_alerts: []
+      - eval_time: 18m
+        groupname: database-alerts
+        alertname: PostgreSQLPodNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: databases, pod: main-postgres-12, phase: Failed}
+            exp_annotations:
+              summary: "PostgreSQL pod main-postgres-12 not running"
+              description: "PostgreSQL pod is in Failed state. Database may be unavailable!"
+
+  - name: rollback share is a percentage of all transactions
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_database_xact_rollback{namespace="databases",datname="app"}'
+        values: '0+60x20'
+      - series: 'cnpg_pg_stat_database_xact_commit{namespace="databases",datname="app"}'
+        values: '0+240x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: database-alerts
+        alertname: PostgreSQLHighRollbackRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, datname: app}
+            exp_annotations:
+              summary: "High rollback rate on PostgreSQL databases/app"
+              description: "20% of transactions are rolling back. May indicate application errors."
+
+  - name: a database that rolls back everything fires, one with little traffic does not
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_database_xact_rollback{namespace="databases",datname="app"}'
+        values: '0+600x20'
+      - series: 'cnpg_pg_stat_database_xact_commit{namespace="databases",datname="app"}'
+        values: '0x20'
+      - series: 'cnpg_pg_stat_database_xact_rollback{namespace="databases",datname="quiet"}'
+        values: '0+20x20'
+      - series: 'cnpg_pg_stat_database_xact_commit{namespace="databases",datname="quiet"}'
+        values: '0+20x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: database-alerts
+        alertname: PostgreSQLHighRollbackRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, datname: app}
+            exp_annotations:
+              summary: "High rollback rate on PostgreSQL databases/app"
+              description: "100% of transactions are rolling back. May indicate application errors."
+
+  - name: slow queries fire while the slow log is full
+    interval: 1m
+    input_series:
+      - series: 'redis_slowlog_length{namespace="databases",pod="redis-replication-0"}'
+        values: '128x40'
+      - series: 'redis_slowlog_last_id{namespace="databases",pod="redis-replication-0"}'
+        values: '500x19 500+2x20'
+    alert_rule_test:
+      - eval_time: 18m
+        groupname: redis-alerts
+        alertname: RedisSlowQueries
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: redis-alerts
+        alertname: RedisSlowQueries
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, pod: redis-replication-0}
+            exp_annotations:
+              summary: "Redis databases/redis-replication-0 has slow queries"
+              description: "20 new slow queries in the last 10m. Performance may be degraded."

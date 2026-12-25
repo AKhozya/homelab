@@ -2,8 +2,8 @@
 # Content backstop for the SOPS/encryption invariant: catches plaintext
 # credentials, API keys, and private keys before they land in git. This is the
 # gate that was missing when 3 plaintext MySQL passwords reached a tracked
-# .sql file (2025-12) — the sops-check hook only verifies *designated* secret
-# files are encrypted, it does not scan arbitrary content.
+# .sql file (2025-12) — the sops-check hook covers Secret manifests and
+# files with a credential-like name, not other content.
 #
 # Encrypted SOPS values (ENC[AES256_GCM,...]) and the Flux-generated bootstrap
 # manifest are allowlisted as expected, not leaks.

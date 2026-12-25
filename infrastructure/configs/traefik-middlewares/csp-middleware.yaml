@@ -1,22 +1,6 @@
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: csp
-  namespace: traefik
-spec:
-  headers:
-    customResponseHeaders:
-      # Global default CSP: script-src 'self' 'unsafe-inline', no eval (since 2026-06-04).
-      # A new app whose ingress chain lists `traefik-csp` gets this. An app that needs eval or wasm
-      # must opt into `csp-permissive-enforced`; the stricter option is `csp-strict-enforced`.
-      # The body matches `csp-inline-enforced` (paperless/homepage/mealie/homehub/executor).
-      # It stays a separate middleware so the default keeps the stable name `csp`.
-      # No report-uri: csp-reporter is cluster-internal HTTP, which a browser cannot reach.
-      Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
-        img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob: data:; worker-src 'self'
-        blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'
-        https://authentik.h0melab.work"
----
+# There is no default CSP: an ingress gets one only if its middleware chain names one. The Grafana
+# and Alertmanager ingresses use their own, in the monitoring namespace.
+# No report-uri: a browser cannot reach a sink inside the cluster, so read results in its console.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -39,7 +23,6 @@ metadata:
 spec:
   headers:
     customResponseHeaders:
-      # This policy matches the default `csp`.
       # Applied to paperless-ngx, homepage, mealie, homehub and executor. paperless-ngx's
       # Angular UI emits inline scripts (browser-verified 2026-06-04, no eval needed).
       Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
@@ -60,7 +43,6 @@ spec:
       # 2026-06-04; also immich, home-assistant, pricebuddy, uptime-kuma, which need eval or wasm.
       # Audiobookshelf v3 uses it too: its comic reader compiles unrar.wasm, and the inline tier
       # blocked that compile in a browser probe on 2026-12-21.
-      # The default `csp` dropped eval on 2026-06-04, so a new app cannot inherit it by accident.
       Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
         'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob: data:;
         worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'

@@ -24,6 +24,7 @@ You back up the cluster's secrets manually with the scripts in `.backup/`, separ
 | Not in Git | `.gitignore` excludes the archives and the `.backup/secrets/` output; the scripts are tracked |
 | No default passphrase | You must choose one |
 | Passphrase | Keep it in 1Password; without it the archive cannot be decrypted |
+| Archive | Move it to 1Password after each backup. The copy in `.backup/` is lost with the workstation |
 
 ### 1. Create an encrypted backup (monthly)
 
@@ -87,7 +88,7 @@ CronJobs run the data backups. [BACKUP_STRATEGY.md](../BACKUP_STRATEGY.md) has t
 Follow [setup/K3S_SETUP.md](../setup/K3S_SETUP.md) for each node: control plane first, then
 worker-node and worker-node-2, then `immich-vm`. It covers the bootstrap script, the Ansible
 config, the pinned K3s install, the join token and the kubeconfig. Read its control-plane section
-first: the first-start order there is not drilled and has a known gap.
+first: the first-start order there is not drilled.
 
 ### Step 2: Firewall
 
@@ -104,10 +105,13 @@ brew install fluxcd/tap/flux  # macOS
 
 **Run this BEFORE you bootstrap Flux.**
 
+First download the newest `secrets-backup-*.tar.gz.gpg` from 1Password into `.backup/`. If a
+`.backup/secrets/` folder is left from an earlier restore, delete it: the
+script stops if it finds one.
+
 ```bash
-cd .backup
-chmod +x secrets-restore.sh
-./secrets-restore.sh
+# From the top of this repo
+bash .backup/secrets-restore.sh
 
 # Script will:
 # 1. Auto-find latest encrypted backup
@@ -128,7 +132,7 @@ the two exceptions to the GitOps-only rule. Flux adopts the objects on its first
 `coredns` Kustomization.
 
 ```bash
-# From a checkout of this repo
+# From the top of this repo
 kubectl apply -k infrastructure/coredns/
 kubectl -n kube-system rollout status daemonset/coredns-ha --timeout=5m
 ```
@@ -151,6 +155,9 @@ watch kubectl get pods -A
 flux get kustomizations -A
 kubectl get helmrelease -A
 ```
+
+If Flux is healthy, delete `.backup/secrets/`. The restore leaves every secret there in plaintext,
+the age key included.
 
 **On a bare cluster, `apps` fails here. That does not mean the restore is broken.**
 `require-networkpolicy` is a Deny policy that counts the NetworkPolicies that exist in the target
@@ -184,7 +191,7 @@ extract() {
   done | yq 'select(.kind == "Namespace" or .kind == "NetworkPolicy")'
 }
 
-extract | kubectl apply --dry-run=server -f -    # expect 23 namespaces + 56 policies (2026-12-25)
+extract | kubectl apply --dry-run=server -f -    # expect more than 20 namespaces and more than 50 policies
 extract | kubectl apply -f -
 ```
 
@@ -426,7 +433,7 @@ Four things make a plain `kubectl run` fail here. Each was found by running it:
 | # | Problem | Fix in the Job below |
 |---|---|---|
 | 1 | **Kyverno denies it.** These policies deny: the `app` label (require-labels), requests and limits (require-resource-limits), runAsNonRoot (require-non-root), seccompProfile (require-seccomp-runtimedefault), drop ALL (require-drop-all-capabilities), `allowPrivilegeEscalation: false` (disallow-privilege-escalation), readOnlyRootFilesystem (require-readonly-rootfs) and a non-default serviceAccountName (require-non-default-serviceaccount, so `couchdb-jobs`) are each required by one of them. The `app: couchrestore` label also matches the disallow-host-path exemption, which lets the Job mount the backup `hostPath`. The webhook names only the first failing policy, so a missing field gives one misleading error, not a list. | every field is set |
-| 2 | **The ResourceQuota denies it too.** `namespace-quota` on `databases` leaves only about 800m CPU free on a running cluster, so a 1-CPU limit is rejected even after Kyverno passes. Check first: `kubectl get resourcequota namespace-quota -n databases`. In a real full restore the namespace is mostly empty, so there is room. | a 500m limit |
+| 2 | **The ResourceQuota denies it too.** `namespace-quota` on `databases` caps the CPU limits of the whole namespace, so on a running cluster a 1-CPU limit can be rejected even after Kyverno passes. Check what is free first: `kubectl get resourcequota namespace-quota -n databases`. In a real full restore the namespace is mostly empty, so there is room. | a 500m limit |
 | 3 | **`readOnlyRootFilesystem` breaks npm.** Its default `~/.npm` is not writable, so `npm install` fails and `couchrestore` is simply missing. | `HOME` and `npm_config_cache` point into the `/tmp` emptyDir |
 | 4 | **The default `--parallelism 5` breaks authentication part-way.** It shows up only after several batches succeed, so it looks like a partial success. The comment on the `couchrestore` call explains it. | `--parallelism 1` |
 
@@ -778,7 +785,11 @@ sees it at `/data`). There is no library PVC, so a restore writes onto the NAS.
 ```bash
 # 0) Pick a source tar + verify. The NAS pool is reachable from your workstation over
 #    the rsync daemon; the W2 copy (/mnt/extra-storage/immich-backup/<ts>/) is identical
-#    if you prefer restoring from the node instead.
+#    if you prefer restoring from the node instead. If the last copy to the NAS failed, the
+#    newest set is only on W2, under /mnt/extra-storage/immich-backup/: normally in .unpushed/,
+#    or, after a disk error, in .unpushed.old/ or the newest dated folder. So look there first:
+#    step 2 deletes the live library. To use a W2 set, copy its two files (immich-library.tar and
+#    immich-library.tar.sha256) into a new dated folder on the NAS pool, then set TS to it.
 NAS=192.168.1.136
 RU=$(kubectl get secret -n backup-replication nas-rsync-credentials -o jsonpath='{.data.rsync-user}' | base64 -d)
 RP=$(kubectl get secret -n backup-replication nas-rsync-credentials -o jsonpath='{.data.rsync-password}' | base64 -d)
@@ -842,21 +853,46 @@ curl -I https://immich.h0melab.work
 This is not a data restore. If a GitOps change, rather than lost data, breaks the cluster, roll
 the configuration back to a known-good commit. Before a large multi-commit infrastructure or
 security change, the owner creates a signed annotated tag (`pre-<name>-<date>`), so there is a
-stable point to return to.
+stable point to return to. Choose the newest tag from before the change that broke the cluster.
 
-| Tag | What it marks |
-|---|---|
-| `pre-ultrareview-2026-07-03` | The state before the fixes from the 2026-07-03 repo review (52 findings) |
+**The rollback replaces every tracked file with the tag's version.** Check these before you merge:
+
+| Files | What the block below does | You check |
+|---|---|---|
+| secret files that exist now | keeps the current ones, so rotated passwords and tokens stay | nothing |
+| secret files moved or deleted since the tag | brings back the old file at its old path, with its old value, and lists it | compare each listed file with the current secret. If the secret has been rotated, copy the current file over it |
+| `node-maintenance/` | takes the tag's version, which Ansible applies to the nodes | that the nodes can run that version |
+| `.github/workflows/` | takes the tag's version | that `validate.yaml` has the `ci-ok` job. Without it the required check never reports, and the PR cannot merge |
 
 ```bash
-# Inspect a handle
-git show pre-ultrareview-2026-07-03 --stat
+# List the tags with their descriptions, then see how much a rollback would undo
+git fetch origin main --tags
+git tag -l 'pre-*' -n1
+git diff --stat <tag> origin/main
 
 # Roll config back. The main ruleset blocks force pushes for everyone, so commit the tag's tree
 # on a worktree branch made from a freshly fetched origin/main, and merge it through a PR.
 # The restore also rolls back this repo's agents/ copy, so run the dotfiles copy of the script.
-git restore --source=pre-ultrareview-2026-07-03 --staged --worktree -- .
-git commit -m "Roll config back to pre-ultrareview-2026-07-03"
+# If a command fails, the block stops before the commit.
+(
+  set -euo pipefail
+  keep=$(mktemp)
+  git grep -l '^sops:' HEAD | sed 's/^HEAD://' | sort >"$keep" # the current secret files
+  [ -s "$keep" ]
+  git restore --source=<tag> --staged --worktree -- .
+  git restore --source=HEAD --staged --worktree --pathspec-from-file="$keep"
+  xargs git diff --quiet HEAD -- <"$keep" # stops if a current secret file changed
+  echo "Old secret files with no current file at the same path. Check each one before you merge:"
+  git grep --cached -l '^sops:' | sort | comm -23 - "$keep"
+  git commit -m "Roll config back to <tag>"
+)
+# Keep this on its own line: bash ignores `set -e` in a block that `&&` or `||` follows.
+[ $? -eq 0 ] && echo "ROLLBACK COMMITTED" || echo "STOPPED: do not merge. To undo: git restore --source=HEAD --staged --worktree -- ."
+```
+
+If the block printed `ROLLBACK COMMITTED`, check the listed files and commit any that you replace. Then:
+
+```bash
 ~/.agents/skills/_shared/merge-worktree.sh "$(git branch --show-current)"
 # Flux fetches main every 5 min and applies the reverted manifests (to force it: flux reconcile source git flux-system)
 ```
@@ -908,7 +944,7 @@ kubectl get ingress -A
 
 | Practice | Detail |
 |---|---|
-| Encrypt the secret backups | keep `.backup/secrets/` output on encrypted storage |
+| Encrypt the secret backups | keep only the encrypted archive. Delete `.backup/secrets/` after a restore |
 | Rotate after a recovery | rotate the sensitive tokens once the cluster is back |
 | Drill | run a restore drill regularly. There is no staging cluster, so restore into scratch databases (the CouchDB Job's `-drill` suffix) or on spare hardware. A scratch namespace alone is not enough: the volume restores write to `hostPath` directories on the node and the Immich restore writes to the NAS library, both shared with production. |
 | Keep this page current | update it when you add a secret or a service |

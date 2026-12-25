@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: loki
-      version: 22.6.1  # Renovate-managed (grafana-community lineage — OSS fork of 6.55.0)
+      version: 22.7.0  # Renovate-managed (grafana-community lineage — OSS fork of 6.55.0)
       sourceRef:
         kind: HelmRepository
         name: grafana-community
@@ -26,7 +26,6 @@ spec:
       retries: 3
       remediateLastFailure: true
   rollback:
-    recreate: true
     cleanupOnFail: true
   # No postRenderer here: the chart reads priorityClassName from values and sets
   # seccompProfile RuntimeDefault on its workloads itself.
@@ -133,8 +132,8 @@ spec:
       image:
         # The chart default floats 1.31-alpine, so pin the tag. Spell out repository too:
         # Renovate cannot resolve a bare tag.
-        repository: nginxinc/nginx-unprivileged
-        tag: "1.31.7-alpine"
+        repository: nginx/nginx-unprivileged
+        tag: "1.31.11-alpine"
       resources:
         requests:
           cpu: 10m
