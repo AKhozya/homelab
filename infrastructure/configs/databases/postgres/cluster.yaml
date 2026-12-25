@@ -55,7 +55,6 @@ spec:
           CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
           CREATE EXTENSION IF NOT EXISTS pg_trgm CASCADE;
           CREATE EXTENSION IF NOT EXISTS unaccent CASCADE;
-          CREATE EXTENSION IF NOT EXISTS uuid-ossp CASCADE;
   managed:
     roles:
       - name: postgres-admin
