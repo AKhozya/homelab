@@ -3,9 +3,16 @@ kind: Deployment
 metadata:
   name: homehub
   namespace: homehub
+  annotations:
+    # Remove after the first reconcile: server-side apply cannot switch a live Deployment to
+    # Recreate, so Flux deletes and creates this one once. PVCs stay.
+    kustomize.toolkit.fluxcd.io/force: enabled
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  # Recreate: a rolling update runs the old and new pods against the same data volume at once.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: homehub
