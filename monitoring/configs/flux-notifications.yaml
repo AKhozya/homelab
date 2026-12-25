@@ -1,5 +1,6 @@
 ---
-# Reuses the existing alertmanager-telegram secret (bot_token key)
+# Shares the alertmanager-telegram Secret with Alertmanager. Flux reads the key `token`.
+# Alertmanager reads the key `bot_token`. Keep both equal.
 # Note: channel (chat_id) cannot be stored in secret - Flux Provider limitation
 apiVersion: notification.toolkit.fluxcd.io/v1
 kind: Provider
@@ -18,7 +19,6 @@ metadata:
   name: flux-gitops
   namespace: monitoring
 spec:
-  # spec.summary deprecated (removed at Alert v1 GA, Flux 2.10) — eventMetadata.summary replaces it
   eventMetadata:
     summary: "🔄 Flux GitOps Events"
   providerRef:

@@ -229,18 +229,6 @@ spec:
             group_wait: 0s
             repeat_interval: 10m
           - matchers:
-              - alertname = InfoInhibitor
-            receiver: 'null'
-          - matchers:
-              - alertname = KubeCPUOvercommit
-            receiver: 'null'
-          - matchers:
-              - alertname = KubeMemoryOvercommit
-            receiver: 'null'
-          - matchers:
-              - alertname = KubeAPIErrorBudgetBurn
-            receiver: 'null'
-          - matchers:
               - alertname =~ "^(BackupJobFailed|BackupCronJobMissedSchedule|BackupJobRunningTooLong|NoRecentBackups|NoRecentImmichBackup)$"
             receiver: 'telegram-backup'
             continue: false
@@ -254,12 +242,7 @@ spec:
             target_matchers:
               - severity = warning
             equal: [namespace, alertname]
-          - source_matchers:
-              - alertname = InfoInhibitor
-            target_matchers:
-              - severity = info
         receivers:
-        - name: 'null'
         - name: 'deadman'
           webhook_configs:
           # url_file keeps the secret UUID out of the plaintext HelmRelease config;

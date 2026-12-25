@@ -32,7 +32,9 @@ spec:
   hard:
     requests.cpu: "5"
     requests.memory: 8Gi
-    limits.cpu: "20"
+    # The nightly PostgreSQL, CouchDB and MySQL backup pods start within 15 minutes and need 2.5
+    # CPU of limits together, on top of the databases.
+    limits.cpu: "24"
     limits.memory: 20Gi
     pods: "50"
     services: "50"

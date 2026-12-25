@@ -23,7 +23,7 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "Both Blocky pods down — DNS LAN-wide outage"
+            summary: "Both Blocky pods are down. LAN DNS now depends on the control-plane fallback (192.168.1.127)"
         - alert: BlockyHighErrorRate
           expr: |
             sum(rate(blocky_response_total{response_code!~"NOERROR|NXDOMAIN"}[5m]))
