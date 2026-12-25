@@ -259,7 +259,13 @@ spec:
                 echo "Homelab repo exists, syncing to origin/main (hard reset — survives force-push/rewrite)..."
                 # Explicit destination refspec — see the dotfiles fetch above for why.
                 git -C ~/source-code/homelab fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' || true
-                git -C ~/source-code/homelab reset --hard origin/main || true
+                # The reset removes commits that origin/main lacks, so a branch must hold them first.
+                if unpushed=$(git -C ~/source-code/homelab rev-list --count HEAD --not origin/main) &&
+                  { [ "$unpushed" = 0 ] || git -C ~/source-code/homelab branch "unpushed-$(date +%Y%m%d-%H%M%S)" HEAD; }; then
+                  git -C ~/source-code/homelab reset --hard origin/main || true
+                else
+                  echo "WARN: homelab checkout not reset — could not keep the commits that origin/main lacks" >&2
+                fi
               else
                 echo "Cloning homelab repo..."
                 mkdir -p ~/source-code
@@ -583,6 +589,18 @@ spec:
                 if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
                   echo "[$label] upstream moved $before -> $after but tree DIRTY — skip reset (in-flight work)"
                   return 0
+                fi
+                # A clean tree can still hold commits that origin lacks. --ff-only never drops one, even if
+                # the bot commits at this moment. If the histories diverge, homelab stays as it is until a
+                # pod restart: init saves the commits on a branch, then resets. Homelab only: the dotfiles
+                # deploy key is read-only, so the bot cannot push such a commit, and it would block that sync.
+                if [ "$label" = homelab ]; then
+                  if git -c advice.diverging=false -C "$dir" merge --ff-only --quiet "origin/$branch"; then
+                    echo "[$label] HEAD $(git -C "$dir" rev-parse HEAD), origin/$branch $after"
+                    return 0
+                  fi
+                  echo "[$label] cannot fast-forward $before -> $after — checkout left as it is"
+                  return 1
                 fi
                 if git -C "$dir" reset --hard "origin/$branch" --quiet; then
                   echo "[$label] reset $before -> $after"

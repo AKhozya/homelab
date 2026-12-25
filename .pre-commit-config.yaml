@@ -2,7 +2,9 @@
 # Local subset of the .github/workflows/validate.yaml gates.
 # shellcheck uses CI's `-S warning` threshold. yamllint runs `--strict`, which CI does not.
 # kubeconform per Kustomize root, helm-render and the analysis drift check run in CI only.
-# Install: pre-commit install && pre-commit install --hook-type commit-msg
+# Install: pre-commit install --allow-missing-config
+# If pre-commit refuses because core.hooksPath is set, first run `git config --unset core.hooksPath`.
+# Worktrees share the hooks of the main checkout. A branch without this file still commits.
 # Run-all-files: pre-commit run -a
 
 repos:
@@ -17,15 +19,17 @@ repos:
             .*-secrets\.yaml|
             .*credentials.*\.yaml|
             clusters/flux-system/gotk-components\.yaml|
+            .*/fixtures/.*|
             agents/skills/.*|
             agents/rules/AGENTS\.global\.md
           )$
-      # agents/skills and AGENTS.global.md are byte copies from dotfiles, and
+      # Fixtures are recorded bytes. agents/skills and AGENTS.global.md are byte copies from dotfiles, and
       # scripts/sync-agents.sh --check reports any byte a hook changes as drift.
       - id: end-of-file-fixer
         exclude: |
           (?x)^(
             .*\.sops\.yaml|
+            .*/fixtures/.*|
             agents/skills/.*|
             agents/rules/AGENTS\.global\.md
           )$
