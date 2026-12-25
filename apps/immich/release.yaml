@@ -106,40 +106,6 @@ spec:
                         readinessProbe:
                           timeoutSeconds: 5
   values:
-    controllers:
-      main:
-        containers:
-          main:
-            env:
-              # Not the PgBouncer pooler: Immich's startup advisory lock needs one session, and
-              # transaction pooling does not keep it ("you don't own a lock of type ExclusiveLock").
-              DB_HOSTNAME: main-postgres-rw.databases.svc.cluster.local
-              DB_PORT: "5432"
-              DB_DATABASE_NAME: immich
-              DB_USERNAME: immich
-              # Immich prefers vchord if the CNPG image exposes it in pg_available_extensions.
-              # The immich role cannot create that superuser-only extension, so startup fails.
-              # Pin pgvector so a CNPG image update cannot switch extensions.
-              DB_VECTOR_EXTENSION: pgvector
-              DB_PASSWORD:
-                valueFrom:
-                  secretKeyRef:
-                    name: immich-db-password
-                    key: password
-              # REDIS_URL=ioredis://<base64(json)>, held in the SOPS secret immich-redis-url. The
-              # JSON is a plain ioredis client pointed at the opstree operator's master-following
-              # Service redis-replication-master (selector redis-role=master). On failover the
-              # operator repoints that Service to the promoted master, so ioredis reconnects to the
-              # same ClusterIP. Same pattern as paperless.
-              # Rejected: client-side Sentinel discovery held a stale master and needed a manual
-              # rollout restart (2026-06-28). ioredis failoverDetector:true also recovers, but leaks
-              # sentinel connections on every failover (known ioredis bug).
-              REDIS_URL:
-                valueFrom:
-                  secretKeyRef:
-                    name: immich-redis-url
-                    key: redis-url
-
     immich:
       metrics:
         enabled: true
@@ -255,6 +221,36 @@ spec:
                 tag: v4.0.1
                 pullPolicy: IfNotPresent
               env:
+                # Set here, not under the shared controllers.main: the chart copies that block into the
+                # machine-learning pod too, which needs neither the database nor Redis.
+                # Not the PgBouncer pooler: Immich's startup advisory lock needs one session, and
+                # transaction pooling does not keep it ("you don't own a lock of type ExclusiveLock").
+                DB_HOSTNAME: main-postgres-rw.databases.svc.cluster.local
+                DB_PORT: "5432"
+                DB_DATABASE_NAME: immich
+                DB_USERNAME: immich
+                # Immich prefers vchord if the CNPG image exposes it in pg_available_extensions.
+                # The immich role cannot create that superuser-only extension, so startup fails.
+                # Pin pgvector so a CNPG image update cannot switch extensions.
+                DB_VECTOR_EXTENSION: pgvector
+                DB_PASSWORD:
+                  valueFrom:
+                    secretKeyRef:
+                      name: immich-db-password
+                      key: password
+                # REDIS_URL=ioredis://<base64(json)>, held in the SOPS secret immich-redis-url. The
+                # JSON is a plain ioredis client pointed at the opstree operator's master-following
+                # Service redis-replication-master (selector redis-role=master). On failover the
+                # operator repoints that Service to the promoted master, so ioredis reconnects to the
+                # same ClusterIP.
+                # Rejected: client-side Sentinel discovery held a stale master and needed a manual
+                # rollout restart (2026-06-28). ioredis failoverDetector:true also recovers, but leaks
+                # sentinel connections on every failover (known ioredis bug).
+                REDIS_URL:
+                  valueFrom:
+                    secretKeyRef:
+                      name: immich-redis-url
+                      key: redis-url
                 # iHD is the Intel media driver. The QSV accel setting lives in the admin UI
                 # ffmpeg settings, not here. A spike ran hevc_qsv at 25.3x, non-privileged.
                 LIBVA_DRIVER_NAME: iHD

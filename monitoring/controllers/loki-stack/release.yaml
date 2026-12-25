@@ -133,8 +133,8 @@ spec:
       image:
         # The chart default floats 1.31-alpine, so pin the tag. Spell out repository too:
         # Renovate cannot resolve a bare tag.
-        repository: nginxinc/nginx-unprivileged
-        tag: "1.31.7-alpine"
+        repository: nginx/nginx-unprivileged
+        tag: "1.31.11-alpine"
       resources:
         requests:
           cpu: 10m
