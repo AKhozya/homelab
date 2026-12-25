@@ -160,7 +160,6 @@ echo "   ✅ Authentik"
 
 # Immich
 kubectl create namespace immich --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f "${BACKUP_DIR}/secrets/immich-admin-credentials.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/immich-db-password.json"
 [ -f "${BACKUP_DIR}/secrets/immich-redis-url.json" ] && kubectl apply -f "${BACKUP_DIR}/secrets/immich-redis-url.json"
 echo "   ✅ Immich"

@@ -111,7 +111,6 @@ echo "📦 Backing up application secrets..."
 kubectl get secret authentik -n authentik -o json > "${BACKUP_DIR}/secrets/authentik.json"
 
 # Immich
-kubectl get secret immich-admin-credentials -n immich -o json > "${BACKUP_DIR}/secrets/immich-admin-credentials.json"
 kubectl get secret immich-db-password -n immich -o json > "${BACKUP_DIR}/secrets/immich-db-password.json"
 kubectl get secret immich-redis-url -n immich -o json > "${BACKUP_DIR}/secrets/immich-redis-url.json"
 

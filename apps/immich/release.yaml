@@ -258,6 +258,10 @@ spec:
                 # iHD is the Intel media driver. The QSV accel setting lives in the admin UI
                 # ffmpeg settings, not here. A spike ran hevc_qsv at 25.3x, non-privileged.
                 LIBVA_DRIVER_NAME: iHD
+                # The app is on the internet. With an empty database, the first visitor could
+                # otherwise create the admin account or start a restore. A new install needs "true"
+                # until its admin exists.
+                IMMICH_ALLOW_SETUP: "false"
               resources:
                 requests:
                   cpu: 200m

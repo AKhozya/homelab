@@ -17,7 +17,7 @@
 | Service | Endpoint | Used by |
 |---------|----------|---------|
 | Postgres pooler (PgBouncer, transaction mode) | `main-postgres-rw-pooler.databases.svc:5432` | linkwarden, paperless-ngx, mealie (verified 2026-10-02 from live specs and pooler login logs). Each app's SOPS env Secret holds the host; check with `sops -d <app secret> \| grep -o 'main-postgres-rw[a-z-]*'` |
-| Postgres direct | `main-postgres-rw.databases.svc:5432` | immich server (its startup advisory lock fails under transaction pooling), authentik (server and worker; the Secret names the pooler, but a Deployment `env` entry overrides it), blocky (query log), the wait-for-database init containers of mealie and immich, immich's admin-setup Job, the backup and extension Jobs |
+| Postgres direct | `main-postgres-rw.databases.svc:5432` | immich server (its startup advisory lock fails under transaction pooling), authentik (server and worker; the Secret names the pooler, but a Deployment `env` entry overrides it), blocky (query log), the wait-for-database init containers of mealie and immich, the backup and extension Jobs |
 | MySQL HAProxy | `main-mysql-haproxy.databases.svc:3306` | uptime-kuma, home-assistant, pricebuddy |
 | Redis HA master (static) | `redis-replication-master.databases.svc:6379` | paperless, blocky, immich |
 | Redis HA Sentinel | `redis-sentinel-sentinel.databases.svc:26379` | operator-internal failover only; no direct app clients |
@@ -42,7 +42,7 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 
   | NP | Pod selector |
   |---|---|
-  | `audiobookshelf-init-egress`, `home-assistant-admin-setup-egress`, `immich-admin-setup-egress` | `batch.kubernetes.io/job-name=<job>` |
+  | `audiobookshelf-init-egress`, `home-assistant-admin-setup-egress` | `batch.kubernetes.io/job-name=<job>` |
   | `immich-vm-heal-egress` | `app.kubernetes.io/name: immich-vm-heal` |
   | `cloudflared-route-sync-egress` | `app.kubernetes.io/name: cloudflared-route-sync` |
 

@@ -7,14 +7,11 @@ resources:
   - repository.yaml
   - release.yaml
   - ml-cache-pvc.yaml
-  - admin-setup-job-networkpolicy.yaml
-  - admin-setup-job.yaml
   - networkpolicy.yaml
   - ingress.yaml
   - certificate.yaml
   - immich-db-password-secret.yaml
   - immich-redis-url-secret.yaml
-  - admin-secret.yaml
   # OIDC config is stored in immich's DB (configured via admin web UI)
   # GPU-node watchdog: SSHes to the NAS and drives virsh (see gpu-node/README.md)
   - gpu-node/heal-serviceaccount.yaml
