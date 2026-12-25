@@ -54,6 +54,7 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
   | If | Then |
   |---|---|
   | a cloudflared pod starts | its init container sends the routes to Cloudflare |
+  | that send fails after its retries | cloudflared starts with the routes stored at Cloudflare, and `CloudflareRoutesNotSent` warns. A removed hostname can still be public |
   | the hourly CronJob `cloudflared-route-sync` (`infrastructure/configs/cloudflare/route-sync/`) finds a difference between Cloudflare and Git | its run fails, and `JobFailed` warns every hour until they match. The job writes only if `SYNC_WRITE` is `"true"`, and the manifest does not set it |
   | a route change merges | wait until Flux applies the Secret, then delete one cloudflared pod. The next hourly run must log `in sync` |
 

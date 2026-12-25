@@ -18,6 +18,14 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-25 — Cloudflare routes: a warning if they differ from Git, and a tunnel that starts without the API
+
+| Item | Change |
+|---|---|
+| Hourly job | if the routes at Cloudflare differ from Git, the run of `cloudflared-route-sync` fails, so `JobFailed` warns every hour until they match. Before, it logged the difference and reported success. The job never writes |
+| Tunnel start | if Cloudflare's API does not accept the routes, the init container retries temporary failures up to three times. Then cloudflared starts with the routes stored at Cloudflare, and the Loki alert `CloudflareRoutesNotSent` warns. Before, the pod did not start |
+| Migration | the init container remains the only writer. Steps 2-6 of the plan of 2026-11-18, which give that role to the job, are not done |
+
 ### 2026-12-25 — Fixes and cuts from the repo-wide clean-up audit
 
 An audit of every tracked file looked for code and text that does no work. These changes came first; each is its own PR.
