@@ -61,6 +61,9 @@ spec:
         - -c
         - |
           set -e
+          # If the send fails, cloudflared must still start: Cloudflare keeps the routes it has. The
+          # Loki alert CloudflareRoutesNotSent matches this line.
+          trap '[ "$?" -eq 0 ] || echo "Route send FAILED, starting with the routes stored at Cloudflare"; exit 0' EXIT
           CONFIG="/etc/cloudflared/config/config.yaml"
           TOKEN=$(cat /etc/cloudflared/api-token/api-token)
           ACCOUNT="${CF_ACCOUNT_ID}"
@@ -124,7 +127,10 @@ spec:
           COUNT=$(printf '%s' "$RULES" | grep -o '{"' | wc -l | tr -d ' ')
           echo "Syncing ${COUNT} ingress rules to Cloudflare API..."
 
-          HTTP_CODE=$(curl -s -o /tmp/response.json -w "%{http_code}" \
+          # A retry is safe if no other pod sends a different list in between. The hourly
+          # route-sync job reports a list that differs from git.
+          HTTP_CODE=$(curl -sS -o /tmp/response.json -w "%{http_code}" \
+            --max-time 20 --retry 3 --retry-all-errors \
             -X PUT "$API" \
             -H "Authorization: Bearer ${TOKEN}" \
             -H "Content-Type: application/json" \
@@ -135,6 +141,7 @@ spec:
           else
             echo "Config sync FAILED (HTTP ${HTTP_CODE})"
             cat /tmp/response.json
+            echo
             exit 1
           fi
         securityContext:
