@@ -1211,11 +1211,12 @@ release_stalls() {
   done <"$T/k/stall.pids"
 }
 # gone_pid PID: PID, exactly one number, has exited. A zombie counts: its parent may reap it late,
-# and kill -0 still finds it.
+# and kill -0 still finds it. ps prints nothing for a PID that does not exist. If it fails for
+# another reason, its message in $st makes the PID count as not gone.
 gone_pid() {
   local st
   [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || return 1
-  st=$(ps -o stat= -p "$1" 2>/dev/null)
+  st=$(ps -o stat= -p "$1" 2>&1)
   st=${st//[[:space:]]/}
   [[ -z $st || $st == Z* ]]
 }
@@ -1227,6 +1228,21 @@ all_gone() {
     gone_pid "$p" || return 1
   done
   ((n > 0))
+}
+t_gone_pid() {
+  local pid
+  new_env
+  sleep 0 &
+  pid=$!
+  wait "$pid"
+  chk_true "gone_pid: a process that ended" gone_pid "$pid"
+  chk_true "gone_pid: a running process is not gone" not gone_pid "$$"
+  ps() {
+    echo "ps: cannot read the process table" >&2
+    return 1
+  }
+  chk_true "gone_pid: if ps fails, the process is not gone" not gone_pid "$pid"
+  unset -f ps
 }
 now_us() { printf '%s' "${EPOCHREALTIME/[.,]/}"; }
 
@@ -2309,6 +2325,8 @@ t_downtime_fails() {
 an empty reply|
 the replica|main-mysql-mysql-1.main-mysql-mysql.databases:3306\n
 a second line|main-mysql-mysql-0.main-mysql-mysql.databases:3306\ndone\n
+a blank second line|main-mysql-mysql-0.main-mysql-mysql.databases:3306\n\n
+no newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306
 a NUL byte for the newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306\0
 CASES
   move_env
@@ -4039,8 +4057,8 @@ sab_expect() {
     return 0
   fi
   if [[ $(wc -l <"$T/out" | tr -d ' ') == 1 && $(<"$T/out") =~ $RESULT_RE ]]; then ok "$name: one valid stdout line"; else bad "$name: one valid stdout line ($(show))"; fi
-  chk "$name: the line's run, worker, from= and to=" "$NM_RUN_ID $W $(sw_from_to)" \
-    "$(field run) $(field worker) $(field from) $(field to)"
+  chk "$name: the line's run, db, worker, from= and to=" "$NM_RUN_ID mysql $W $(sw_from_to)" \
+    "$(field run) $(field db) $(field worker) $(field from) $(field to)"
   case $RC in
   0)
     chk "$name: exit 0 only on the moved path" moved "$1"

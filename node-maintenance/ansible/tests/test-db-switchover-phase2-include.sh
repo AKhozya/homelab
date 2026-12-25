@@ -686,6 +686,10 @@ t_real_driver() {
 }
 
 mapfile -t all_cases < <(compgen -A function t_)
+if ((${#all_cases[@]} == 0)); then
+  echo "found no t_ function" >&2
+  exit 1
+fi
 if (($# > 0)); then all_cases=("${@/#/t_}"); fi
 
 # Each case runs in its own subshell and case directory; its output goes to a file so parallel
