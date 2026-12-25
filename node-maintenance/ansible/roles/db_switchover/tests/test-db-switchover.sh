@@ -513,7 +513,7 @@ run_watched() {
   RUN_PID=$!
   set +m
   wait_or_kill "$RUN_PID" "${RUN_LIMIT:-900}"
-  RUN_PID='' RC=$WOK_RC RUN_END_US=$(now_us)
+  RUN_PID='' RC=$WOK_RC RUN_END_US=$WOK_END_US
   if ((WOK_FIRED == 0)); then return 0; fi
   for f in "${FUNCNAME[@]}"; do
     if [[ -z $name && $f == t_* ]]; then name=${f#t_}; fi
@@ -563,12 +563,13 @@ job_spec() {
 # status at once: on 5.2.21, `wait -n` skips that PID ("no such job") and waits out the sleep;
 # 5.3.20 finds it. Sets WOK_RC to PID's status, WOK_NAMED to child, bound, none or unlisted,
 # WOK_FIRED to 1 if the kill was sent, and WOK_BOUND to the sleep's PID (empty if unlisted),
-# which it always ends and reaps.
+# which it always ends and reaps. Sets WOK_END_US to the time the wait ended.
 wait_or_kill() {
   local w rc
   WOK_FIRED=0 WOK_BOUND=''
   if ! job_spec "$1"; then
     reap_child "$1"
+    WOK_END_US=${EPOCHREALTIME/[.,]/}
     WOK_RC=$REAP_RC WOK_NAMED=unlisted
     return 0
   fi
@@ -582,6 +583,8 @@ wait_or_kill() {
     } 2>/dev/null
     if [[ -n ${w:-} ]] || ((rc <= 128)); then break; fi
   done
+  # Before the clean-up below: a test that compares this time with a deadline must not count it.
+  WOK_END_US=${EPOCHREALTIME/[.,]/}
   if [[ ${w:-} == "$1" ]]; then
     WOK_RC=$rc WOK_NAMED=child
   else
@@ -1210,7 +1213,7 @@ t_real_deadline_expiry() {
     }' mysql-move worker-node
   wait_or_kill "$BG_PID" 300
   RC=$WOK_RC
-  END_US=$(now_us)
+  END_US=$WOK_END_US
   read -r limit before dl left <"$T/dl" 2>/dev/null
   dur=$(sed -n 's/^--foreground -k 5 \([0-9.]*\) .*maintenance-state\.sh.*/\1/p' "$T/timeout.args" 2>/dev/null | head -n 1)
   want=$(if [[ $left =~ ^[0-9]+$ ]]; then printf '%d.%06d' $((left / 1000000)) $((left % 1000000)); fi)
@@ -2067,7 +2070,6 @@ t_list_read_fails() {
   chk "$name: one size read, through the open fd" 1 "$(grep -c '^/dev/fd/[0-9]*$' "$T/size-reads")"
   chk "$name: no size read by path" 0 "$(grep -vc '^/dev/fd/[0-9]*$' "$T/size-reads")"
 }
-# A run that hangs, with a child that hangs too: both end at the bound, the harness reports it.
 t_run_bound() {
   local name="run_bound"
   new_env
