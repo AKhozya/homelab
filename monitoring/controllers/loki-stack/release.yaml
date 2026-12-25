@@ -26,7 +26,6 @@ spec:
       retries: 3
       remediateLastFailure: true
   rollback:
-    recreate: true
     cleanupOnFail: true
   # No postRenderer here: the chart reads priorityClassName from values and sets
   # seccompProfile RuntimeDefault on its workloads itself.

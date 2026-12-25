@@ -26,7 +26,6 @@ spec:
       retries: 3
       remediateLastFailure: true
   rollback:
-    recreate: true
     cleanupOnFail: true
   driftDetection:
     mode: enabled

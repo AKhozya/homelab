@@ -24,7 +24,7 @@ For any pre-commit reviewer (the opposite-family peer loop in AGENTS.md). The re
 
   | App | DNS |
   |---|---|
-  | `blocky` | its own: kube-dns podSelector + DoT 853 + public resolvers |
+  | `blocky` | its own: kube-dns podSelector + DNS-over-HTTPS on 443 + plain 53 to look up the resolvers |
   | `obsidian` | its own: ns-wide `podSelector: {}` NP that also feeds its `couchdb-init` Job's DNS |
   | `rustdesk` | none: both NPs deny all egress on purpose |
 - **An egress NP isolates Job pods.** Any NP with `policyTypes:[Egress]` selecting a pod flips it from unrestricted→deny-except-listed. The `allow-dns-egress` baseline deliberately EXCLUDES Jobs via `podSelector.matchExpressions:[{key: batch.kubernetes.io/job-name, operator: DoesNotExist}]` (canonical label on K3s ≥1.27) so the setup Jobs keep their other traffic. A ns-wide `podSelector:{}` egress NP that forgets this exclusion silently breaks Jobs on their next run — flag it.
