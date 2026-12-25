@@ -13,7 +13,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-${{ github.ref }}
+  # Push runs take a unique group, so a second merge never cancels the run of the first. The
+  # database switchover tests skip a push that left their files unchanged, so the later run can
+  # skip what the cancelled one had to test.
+  group: validate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
