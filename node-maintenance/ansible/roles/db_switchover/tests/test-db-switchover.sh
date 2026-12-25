@@ -5044,7 +5044,7 @@ t_lock_wait_caller_killed() {
 # run's marker. Each case aborts with exit 3 (or a signal before a checkpoint) at a phase boundary.
 # shellcheck disable=SC2016 # shell text for move_direct
 t_guard_phases() {
-  local name how abort="the call exited with status 3 outside its result line"
+  local name how step fn cmd abort="the call exited with status 3 outside its result line"
   for how in 'exit 3' 'kill -TERM $BASHPID'; do
     name="guard_phases: after the marker link, $how"
     move_env
@@ -5107,6 +5107,16 @@ t_guard_phases() {
   expect_result "$name" 20 stop marker-not-removed
   chk "$name: the results file holds only the moved line" 1 "$(wc -l <"$(results_file)" | tr -d ' ')"
   chk_true "$name: the log names the failed append" grep -qF "cannot append the stop line" "$T/log/runs/run-A.log"
+  for how in 'endpoint move_endpoint_wait started=' 'haproxy move_haproxy started=' \
+    'final-check move_final_check post_reads' 'move-record cmd_mysql_move MV_REASON='; do
+    read -r step fn cmd <<<"$how"
+    name="guard_phases: exit in the $step step"
+    move_env
+    move_direct "$(at_cmd "$fn" "$cmd" 'exit 3')"
+    chk_true "$name: the hook ran" test -e "$T/at-cmd"
+    expect_result "$name" 20 stop unplanned-exit
+    chk "$name: step, marker" "$step kept" "$(field step) $(own_marker)"
+  done
   for how in 'finish moved' 'finish skip'; do
     name="guard_phases: exit at the planned $how, after its publication"
     move_env
