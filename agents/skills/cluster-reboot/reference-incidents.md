@@ -148,10 +148,11 @@ printf '{}' | kubectl -n claude-telegram exec -i deploy/claude-telegram -c claud
 
 ## Why controller-owned terminal pods linger
 
-**Controller-owned terminal pods.** A reboot leaves one per evicted pod, because nothing reaps
-them: the ReplicaSet controller ignores terminal pods it owns and the pod-GC controller acts only
-past `--terminated-pod-gc-threshold` (12500). They keep `DeploymentReplicasMismatch` /
-`PodRunningNotReady` / `*PodNotRunning` firing — 14 and 4 alerts (2 critical) on 2026-08-01, 11
+**Controller-owned terminal pods.** A reboot leaves one per evicted pod. The
+ReplicaSet controller ignores terminal pods it owns. The pod-GC controller acts only past
+`--terminated-pod-gc-threshold`, which this cluster sets to 20, so the leftovers of one reboot can
+stay under it. They keep `DeploymentReplicasMismatch` firing, and the `Failed` ones keep
+`PodPhaseNotRunning` firing — 14 and 4 alerts (2 critical) on 2026-08-01, 11
 more on 2026-08-08.
 
 ## How the post-run Claude review fires

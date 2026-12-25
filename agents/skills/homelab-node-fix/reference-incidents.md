@@ -70,11 +70,11 @@ Prevention: space reboots until each node is fully `Ready`, not just `uptime > 2
 `/dev/nvme0n1` ↔ `/dev/nvme1n1` enumeration flips on PCIe probe order. NEVER pin a raw `/dev/nvmeXn1pY` in ansible `host_vars` (swap_path, mounts) — it silently breaks after a reboot and tempts a "fix" that just flips the number back (W1 swap flip-flopped twice before `7709760c` fixed it). Use the stable symlink: `/dev/disk/by-uuid/<uuid>` (the verify task `readlink -f` resolves it to the current device). LVM paths (`/dev/<vg>/<lv>`) and file paths (`/swapfile`) are already stable.
 
 **3. `node-maintenance-sync failed (exit=1)` is usually a CASCADE, not a git problem.**
-The sync service runs an initial drift-heal (`node-maintenance-config.service`) after `git pull`. If that drift-heal fails, sync reports `exit=1` even though `git pull` succeeded. Don't chase git — read the config service first:
+The sync service runs an initial drift-heal (`node-maintenance-config.service`) after `git pull`. If that drift-heal fails, sync reports `exit=1` even though `git pull` succeeded. So read the config service's log first, not git. The playbook output goes to this file, not to the journal:
 ```bash
-ssh -p 65300 akhozya@gmk-k3s-control-plane "journalctl -u node-maintenance-config.service --no-pager -n 60 | grep -iE 'fatal|failed=|PLAY RECAP|TASK \['"
+ssh -p 65300 akhozya@gmk-k3s-control-plane "grep -iE 'fatal|failed=|PLAY RECAP|TASK \[' /var/log/node-maintenance/config-latest.log | tail -60"
 ```
-The real failing task name is in there (e.g. `Verify swap active`). The deployed ansible copy lives at `/etc/node-maintenance/ansible/` (rsync'd by install.sh) and can lag the repo if a prior sync aborted — a stale rendered value in an alert (`path=/swapfile`) can come from that lag.
+Each run overwrites that file. `config-archive/` beside it keeps the earlier runs. The real failing task name is in there (e.g. `Verify swap active`). The deployed ansible copy lives at `/etc/node-maintenance/ansible/` (rsync'd by install.sh) and can lag the repo if a prior sync aborted — a stale rendered value in an alert (`path=/swapfile`) can come from that lag.
 
 ## Staged / single-node node-config changes (DNS, NIC, anything load-bearing)
 
@@ -184,4 +184,4 @@ Wraps `sudo pacman -Syy` via `ssh -t` — user enters password live.
 
 ## Faillock helper
 
-Faillock helper: `~/.agents/skills/_shared/faillock-via-cp.sh <worker-node|worker-node-2> [akhozya|z3us]` — resets pam_faillock for the locked user via CP-hosted ansible (worker NOPASSWD bypass; user enters the CP sudo password once).
+Faillock helper: `~/.agents/skills/_shared/faillock-via-cp.sh <worker-node|worker-node-2|immich-vm> [akhozya|z3us]` — resets pam_faillock for the locked user via CP-hosted ansible (worker NOPASSWD bypass; user enters the CP sudo password once).

@@ -8,8 +8,8 @@ Run `~/.agents/skills/_shared/worktree-cleanup-selfcheck.sh` after any edit to t
 
 | Script | Fixture |
 | --- | --- |
-| `worktree-cleanup-selfcheck.sh` (101 cases) | a scratch repo with a bare remote, plus one small repo per later case |
-| `worktree-cleanup-gh-selfcheck.sh` (68 cases) | a second scratch repo with a `trunk` default branch, a `github.com` origin URL and a stubbed `gh` |
+| `worktree-cleanup-selfcheck.sh` | a scratch repo with a bare remote, plus one small repo per later case |
+| `worktree-cleanup-gh-selfcheck.sh` | a second scratch repo with a `trunk` default branch, a `github.com` origin URL and a stubbed `gh` |
 
 `worktree-cleanup-selfcheck.sh` covers:
 

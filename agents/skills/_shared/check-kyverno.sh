@@ -6,7 +6,7 @@
 # Usage:
 #   check-kyverno.sh             # print "<count> <policy>" per offender
 #   check-kyverno.sh --count     # print "violations=N policies=M"
-#   check-kyverno.sh --json      # full failing results as JSON array
+#   check-kyverno.sh --json      # failing results as a JSON array, each with its namespace, kind and name
 #   check-kyverno.sh --summary   # pass/fail/warn totals across all reports
 #   check-kyverno.sh --modes     # per-offender top-20 + vpol actions/READY table
 
@@ -18,7 +18,9 @@ if ! RAW="$(kubectl get policyreport -A -o json 2>/dev/null)"; then
   echo "policyreport fetch failed" >&2
   exit 2
 fi
-JSON="$(printf '%s' "$RAW" | jq '[.items[].results[]? | select(.result=="fail")]')"
+# The workload is in the report's own .scope: Kyverno leaves .resources of a result empty.
+JSON="$(printf '%s' "$RAW" | jq '[.items[] | . as $rep | .results[]? | select(.result=="fail")
+  | . + {namespace: ($rep.metadata.namespace // "-"), kind: ($rep.scope.kind // "?"), name: ($rep.scope.name // "?")}]')"
 
 case "$MODE" in
 text)
@@ -37,7 +39,7 @@ text)
   ;;
 --modes)
   echo "=== violations by policy (top 20) ==="
-  echo "$JSON" | jq -r '.[] | "\(.policy): \(.resources[0].namespace)/\(.resources[0].name)"' |
+  echo "$JSON" | jq -r '.[] | "\(.policy): \(.namespace)/\(.kind)/\(.name)"' |
     sort | uniq -c | sort -rn | awk 'NR<=20'
   echo
   echo "=== policy actions (CEL ValidatingPolicies — sole engine since 2026-07-12) ==="

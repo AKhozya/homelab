@@ -39,8 +39,12 @@ object that a pod created. For a chart, set the field in its HelmRelease.
 
 A graceful node shutdown puts every evicted pod into a terminal phase. The ReplicaSet
 controller ignores terminal pods it owns. The pod-GC controller acts only past
-`--terminated-pod-gc-threshold`, default **12500**, which a homelab never reaches. They keep
-`DeploymentReplicasMismatch` / `PodRunningNotReady` / `PodPhaseNotRunning` firing.
+`--terminated-pod-gc-threshold`, which this cluster sets to **20**
+(`k3s_terminated_pod_gc_threshold`), so the leftovers of one reboot can stay under it. They keep
+`DeploymentReplicasMismatch` firing, and the `Failed` ones keep `PodPhaseNotRunning` firing.
+
+Past that limit, the pod-GC controller deletes the oldest finished pods, Job pods included. So a
+finished Job pod can vanish before its Job's TTL ends.
 
 **Most are `Succeeded`, not `Failed`** — a container that handles SIGTERM exits 0. The
 `Failed/evicted pods` row above uses `--field-selector=status.phase=Failed` and sees almost

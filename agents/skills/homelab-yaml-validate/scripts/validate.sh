@@ -61,10 +61,13 @@ case "$mode" in
   flux build kustomization "$NAME" --path "$KPATH" --kustomization-file "$CLUSTER_FILE"
   ;;
 *)
+  encrypted='(.kind == "Secret" and has("sops"))'
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
   for f in "$@"; do
     [ -f "$f" ] || {
-      echo "[SKIP] $f (not a file)"
-      continue
+      echo "[FAIL] $f: no such file"
+      exit 1
     }
     echo "=== $f ==="
 
@@ -76,33 +79,56 @@ case "$mode" in
       exit 1
     fi
 
-    if kubeconform -strict -summary -ignore-missing-schemas "$f" >/dev/null 2>&1; then
+    # The schemas reject the `sops:` field of an encrypted Secret, so drop it first, as CI does.
+    # On any other kind the field is a mistake and stays.
+    yq "with(select($encrypted); del(.sops))" "$f" >"$WORK/schema.yaml"
+    if out="$(kubeconform -strict -summary -ignore-missing-schemas "$WORK/schema.yaml" 2>&1)"; then
       echo "[PASS] kubeconform (schema)"
     else
       echo "[FAIL] kubeconform:"
-      kubeconform -strict -summary -ignore-missing-schemas "$f" || true
+      echo "$out"
       exit 1
     fi
 
-    if kubectl apply -f "$f" --dry-run=client >/dev/null 2>&1; then
+    # The API server rejects `sops:` too, so kubectl gets only the other objects in the file.
+    target="$f"
+    # Plain assignments: if yq fails, `set -e` stops here instead of skipping the kubectl steps.
+    secrets="$(yq -N "select($encrypted) | .metadata.name" "$f")"
+    if [ -n "$secrets" ]; then
+      target="$WORK/plain.yaml"
+      yq "select($encrypted | not)" "$f" >"$target"
+      echo "[SKIP] kubectl dry-runs of $(grep -c . <<<"$secrets") encrypted Secret(s)"
+      kinds="$(yq -N '.kind // ""' "$target")"
+      [ -n "$kinds" ] || continue
+    fi
+
+    if out="$(kubectl apply -f "$target" --dry-run=client 2>&1)"; then
       echo "[PASS] kubectl dry-run=client"
     else
       echo "[FAIL] kubectl dry-run=client:"
-      kubectl apply -f "$f" --dry-run=client 2>&1 || true
+      echo "$out"
       exit 1
     fi
 
-    if kubectl apply -f "$f" --dry-run=server >/dev/null 2>&1; then
+    if out="$(kubectl apply -f "$target" --dry-run=server 2>&1)"; then
       echo "[PASS] kubectl dry-run=server (incl. Kyverno admission)"
     else
-      out="$(kubectl apply -f "$f" --dry-run=server 2>&1 || true)"
-      if grep -q 'unknown field "sops"' <<<"$out"; then
-        echo "[SKIP] kubectl dry-run=server (SOPS overlay — use --kustomize or --flux mode)"
-      elif grep -q 'field is immutable' <<<"$out" && grep -q 'kustomize.toolkit.fluxcd.io/force' "$f"; then
-        # Existing resource + immutable field (e.g. Job spec.template) + Flux force:enabled
-        # → server dry-run tries an UPDATE and fails, but Flux delete+recreates it.
-        # Manifest itself is valid (lower rungs passed). False-positive — treat as PASS.
-        echo "[PASS] kubectl dry-run=server (immutable field on force-managed resource — Flux recreates)"
+      # An immutable field (a Job's spec.template) fails the dry run's UPDATE, but Flux deletes and
+      # recreates a resource that has the force annotation. Every error line must be that error:
+      # another object in the file can fail for a reason of its own.
+      other="$(grep -vE 'field is immutable|\(server dry run\)$|^Warning:|^The [A-Za-z]+ "[^"]+" is invalid: *$|^ *$' <<<"$out" || true)"
+      # Each object that the error names must have the annotation itself.
+      forced=0
+      while read -r kind name; do
+        forced=1
+        [ "$(K="$kind" N="$name" yq -N 'select(.kind == strenv(K) and .metadata.name == strenv(N)) | .metadata.annotations["kustomize.toolkit.fluxcd.io/force"]' "$target")" = enabled ] || {
+          forced=0
+          break
+        }
+      done < <(sed -n 's/^The \([A-Za-z]*\) "\([^"]*\)" is invalid.*/\1 \2/p' <<<"$out")
+      if [ -z "$other" ] && grep -q 'field is immutable' <<<"$out" && [ "$forced" = 1 ]; then
+        echo "[PASS] kubectl dry-run=server (immutable field on force-managed resource — Flux recreates):"
+        echo "$out"
       else
         echo "[FAIL] kubectl dry-run=server:"
         echo "$out"

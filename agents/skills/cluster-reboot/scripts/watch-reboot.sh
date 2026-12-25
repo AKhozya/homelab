@@ -22,10 +22,10 @@
 # state we print the sanctioned remediation; we never run it (no sudo).
 #
 # Exit 0 ONLY if: all 4 nodes Ready, the 3 workers ClusterIP-healthy (the CP's probe is advisory),
-# CP loopback healthy, phase2-pending absent, the package upgrade VERIFIED clean on every reporting
-# node (unverifiable counts as failure — exit-0 asserts "packages upgraded"), AND the phase1/phase2
-# reboot run is idle. The idle check covers the phase1→phase2 gap, where phase2-pending reads
-# `absent` before the worker rollout finishes (2026-05-25).
+# CP loopback healthy, at least 1 ready kube-dns endpoint, phase2-pending absent, the package
+# upgrade VERIFIED clean on every reporting node (unverifiable counts as failure — exit-0 asserts
+# "packages upgraded"), AND the phase1/phase2 reboot run is idle. The idle check covers the
+# phase1→phase2 gap, where phase2-pending reads `absent` before the worker rollout finishes (2026-05-25).
 # Otherwise: with --once exit 1; in loop mode keep polling until the deadline, then exit 1.
 #
 # Usage: watch-reboot.sh [--once] [--interval SEC] [--max-iter N]

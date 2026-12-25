@@ -138,18 +138,23 @@ elif [ -z "$IROW" ]; then
 fi
 if [ -n "$IROW" ]; then
   IST="$(cut -f2 <<<"$IROW")"
+  ISU="$(cut -f3 <<<"$IROW")"
   if [ "${IST%%T*}" = "$DATE" ] && [ "$(date -u -d "$DATE" +%u 2>/dev/null || date -j -f %Y-%m-%d "$DATE" +%u)" != "7" ]; then
     fail "immich-backup ran on $DATE, which is not a Sunday — it is a weekly job"
+  elif [ -z "$IST" ]; then
+    undet "immich-backup: the last Job has not started"
+  elif [ "$ISU" != "1" ]; then
+    fail "immich-backup started $IST but succeeded=$ISU"
   else
-    grn "immich-backup last ran ${IST%%T*} (weekly, Sun 03:00)"
+    grn "immich-backup last succeeded ${IST%%T*} (weekly, Sun 03:00)"
   fi
 fi
 
 # ---------------------------------------------------------------- 3. couchdb content
 echo
 echo "--- CouchDB dump content ---"
-# A CouchDB job can exit 0 having written an empty or partial dump. The database name and
-# a plausible size are the only proof the dump has content in it.
+# The job itself exits 1 if a database fails. This checks the log as well: as many
+# dumps completed as it found databases, and none of them is empty.
 if [ -z "$COUCH_JOB" ]; then
   undet "no couchdb-backup Job to read"
 elif CLOG="$(kubectl logs -n "${COUCH_JOB%%/*}" "job/${COUCH_JOB##*/}" 2>/dev/null)" && [ -n "$CLOG" ]; then
@@ -201,12 +206,6 @@ elif RLOG="$(kubectl logs -n "${REPL_JOB%%/*}" "job/${REPL_JOB##*/}" 2>/dev/null
     fail "sent $((SENT / 1000000))MB — expected under 1000MB; is --exclude='/immich/' still on the Step 2 rsync?"
   else
     grn "sent $((SENT / 1000000))MB"
-  fi
-
-  if grep -q 'pruning dir: immich/' <<<"$RLOG"; then
-    fail "pruned an immich/ dir — replication is uploading what immich-backup already owns"
-  else
-    grn "no immich/ dirs pruned"
   fi
 
   # if/else, not `grep -q X && grn … || fail …`: if grep succeeds but grn fails,

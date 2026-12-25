@@ -13,8 +13,8 @@
 # The deployment used strategy: Recreate, which had already deleted the old pod — a
 # blocked rollout became a 15-minute outage. Two facts make that easy to walk into:
 # the quota counts the WHOLE pod, not the one container being edited; and raising the
-# quota afterwards does not retry, because the failed ReplicaSet has backed off
-# (kubectl rollout restart).
+# quota afterwards does not retry, because the failed ReplicaSet has backed off.
+# Recovery: app-scaffold/reference-resources.md § Raising a Limit.
 #
 # Everything this script cannot establish is exit 2, never "admitted": a quota it was
 # not allowed to list, a quantity outside the Kubernetes grammar, a container whose

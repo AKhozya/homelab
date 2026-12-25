@@ -91,15 +91,15 @@ Use the fast path: `validate.sh --kustomize <path>` (already runs `kubectl kusto
 
 If steps 1-4 pass, still run step 5. Read `reference-edge-cases.md` § "Kustomize namespace-transformer conflict" for the reason.
 
-**Rule:** a resource whose namespace is *part of its meaning* (RoleBinding, ResourceQuota,
-LimitRange, per-namespace NetworkPolicy) cannot live under a kustomization that sets `namespace:`.
-Put it where `infrastructure/configs/resource-governance/` puts its per-namespace objects — a
+**Rule:** never put objects for several namespaces (for example one RoleBinding per namespace)
+under one kustomization that sets `namespace:`. An app's own NetworkPolicy may live beside the app.
+Put a set that spans namespaces where `infrastructure/configs/resource-governance/` puts its objects — a
 directory whose `kustomization.yaml` has **no** `namespace:` transformer — and leave a comment
 saying why, because the obvious tidy-up is to move it back beside the app it belongs to.
 
 ## SOPS-encrypted overlays — caveat
 
-Server dry-run fails with `strict decoding error: unknown field "sops"` on any kustomization whose Secret has a `sops:` block. The script auto-detects this and emits `[SKIP]`. Two workarounds:
+Server dry-run fails with `strict decoding error: unknown field "sops"` on any kustomization whose Secret has a `sops:` block. For a file, the script checks an encrypted Secret against the schema without that field, prints `[SKIP]` for its kubectl steps, and runs those steps for the file's other objects. Two ways to check a whole path:
 
 ### A. Build + grep (cheap, works without cluster decrypt key)
 ```bash
@@ -122,13 +122,13 @@ Server dry-run fails with `strict decoding error: unknown field "sops"` on any k
 flux build kustomization <name> --path <path> --kustomization-file clusters/<cluster>.yaml
 ```
 
-## When plain `kustomize build` FAILS but the cluster is fine (Flux root/bootstrap paths)
+## When plain `kustomize build` FAILS but the cluster is fine (`../../` file refs)
 
-The kustomize-controller is NOT `kustomize build`: it **auto-generates `kustomization.yaml`** when absent at `spec.path` (recursive) and runs `LoadRestrictionsNone` (permits `../../` parent-escape refs). So a valid, reconciling path can fail the CLI. Two CLI symptoms that are NOT real errors — do NOT read them as a wedge:
-- `unable to find one of 'kustomization.yaml' … in directory <dir>` → Flux auto-gens one; the path is fine.
-- `… is not in or below <root>` (security/load-restrictor) on `../../*.yaml` refs → add `--load-restrictor LoadRestrictionsNone`.
+The kustomize-controller is NOT `kustomize build`: it runs `LoadRestrictionsNone` (permits `../../` parent-escape refs). So a valid, reconciling path can fail the CLI. `… is not in or below <root>` (security/load-restrictor) on `../../*.yaml` refs is NOT a real error: add `--load-restrictor LoadRestrictionsNone`.
 
-Replicate the controller instead: `flux build kustomization <name> --path <path> --kustomization-file <gotk-sync.yaml | clusters/<cluster>.yaml> --dry-run` (auto-gens + LoadRestrictionsNone, no cluster needed). This is the authoritative "will Flux build it" check — use it before claiming a path migration deadlocks.
+A missing `kustomization.yaml` IS a real error: every Flux path has one, and CI builds each root with plain `kustomize build`.
+
+Replicate the controller instead: `flux build kustomization <name> --path <path> --kustomization-file <gotk-sync.yaml | clusters/<cluster>.yaml> --dry-run` (LoadRestrictionsNone, no cluster needed). This is the authoritative "will Flux build it" check — use it before claiming a path migration deadlocks.
 
 ## Homelab invariants to verify in built output
 
@@ -147,7 +147,7 @@ Other invariants live in canonical skills:
 
 ## After validation passes
 
-Commit, merge through a PR with `merge-worktree.sh`, then `fr` (the Flux reconcile script). Run `fr` on the Mac, or on cp, w1 or w2 if that node has moved to bash; immich-vm and the bot pod do not have it. See `/gitops-workflow` for the full flow.
+Commit, merge through a PR with `merge-worktree.sh`, then `fr` (the Flux reconcile script). Run `fr` on the Mac, or on cp, w1 or w2; immich-vm and the bot pod do not have it. See `/gitops-workflow` for the full flow.
 
 ## CI backstop
 

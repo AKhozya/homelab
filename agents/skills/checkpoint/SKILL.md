@@ -1,6 +1,6 @@
 ---
 name: checkpoint
-description: Use to capture or verify homelab infra state snapshots before/after major changes (upgrades, migrations, hardening). Sub-commands create/verify/list compare git SHA, nodes, pods, Flux, alerts, DBs.
+description: Use to capture or verify homelab infra state snapshots before/after major changes (upgrades, migrations, hardening). Sub-commands create/verify/list.
 ---
 
 # /checkpoint
@@ -28,6 +28,8 @@ The script collects (deterministic, identical fields every run):
 5. **Alerts** (vmalert + alertmanager via `_shared/check-alerts.sh`)
 6. **Databases** (PG ready/instances, MySQL state, CouchDB/Redis pod counts)
 7. **UTC timestamp**
+
+If the script exits 1, it wrote the file but a fetch failed. Do not use that file as a baseline: fix the cause and create the checkpoint again before the change.
 
 Output file format (auto-generated — one-line `key=value` summaries from the `_shared` scripts' `--count` mode plus fenced detail blocks; a `?` sentinel appears in any token whose fetch failed, e.g. `total=? running=? unhealthy=? stale=?` or `?/?`):
 
@@ -74,10 +76,10 @@ bash ~/.agents/skills/checkpoint/scripts/verify.sh <name>
 ```
 
 Emits one line per key (pipe-delimited):
-`GIT_SHA|<saved>|<current>|<OK|CHANGED|DEGRADED>`
-`PODS|<saved>|<current>|<OK|CHANGED|DEGRADED>`  (DEGRADED if unhealthy grew)
-`FLUX|<saved>|<current>|<OK|CHANGED|DEGRADED>`  (DEGRADED if failed grew)
-`ALERTS|<saved>|<current>|<OK|CHANGED|DEGRADED>` (DEGRADED if either count grew)
+`GIT_SHA|<saved>|<current>|<OK|CHANGED|DEGRADED|UNKNOWN>`
+`PODS|<saved>|<current>|<OK|CHANGED|DEGRADED|UNKNOWN>`  (DEGRADED if unhealthy grew)
+`FLUX|<saved>|<current>|<OK|CHANGED|DEGRADED|UNKNOWN>`  (DEGRADED if failed grew)
+`ALERTS|<saved>|<current>|<OK|CHANGED|DEGRADED|UNKNOWN>` (DEGRADED if either count grew)
 
 Format into a table + verdict. Example:
 ```
@@ -96,7 +98,7 @@ Format into a table + verdict. Example:
 Rows = exactly what `verify.sh` emits (`GIT_SHA|PODS|FLUX|ALERTS`). Nodes/DB rows are manual
 kubectl adds if the change warrants them — the script doesn't produce them.
 
-Status: OK/CHANGED/DEGRADED. DEGRADED = something got worse.
+Status: OK/CHANGED/DEGRADED/UNKNOWN. DEGRADED = something got worse. UNKNOWN = a fetch failed now or when the checkpoint was made, so run the script again or compare by hand.
 
 ### `/checkpoint list`
 ```bash

@@ -59,10 +59,8 @@ if [ -n "$ALERT" ]; then
   trap '[ -n "${PF:-}" ] && kill "$PF" 2>/dev/null || true; [ -n "${PF2:-}" ] && kill "$PF2" 2>/dev/null || true' EXIT
   sleep 1
   # /api/v1/rules not /alerts: an inactive rule still appears (state=inactive), so a dead rule
-  # is distinguishable from a typo'd name. Strip control chars — vmalert leaks raw newlines
-  # into JSON from multi-line exprs (same gotcha as vmalert-state.sh).
-  RULES="$(curl -s --max-time 10 'http://127.0.0.1:18080/api/v1/rules' 2>/dev/null | LC_ALL=C tr -d '\000-\037' || true)"
-  if [ -z "$RULES" ]; then
+  # is distinguishable from a typo'd name.
+  if ! RULES="$(curl -sf --max-time 10 'http://127.0.0.1:18080/api/v1/rules' 2>/dev/null)" || [ -z "$RULES" ]; then
     echo "(vmalert unreachable)"
   else
     MATCH="$(echo "$RULES" | jq --arg n "$ALERT" \

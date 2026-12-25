@@ -13,11 +13,11 @@ row "Failed/evicted pods" "$failed"
 
 # Counted separately because `--field-selector=status.phase=Failed` above misses most of
 # them: a container that handles SIGTERM exits 0, so a node reboot leaves mostly Succeeded
-# pods (10 of 11 on 2026-08-08). Nothing reaps either kind — the ReplicaSet controller
-# ignores terminal pods it owns, and the pod-GC controller acts only past
-# --terminated-pod-gc-threshold, default 12500. They keep DeploymentReplicasMismatch and
-# PodPhaseNotRunning firing. Job-owned pods are excluded: that history belongs to the
-# CronJob and ttlSecondsAfterFinished clears it.
+# pods (10 of 11 on 2026-08-08). The ReplicaSet controller ignores terminal pods it owns, and
+# the pod-GC controller acts only past --terminated-pod-gc-threshold, which this cluster sets
+# to 20, so the leftovers of one reboot can stay under it. They keep DeploymentReplicasMismatch
+# firing, and the Failed ones keep PodPhaseNotRunning firing. The scan leaves out Job-owned
+# pods: that history belongs to the CronJob and ttlSecondsAfterFinished clears it.
 leftover=$(kubectl get pods -A -o json |
   jq '[.items[]
          | select(.status.phase == "Failed" or .status.phase == "Succeeded")

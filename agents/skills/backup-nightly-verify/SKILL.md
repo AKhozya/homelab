@@ -1,6 +1,6 @@
 ---
 name: backup-nightly-verify
-description: 'Use the morning after a backup change, or when asked to "check last night''s backups", "did the backups run" or "verify the backup cycle". Read-only, never triggers a job: confirms all five nightly CronJobs succeeded, with log evidence for the two silent failure modes (CouchDB partial dump, replication deleting the path it uploads).'
+description: 'Use the morning after a backup change, or when asked to "check last night''s backups", "did the backups run" or "verify the backup cycle". Read-only, never triggers a job: confirms all five nightly CronJobs succeeded, checks in the logs that the CouchDB dump is complete, and catches a silent failure: replication deleting the path it uploads.'
 user-invocable: true
 ---
 
@@ -30,16 +30,16 @@ logs and report instead. A manual `couchdb-backup` is safe.
 |---|---|---|
 | 1 | Firing alerts | Uses `_shared/check-alerts.sh` (VMAlert + Alertmanager), **not** a vmsingle `ALERTS{}` query — that metric lags ~5min behind rule state |
 | 2 | Five jobs succeeded, dated today | `pvc-backup` lives in **kube-system**, the other three DB jobs in `databases`, replication in `backup-replication` |
-| 3 | `immich-backup` did *not* run | Weekly (Sun 03:00). A run on a weekday is as wrong as a missing daily one |
-| 4 | CouchDB completions == databases discovered | The job exits 0 on a partial dump. Counting against the `Found databases:` line is what catches db2 dying after db1 succeeded — matching one completion line does not |
-| 5 | Transfer under 1000MB, no `immich/` pruned | See below |
+| 3 | the latest `immich-backup` Job succeeded, and it did not run on the checked date unless that is a Sunday | Weekly (Sun 03:00). If no Job is left, the script only warns: Kubernetes deletes a finished Job after its TTL |
+| 4 | CouchDB completions == databases discovered | A second check: the job itself exits 1 on a partial dump. Counting against the `Found databases:` line is what catches db2 dying after db1 succeeded — matching one completion line does not |
+| 5 | Transfer under 1000MB | See below. After a Sunday run the log also names pruned `immich/` folders: that is the normal keep-2 |
 | 6 | `all N validated artifact(s)`, no `failed Step 1)` line, + `Source cleaned` | N varies nightly: one artifact per PVC archive plus postgres/couchdb/mysql (immich was never among them). A type that failed Step 1 is named on the `failed Step 1)` line, not shown as a short N |
 
 Schedules (UTC): postgres 03:00 · couchdb 03:05 · pvc 03:10 · mysql 03:15 · replication 03:30.
 
 ## Traps this encodes
 
-**Pick the run by `.status.startTime`, never by sorting job NAMES.** The suffix is minutes
+**Never pick the run by sorting job NAMES.** The suffix is minutes
 since epoch, so a lexical `sort | tail -1` picks the wrong run once digit count matters — and
 yesterday's jobs linger in `kubectl get jobs` until their TTL expires, so "the last one listed"
 is routinely the wrong one.
@@ -58,7 +58,7 @@ tar OK, too small` is a size verdict, not a broken dump. Confirm against the `co
 own `Found databases:` / per-database completion lines before touching the floor — those are what
 prove content, and the floor is only there to catch a truncated file.
 
-**A >5GB transfer means replication is carrying a path another job owns.** `immich-backup`
+**A transfer over 1000MB means replication is carrying a path another job owns.** `immich-backup`
 publishes to the NAS itself; `--exclude='/immich/'` on the Step 2 rsync is what keeps
 replication out of it. Without it, replication re-uploads stale immich generations that its own
 Step 4b keep-2 deletes minutes later — 129G a night, both directions (`5f76db93`, 2026-07-27).
