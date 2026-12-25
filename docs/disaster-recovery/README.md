@@ -194,8 +194,13 @@ check, this step is no longer needed; check the Kustomization graph before you a
 
 ### Step 7: Restore the data
 
-Restore the Home Assistant volume and MySQL first. Until then, Home Assistant and Uptime Kuma show
-their first-run page to everyone on the LAN, and the first visitor can create the admin account.
+If Home Assistant or Uptime Kuma starts with empty storage, the first visitor on the LAN can create
+its admin account. So restore these two first:
+
+| App | Its accounts come back with |
+|---|---|
+| Home Assistant | its volume (App volumes) |
+| Uptime Kuma | the MySQL database `uptimekuma` |
 
 The backups exist in two places. Use them in this order:
 
