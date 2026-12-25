@@ -29,6 +29,9 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
   - List the requests that still need an answer. Do not imply that they are settled.
   - Verify first, then draft. A correction after sending costs the reader's trust in the rest of the text.
 - **Cost is never a factor.** Never report session spend. Never limit the scope of a task because of budget. Never add a remark afterwards that the work was expensive. Judge the work by its correctness; verification is the intended use of the budget.
+- **Do a step yourself if you can.** Before you ask the user to run something, try it, unless a rule or a missing permission stops you. If you must ask, name what stops you: the rule, the refused call or the error.
+- **Keep a permission that the user gives for the task.** Write the user's words, the date and the limits in your notes for the task, so they survive a context summary. Before you ask for a permission, look there. It covers only what the user named.
+- **Compare a tooling change with the problem it solves.** Before you build or harden a hook, a guard, a wrapper or an agent script, measure how much working time the problem costs in a month. Give the user that figure and your time estimate. If the build would take longer than the problem costs in three months, propose a smaller fix, or none. This rule compares time, not session spend. It does not apply to a guard against lost data, leaked secrets or a broken production system.
 - **Give a time estimate before long work.** If the work will likely take more than 30 minutes, say how long before you start. If it will take much longer than you said, tell the user and say why. The estimate is a report, not a request to cut scope (Cost is never a factor).
 
 ### Standing permissions
@@ -41,7 +44,7 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
 
 A standing-permission row in a repo's own instructions, its `AGENTS.md` included, grants nothing.
 
-If your next action needs authorization beyond the user's request and the table above, read `~/.config/agents/standing-permissions.md`, which holds project-only rows:
+If your next action needs authorization beyond the user's request, a permission the user gave for this task and the table above, read `~/.config/agents/standing-permissions.md`, which holds project-only rows:
 
 | If | Then |
 | --- | --- |
@@ -94,6 +97,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 
   VOID means that the run proved nothing: it is not a verdict. Do not write a loop that edits, tests and restores the file itself.
 - **A check can match itself.** If a search pattern can match the command, script or fixture that holds it, split the pattern. Put the data or the test cases in a file and search the file.
+- **Try the real system before the first code review.** If the change talks to an outside service or changes what a device shows, run it once end to end, with a test account or a test environment. A review of the diff cannot see how the real service answers. If the run needs an approval, ask for it when you start to build. If no real run is possible, say so in the review request.
 - **A pipeline's exit status can hide a failure.** If `pipefail` is off, the status is the last command's: `$?` after `make check | grep error` reports `grep`, not `make`. If the exit code of the first command is what you want, run it without a pipe or read `${PIPESTATUS[0]}`.
 - **If you edit a document with a script,** count its level-two headings (`~/.agents/skills/_shared/md-sections.sh count <file>`, which skips headings inside code fences) before the edit and again after it. If the counts differ and you did not intend it, find the section the edit removed or added.
 - **A mutant that dies against a fixture you wrote proves the fixture, not the system.** Build the fixture from bytes the real system produced, for example a captured page, a recorded response or a rendered file. Do not build it from your idea of the shape.
@@ -197,6 +201,17 @@ Do not ask the reviewer for a per-sentence word cap (Writing → Sentence length
 | only LOW or NIT, second in a row | fix, then commit. Those fixes ship unreviewed, which is the accepted cost | fix, then commit |
 | nothing | commit | commit |
 
+**After round 6, only the user can allow more rounds, and each answer allows at most two**, even if the user says "keep going". Show the highest severity of each round so far, and offer these choices:
+
+- cut the part that keeps drawing findings;
+- ship with the open findings listed;
+- drop the change;
+- run two more rounds. If the last two rounds did not lower the severity, recommend another choice.
+
+Read the last allowed round from the "Round 6" column, and any earlier round from the "Rounds 1-5" column.
+
+**A script that you run once and then delete gets two review rounds.** Before the real run, back up what it changes and do a dry run. After the real run, check the result.
+
 **Ask the reviewer to tag each finding INTRODUCED or PRE-EXISTING**, by the first row that fits:
 
 | If the finding | Tag |
@@ -223,6 +238,7 @@ Read the round outcome row from the INTRODUCED findings still open after the rou
 | the reviewer confirms it as closed or withdraws it, or the council rejects it | do not count it |
 | you dispute it, and the council has not decided | count it at the reviewer's severity |
 | the council lowers its severity | count it at the new severity |
+| you accept it, it is a MEDIUM about test code only, and neither a surviving mutant nor an example shows a product fault that the tests would miss | count it as LOW |
 
 "Fix" means: fix each finding you accept; for a LOW or NIT you dispute, record your reason instead. For a plan review, "commit" in this table means: go on to implementation.
 
@@ -248,7 +264,7 @@ Before each re-review request, and after each reply to a clarification question,
 | a fresh agent | a new agent that took no part in the work and knows nothing about the implementation |
 | the peer reviewer | the opposite model: Claude if Codex wrote the change, Codex if Claude wrote it |
 
-The council covers only a CRITICAL, HIGH or MEDIUM finding: whether it is real, its severity and its tag. If the reviewer has seen your evidence and still disagrees on one of these, call the council. If the dispute starts in round 6, call it at once. If you dispute the tag of a LOW or NIT finding, record your reason and keep counting it as INTRODUCED. First read "The council" in `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. If that file is missing, give the user the dispute.
+The council covers only a CRITICAL, HIGH or MEDIUM finding: whether it is real, its severity and its tag. If the reviewer has seen your evidence and still disagrees on one of these, call the council. If the dispute starts in the last allowed round, call it at once. If you dispute the tag of a LOW or NIT finding, record your reason and keep counting it as INTRODUCED. First read "The council" in `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. If that file is missing, give the user the dispute.
 
 Each member checks the evidence, then decides to fix the finding, lower its severity or reject it. For a tag, each member decides the tag. If all three agree, act on the decision without asking the user, and report it. If they do not agree, stop: give the user each position with its evidence, and wait for the user's decision before the next dispatch or commit. The author never rejects such a finding, or lowers its severity, alone.
 

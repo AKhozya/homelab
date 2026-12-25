@@ -161,10 +161,6 @@ The homelab main tree is the pristine checkout Flux reconciles; the `worktree-gu
 
 Mechanics: the native `EnterWorktree` tool in Claude Code. Elsewhere, run `git worktree add -b <new-branch> <path> <base>`, then work from `<path>`. A plain `git worktree add <path>` checks out an existing branch named after the folder, if one exists and no other worktree has it checked out.
 
-## Why the hook blocks multiline commit commands
-
-The recurring trip is a benign `cd /path`⏎`git commit …` two-liner: the newline alone blocks it (forces a manual approve every time).
-
 ## Why a hand-merge from a worktree fails
 
 **Merge worktree → main DETERMINISTICALLY.** Running `git merge`/`git push` from a worktree's own cwd merges the branch into ITSELF (silent no-op "Already up to date") and then pushes the stray feature branch to origin instead of updating main — hit 3× on 2026-07-06.

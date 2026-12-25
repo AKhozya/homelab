@@ -46,7 +46,6 @@ model family before the commit. Start with these:
 |---|---|
 | `skills/peer-reviewed-implementation/SKILL.md` | the workflow: plan, spike the unknowns, peer-review the plan, implement, peer-review the code |
 | `skills/peer-reviewed-implementation/scripts/reviewer-peer` | names the reviewer family and the review effort. If you pass `review`, it dispatches one review over one file and returns a verdict or a failure exit code |
-| `skills/peer-reviewed-implementation/scripts/reviewer-peer-selfcheck` | tests the wrapper |
 | `skills/peer-reviewed-implementation/reference-review-dispatch.md` | the command for each author family, the exit codes and how to build the review file |
 | `../AGENTS.md`, "Pre-commit review loop" | when a review round lets a commit through |
 
@@ -56,6 +55,7 @@ model family before the commit. Start with these:
 |---|---|
 | third-party skills installed from other repos | not the operator's work; each has its own upstream |
 | the operator's own skills that are not about this cluster | out of scope for this repo |
+| tests and self-checks of the scripts | they stay in dotfiles with the scripts. A skill can still name one |
 | helpers with no caller, or used only by the dotfiles CI | nothing here would run them |
 | Claude Code hooks and settings | local to one machine |
 | agent memory | private notes |

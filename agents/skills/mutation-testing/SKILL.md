@@ -1,6 +1,6 @@
 ---
 name: mutation-testing
-description: "Use before claiming a test covers a behaviour, and after fixing a review finding that came with a new test. Runs _shared/mutate.sh, or _shared/mutate-list.sh for a list, to break the code on purpose and require the suite to go red. Returns VOID, not a verdict, if the mutant never applied, did not compile, the suite was already red or the restore failed."
+description: "Use before claiming a test covers a behaviour, and after fixing a review finding that came with a new test. Runs _shared/mutate.sh, or _shared/mutate-list.sh for a list, to break the code on purpose and require the suite to go red. Returns VOID, not a verdict, if the mutant never applied, did not compile, the suite was already red or never finished, or the restore failed."
 user-invocable: false
 ---
 
@@ -95,28 +95,22 @@ or changed test command needs its own baseline: one that always fails reports
 KILLED for every mutant. Stop the list if a call exits with anything other than
 0 or 1.
 
-If a mutant can make the suite hang, put `timeout` inside `--test`, as in
-`--test 'timeout -k 10 120 bash selfcheck.sh'`, never around `mutate-list.sh`.
-`-k 10` sends KILL 10 seconds after TERM, for a suite that ignores TERM. On
-2026-12-06 a `timeout` around `mutate-list.sh` ended the list while the file
-still held a mutant. We do not know why the restore did not run.
+### If a run hits the limit
 
-`mutate.sh` reports a timeout as KILLED, like any other red run, and keeps no
-log that would tell the two apart. A timeout can come from the mutant or from
-a slow machine. Set the limit well above the baseline's run time. If a mutant can make the code
-loop forever, a limit far above the baseline only delays its kill: about three
-times the baseline's run time keeps both risks small. On 2026-12-07 a 900-second
-limit on a 60-second suite let one such mutant run for 10 minutes. If one test
-can loop, also put a `timeout` on that test inside the suite. If a kill
-decides a verdict and the run took about as long as the limit, run the test
-that covers the mutated line on its own, under the same limit, first without
-the mutant and then with it. If it passes in time without the mutant and times
-out with it, count the kill. Otherwise, report the timeout as unverified. Two
-things can prevent you from confirming the kill:
+`mutate.sh` gives each run of `--test` and `--check` 600 seconds. At the limit it
+stops the command, restores the file and reports VOID, which also stops a list. The
+slowest of 1,490 runs in a month took 592 seconds.
 
-- A mutant can slow an unrelated test until the whole suite times out.
-- If you run the test alone, it can fail because it needs setup from an
-  earlier test.
+| If | Then |
+| --- | --- |
+| the baseline takes over 200 seconds, or a mutant can make the code loop forever | pass `--timeout <seconds>`, about three times the baseline's run time |
+| the suite hit the limit on the mutant | run only the test that covers the mutated line, first without the mutant and then with it. If it passes without the mutant and hangs with it, count the mutant as KILLED. Otherwise report it as unverified: the machine can be slow, or the mutant can slow another test |
+| a list stopped at the limit | run the entries after the one that `STOPPED` names |
+| one call can take longer than your own tool allows (it makes up to three runs) | pass a shorter `--timeout`, or run the call in the background if your session gets the notice when it ends |
+
+Never put `timeout` around `mutate.sh` or `mutate-list.sh`. On 2026-12-06 one ended a
+list while the file still held a mutant. A `timeout` inside `--test` still works, but
+the script reads its exit as a red suite, so a hang there shows as KILLED.
 
 Each run tries to restore the file before it exits. If the restore fails,
 `mutate.sh` reports VOID `restore failed` and prints the backup path and a copy
@@ -133,6 +127,8 @@ A VOID result is not a failure of the run — it is the run refusing to lie.
 | `anchor matches N places` | the first match was a comment, so the code was untouched |
 | `file unchanged after mutation` | anchor and replacement were the same text |
 | `mutant fails check` | the suite failed to compile, not to assert — reads as KILLED |
+| `… still running after N s` | the command never finished, so it gave no result. See "If a run hits the limit" |
+| `could not start the command` | the suite never ran, so its exit says nothing. The error is on stderr. If stdin is closed, open it with `</dev/null` |
 | `baseline red` | the suite was already failing, so every mutant "kills" |
 | `the test command rewrote <file>` | a formatter or generator in the suite moved the target — checked before the mutation and again after the suite, so a suite that repairs what it tests cannot read as SURVIVED |
 | `the check command rewrote <file>` | the mutant was undone before the suite ran, so green means nothing |

@@ -53,6 +53,9 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
 
 6. **Verify**
    - Run focused checks first.
+   - If the change talks to an outside service or changes what a device shows, run it
+     once for real before step 7: "Try the real system" in "Verification" in
+     `~/.codex/AGENTS.md`.
    - Broaden checks only when the change touches shared behavior or release
      surfaces.
    - Save the proofs during verification. "Put the proofs where the user reviews

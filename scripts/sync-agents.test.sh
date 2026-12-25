@@ -183,6 +183,19 @@ printf 'beta\tmoved\n' >>"$W/denylist.txt"
 expect "skill moved to the denylist" --update 0
 if [ -e "$DST/skills/beta" ]; then bad "denylisted skill still in agents/"; fi
 
+# Tests are not published, so no list needs them and a helper that only a test names may stay out.
+baseline
+mkdir "$SRC/alpha/scripts/tests" "$SRC/alpha/tests-guide"
+for f in alpha/scripts/tests/case.sh alpha/run-selfcheck alpha/pin.test.sh _shared/help-selfcheck.sh; do printf 'x\n' >"$SRC/$f"; done
+printf '_shared/deny.sh\n' >>"$SRC/alpha/scripts/tests/case.sh"
+printf '_shared/deny.sh\n' >>"$SRC/alpha/pin.test.sh"
+printf 'x\n' >"$SRC/alpha/tests-guide/keep.md"
+printf 'Run ~/.agents/skills/_shared/help-selfcheck.sh.\n' >>"$SRC/alpha/SKILL.md"
+expect "tests in the source" --update 0
+expect "tests in the source" --check 0
+got=$(cd "$DST/skills" && find . -type f | LC_ALL=C sort | tr '\n' ' ')
+if [ "$got" != "./_shared/help.sh ./alpha/SKILL.md ./alpha/scripts/run ./alpha/tests-guide/keep.md ./beta/SKILL.md " ]; then bad "published files: $got"; fi
+
 for c in new-skill new-helper both-lists missing-denied; do
   baseline
   case $c in
@@ -314,7 +327,7 @@ for c in env bash-e env-assignment; do
   case $c in
     env) printf '#!/usr/bin/env bash\nunused=1\n' >"$SRC/alpha/scripts/tool" ;;
     bash-e) printf '#!/bin/bash -e\nunused=1\n' >"$SRC/alpha/scripts/tool" ;;
-    env-assignment) printf '#!/usr/bin/env -S FOO=bar bash\nunused=1\n' >"$SRC/alpha/scripts/tool" ;;
+    env-assignment) printf '#!/usr/bin/env -S FOO=bar bash\ncd "$1"\n' >"$SRC/alpha/scripts/tool" ;;
   esac
   expect_update_refused "shellcheck $c" 5
 done

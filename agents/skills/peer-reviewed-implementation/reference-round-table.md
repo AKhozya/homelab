@@ -15,10 +15,10 @@ Use the first row that fits.
 | --- | --- |
 | you asked the peer for its council decision | keep the round and the LOW streak, even if the reply changes a finding or the verdict. Apply the council's result, then read the round outcome again |
 | you asked only what an existing finding meant, and the reply only explains it | keep the round, verdict and LOW streak |
-| you asked for a fresh assessment, or the reply adds, withdraws or otherwise changes a finding or the verdict | count a new round even if the code is unchanged. If round 6 has already finished, take the new assessment to the user |
+| you asked for a fresh assessment, or the reply adds, withdraws or otherwise changes a finding or the verdict | count a new round even if the code is unchanged. If the last allowed round has already finished, take the new assessment to the user |
 
 - Scope each re-review to the change since the last round. Include each INTRODUCED finding that is still open, with its disposition and the current text of the lines it cites.
-- If you dispute a CRITICAL, HIGH or MEDIUM finding, its severity or its tag in rounds 1-5, the round still needs a re-review. Send the dispute in the re-review request. If the reviewer still disagrees on the disputed point, or the dispute starts in round 6, call the council.
+- If you dispute a CRITICAL, HIGH or MEDIUM finding, its severity or its tag before the last allowed round, the round still needs a re-review. Send the dispute in the re-review request. If the reviewer still disagrees on the disputed point, or the dispute starts in the last allowed round, call the council.
 
 ## The council
 

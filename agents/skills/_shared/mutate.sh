@@ -11,6 +11,9 @@
 #                    through the shell, so quoting cannot eat it.
 #   --label <name>   name shown in the verdict line (default: file + first anchor line)
 #   --no-baseline    skip the pre-flight suite run on the clean tree
+#   --timeout <sec>  limit for each run of --test and --check (default 600). At the
+#                    limit the script stops every process in that command's session,
+#                    restores the file and reports VOID.
 #
 # Verdict goes to stdout, everything else to stderr, so `mutate.sh ... | tail -1`
 # is safe.
@@ -45,6 +48,7 @@ BASELINE=1
 ANCHOR_SET=0
 REPLACE_SET=0
 BACKUP=""
+LIMIT=600
 
 # A relative path gets "./": mktemp, cp and cmp read a leading "-" as an option,
 # and cmp reads "-" as stdin. A case, not $(...), because $(...) strips trailing
@@ -58,6 +62,10 @@ TMP="$(mktemp -d "$TMP_BASE/mutate.XXXXXX")" || exit 2
 ANCHOR_F="$TMP/anchor"
 REPLACE_F="$TMP/replace"
 LOG="$TMP/log"
+STARTED="$TMP/started"
+TIMED_OUT="$TMP/timed-out"
+SIGNALLED="$TMP/signalled"
+LEFT="$TMP/left"
 
 log() { printf '%s\n' "$*" >&2; }
 
@@ -99,8 +107,111 @@ void() {
   exit 2
 }
 
+# Marker files report the start, the limit and a signal, because the exit code cannot:
+# the command can also exit 1, 124 (a `timeout` inside it) or 128 and up, and that is a
+# red suite. A new session holds the command and its children, even one that makes its
+# own process group, as `timeout` does. A signal to this script's group does not reach
+# that session, so the runner passes it on.
+run_limited() {
+  rm -f "$STARTED"
+  python3 -I - "$LIMIT" "$STARTED" "$TIMED_OUT" "$SIGNALLED" "$LEFT" "$1" >"$LOG" 2>&1 3<&0 <<'PY'
+import os, signal, subprocess, sys, time
+
+limit, started, timed_out, signalled, left, command = float(sys.argv[1]), *sys.argv[2:]
+child = None
+pending = None
+
+
+def in_session():
+    try:
+        listed = subprocess.run(
+            ["ps", "-A", "-o", "pid=", "-o", "stat="], capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    pids = []
+    for line in listed.stdout.splitlines():
+        pid, state = line.split()[:2]
+        try:
+            if state[0] != "Z" and os.getsid(int(pid)) == child.pid:
+                pids.append(int(pid))
+        except OSError:
+            pass
+    return pids
+
+
+def send(sig, pids):
+    # If the listing fails, use the command's process group. IDs from an earlier listing
+    # can belong to other programs by now.
+    stop, targets = (os.killpg, [child.pid]) if pids is None else (os.kill, pids)
+    for target in targets:
+        try:
+            stop(target, sig)
+        except OSError:
+            pass
+
+
+def stop_session():
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        end = time.monotonic() + 5
+        pids = in_session()
+        send(sig, pids)
+        while pids is None or pids:
+            if time.monotonic() > end:
+                break
+            time.sleep(0.1)
+            child.poll()  # not wait(): a signal can interrupt a wait() that holds its lock
+            pids = in_session()
+            # KILL again: a process can start a child after the listing. TERM goes once,
+            # so that it does not interrupt a cleanup that it started.
+            if sig == signal.SIGKILL:
+                send(sig, pids)
+        else:
+            return
+    with open(left, "w") as f:
+        f.write(str(child.pid))
+
+
+def on_signal(signum, _frame):
+    global pending
+    pending = signum
+    if child is not None:
+        stop_for_signal()
+
+
+def stop_for_signal():
+    with open(signalled, "w") as f:
+        f.write(str(128 + pending))
+    stop_session()
+    os._exit(128 + pending)
+
+
+for sig in (signal.SIGINT, signal.SIGPIPE, signal.SIGTERM):
+    signal.signal(sig, on_signal)
+child = subprocess.Popen(["sh", "-c", command], stdin=3, start_new_session=True)
+if pending:  # it arrived before child had a value
+    stop_for_signal()
+open(started, "w").close()
+try:
+    code = child.wait(limit)
+except subprocess.TimeoutExpired:
+    open(timed_out, "w").close()
+    stop_session()
+    code = 124
+sys.exit(code if code >= 0 else 128 - code)
+PY
+  local rc=$?
+  [ ! -s "$LEFT" ] || log "Processes of the command may still run. Process $(cat "$LEFT") started them. Look for them in: ps -Ao pid,ppid,pgid,command"
+  [ ! -s "$SIGNALLED" ] || cleanup "$(cat "$SIGNALLED")"
+  [ -e "$STARTED" ] || {
+    tail -5 "$LOG" >&2
+    void "could not start the command"
+  }
+  return "$rc"
+}
+
 usage() {
-  sed -n '2,21p' "$0" >&2
+  sed -n '2,24p' "$0" >&2
   exit 2
 }
 
@@ -163,6 +274,11 @@ while [ $# -gt 0 ]; do
     BASELINE=0
     shift
     ;;
+  --timeout)
+    need_val $# "$1"
+    LIMIT="$2"
+    shift 2
+    ;;
   --label)
     need_val $# "$1"
     LABEL="$2"
@@ -180,6 +296,12 @@ done
 [ "$ANCHOR_SET" = 1 ] || usage
 [ "$REPLACE_SET" = 1 ] || usage
 [ -n "$TEST_CMD" ] || usage
+case "$LIMIT" in
+'' | *[!0-9]* | 0*)
+  log "--timeout needs a whole number of seconds above 0"
+  exit 2
+  ;;
+esac
 [ -f "$FILE" ] || {
   log "no such file: $FILE"
   exit 2
@@ -226,7 +348,8 @@ BACKUP="$PROVISIONAL"
 
 # A suite that is already red marks every mutant KILLED.
 if [ "$BASELINE" = 1 ]; then
-  if ! sh -c "$TEST_CMD" >"$LOG" 2>&1; then
+  if ! run_limited "$TEST_CMD"; then
+    [ ! -e "$TIMED_OUT" ] || void "baseline still running after $LIMIT s; pass a longer --timeout, or fix the hang"
     log "baseline suite is RED before any mutation:"
     tail -20 "$LOG" >&2
     void "baseline red"
@@ -268,7 +391,8 @@ MUTANT="$TMP/mutant"
 command cp -f -- "$FILE" "$MUTANT"
 
 if [ "$NO_CHECK" = 0 ]; then
-  if ! sh -c "$CHECK_CMD" >"$LOG" 2>&1; then
+  if ! run_limited "$CHECK_CMD"; then
+    [ ! -e "$TIMED_OUT" ] || void "check still running after $LIMIT s"
     log "mutant does not pass --check, so the suite result means nothing:"
     tail -20 "$LOG" >&2
     void "mutant fails check"
@@ -279,8 +403,9 @@ fi
 # something other than the mutant, and a green suite would read as SURVIVED.
 cmp -s -- "$FILE" "$MUTANT" || void "the check command rewrote $FILE; the mutant is gone"
 
-sh -c "$TEST_CMD" >"$LOG" 2>&1
+run_limited "$TEST_CMD"
 suite=$?
+[ ! -e "$TIMED_OUT" ] || void "suite still running after $LIMIT s; the mutant may hang it, or the machine is slow"
 
 # Checked after the run as well as before it: a suite that repairs the file it is testing
 # passes for the wrong reason, and green would read as SURVIVED.
