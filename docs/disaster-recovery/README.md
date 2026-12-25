@@ -184,7 +184,7 @@ extract() {
   done | yq 'select(.kind == "Namespace" or .kind == "NetworkPolicy")'
 }
 
-extract | kubectl apply --dry-run=server -f -    # expect 23 namespaces + 57 policies (2026-12-25)
+extract | kubectl apply --dry-run=server -f -    # expect 23 namespaces + 56 policies (2026-12-25)
 extract | kubectl apply -f -
 ```
 
@@ -193,6 +193,14 @@ turn Ready. If a later change adds a layer that applies the NetworkPolicies befo
 check, this step is no longer needed; check the Kustomization graph before you assume it still is.
 
 ### Step 7: Restore the data
+
+If Home Assistant or Uptime Kuma starts with empty storage, the first visitor on the LAN can create
+its admin account. So restore these two first:
+
+| App | Its accounts come back with |
+|---|---|
+| Home Assistant | its volume (App volumes) |
+| Uptime Kuma | the MySQL database `uptimekuma` |
 
 The backups exist in two places. Use them in this order:
 

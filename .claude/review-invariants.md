@@ -27,8 +27,19 @@ For any pre-commit reviewer (the opposite-family peer loop in AGENTS.md). The re
   | `blocky` | its own: kube-dns podSelector + DoT 853 + public resolvers |
   | `obsidian` | its own: ns-wide `podSelector: {}` NP that also feeds its `couchdb-init` Job's DNS |
   | `rustdesk` | none: both NPs deny all egress on purpose |
-- **An egress NP isolates Job pods.** Any NP with `policyTypes:[Egress]` selecting a pod flips it from unrestricted→deny-except-listed. The `allow-dns-egress` baseline deliberately EXCLUDES Jobs via `podSelector.matchExpressions:[{key: batch.kubernetes.io/job-name, operator: DoesNotExist}]` (canonical label on K3s ≥1.27) so the 5 provisioning Jobs aren't clamped to DNS-only. A ns-wide `podSelector:{}` egress NP that forgets this exclusion silently breaks Jobs on their next run — flag it.
-- **A Job that needs egress gets its OWN egress NP (`649423b9`).** Selected by `batch.kubernetes.io/job-name: <job>` (NOT `app:` — Jobs don't carry the app label; a `app:`-selected NP matches zero Job pods = silent no-op, flag it), with DNS repeated (baseline excludes Jobs) + the one app CONTAINER port. Egress-only — the app ingress NP already admits the Job (don't demand a redundant ingress rule). 2/4 done (audiobookshelf-init/home-assistant-admin-setup). `mealie-user-provision`+`uptime-kuma-setup` stay naked by decision — they `apt-get`/`pip install` from the internet at runtime, so a tight NP is impossible without baking images (a 443→0.0.0.0/0 NP is theater — don't ask for one).
+- **An egress NP isolates Job pods.** Any NP with `policyTypes:[Egress]` selecting a pod flips it from unrestricted→deny-except-listed. The `allow-dns-egress` baseline deliberately EXCLUDES Jobs via `podSelector.matchExpressions:[{key: batch.kubernetes.io/job-name, operator: DoesNotExist}]` (canonical label on K3s ≥1.27) so the setup Jobs keep their other traffic. A ns-wide `podSelector:{}` egress NP that forgets this exclusion silently breaks Jobs on their next run — flag it.
+- **A Job that needs egress gets its OWN egress NP (`649423b9`).** It is egress-only: the app's ingress NP already admits the Job, so don't demand another ingress rule. Check these parts:
+
+  | Part | Must be |
+  |---|---|
+  | selector | `batch.kubernetes.io/job-name: <job>`. A Job's pods carry their own `app` label, such as `app: audiobookshelf-init`, so a NP that selects `app: <app>` matches no Job pod: flag it |
+  | DNS | repeated here, because the baseline excludes Jobs |
+  | port | the one app CONTAINER port |
+
+  | Job | Its egress NP |
+  |---|---|
+  | `audiobookshelf-init` | has one |
+  | `mealie-user-provision` | has none by decision. It installs packages from the internet at runtime, and a NP that allows 443 to every address would restrict little. Don't ask for one |
 - DB role declared in CNPG `cluster.yaml managed.roles[]` (`ensure: present`, `passwordSecret.name: <role>-db-user`, where the role is the DB username) BEFORE the app; secret `<role>-db-user` under `infrastructure/configs/databases/postgres/`, label `cnpg.io/reload: "true"` and annotation `cnpg.io/cluster: main-postgres`. Exceptions:
 
   | App | Role | Secret |

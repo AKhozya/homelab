@@ -85,7 +85,7 @@ NetworkPolicies allow the traffic below. Egress access is broad:
 
 | Direction | Peer | Ports |
 |---|---|---|
-| ingress | the `traefik` and `uptime-kuma` namespaces, and the admin-setup Job | TCP 8123 |
+| ingress | the `traefik` and `uptime-kuma` namespaces | TCP 8123 |
 | egress | `192.168.0.0/16` (LAN devices) | every port |
 | egress | the internet (`0.0.0.0/0` except private ranges) | TCP 80, 443 |
 | egress | any address | UDP 5353; TCP 1883, 8883 |

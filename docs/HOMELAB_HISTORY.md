@@ -18,6 +18,16 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-25 — Three setup Jobs are gone
+
+A setup Job creates the first admin of an app. Kubernetes deleted each finished Job after 24 hours, and Flux then created it again, so these three ran every day.
+
+| Item | Change |
+|---|---|
+| Immich | `IMMICH_ALLOW_SETUP: "false"` replaces `immich-admin-setup`. On an empty v4.0.1 it refuses the admin sign-up and the restore page, and an existing account still logs in |
+| Home Assistant, Uptime Kuma | their setup Jobs are gone. Both apps are on the LAN only, and a restore brings their accounts back. The owner keeps both passwords in 1Password |
+| Secrets | `immich-admin-credentials`, `home-assistant-admin-credentials` and `uptime-kuma-admin` are gone from the cluster and from the backup scripts. Git history keeps the encrypted files |
+
 ### 2026-12-25 — Cloudflare routes: a warning if they differ from Git, and a tunnel that starts without the API
 
 | Item | Change |
