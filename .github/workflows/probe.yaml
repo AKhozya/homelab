@@ -46,14 +46,14 @@ jobs:
           call closed POST /api/auth/login "$login"
 
           echo "=== 2. control: empty, setting absent"
-          start open open
+          start open open -v lib:/data
           ready open
           call open POST /api/auth/admin-sign-up "$user"
           call open GET /api/server/config
 
           echo "=== 3. the filled one, restarted with IMMICH_ALLOW_SETUP=false"
           docker rm -f open >/dev/null
-          start filled open -e IMMICH_ALLOW_SETUP=false
+          start filled open -v lib:/data -e IMMICH_ALLOW_SETUP=false
           ready filled
           call filled GET /api/server/config
           call filled POST /api/auth/admin-sign-up "$user"
