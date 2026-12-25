@@ -286,11 +286,10 @@ spec:
               # Codex CLI state (~/.codex on PVC). config.toml rewritten every init — drift-heals
               # model/effort/trust (mirrors mac ~/.codex/config.toml) for interactive sessions.
               # Reviews ignore this file's model and effort: reviewer-peer pins both.
-              # Auth = ChatGPT-plan tokens (auth.json copied from mac — the official codex
-              # headless path). Seeded ONLY if absent: codex refreshes tokens in place on the
-              # PVC; re-seeding the (stale) secret snapshot would clobber live tokens. If pod
-              # auth ever dies: re-copy mac auth.json into the SOPS secret, rm the PVC copy,
-              # restart pod.
+              # Auth = ChatGPT-plan tokens, which codex refreshes in place on the PVC. The copy in
+              # the SOPS secret stopped working in 2026-07, so seeding it gives no working login. If
+              # the pod's login fails or the PVC is lost, run `codex login --device-auth` in the pod.
+              # Do not copy the Mac's auth.json: the two then likely break each other's login.
               mkdir -p ~/.codex
               cat > ~/.codex/config.toml <<'CODEXCFG'
               model = "gpt-6.3-astra"

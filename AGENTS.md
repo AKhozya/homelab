@@ -45,6 +45,7 @@ Operator sessions from the Mac use a different key and are unrestricted.
   |---|---|
   | `paperless-ngx` | Postgres role `paperless` |
   | `uptime-kuma` | MySQL user `uptimekuma` |
+  | `home-assistant` | MySQL user `homeassistant` |
 
   No direct SQL drops, no force-delete DB pods. Use CRDs (CNPG/Percona) + `kubectl rollout restart`, with two exceptions:
 
@@ -67,14 +68,14 @@ Operator sessions from the Mac use a different key and are unrestricted.
   | the in-cluster bot, which has no GitHub login, runs the script | the script pushes the branch, prints a compare URL for the owner and exits 4 |
   | the checks cannot succeed (an Actions outage or billing block) | nothing merges: stop and ask the owner. If there is an emergency, only the owner may edit the ruleset, under the repo's Settings → Rules → Rulesets, and must restore it afterwards |
 - **Pre-commit review loop.** If a diff is non-trivial, a docs-only one included, take these steps before you commit it:
-  1. Get a static review from the opposite-family peer with the form that [`reference-review-dispatch.md`](agents/skills/peer-reviewed-implementation/reference-review-dispatch.md) gives for your family, plus `--reads repo --cd <worktree>`. In the prompt, tell the reviewer to check the diff against `.claude/review-invariants.md`. `--reads repo --cd <worktree>` lets the reviewer read that file. Pass no `--effort`: the wrapper uses the effort that `reviewer-peer --format json` prints. The wrapper exits 0 only if the reply opens with a well-formed `VERDICT:` line. The reference file gives the other exit codes and how to build the review file.
+  1. Get a static review from the opposite-family peer with the form that `~/.agents/skills/peer-reviewed-implementation/reference-review-dispatch.md` gives for your family, plus `--reads repo --cd <worktree>`. In the prompt, tell the reviewer to check the diff against `.claude/review-invariants.md`. `--reads repo --cd <worktree>` lets the reviewer read that file. Pass no `--effort`: the wrapper uses the effort that `reviewer-peer --format json` prints. The wrapper exits 0 only if the reply opens with a well-formed `VERDICT:` line. The reference file gives the other exit codes and how to build the review file.
   2. Process the findings.
-  3. Follow the [**round table**](agents/rules/AGENTS.global.md#round-table) to decide whether another review is due. The linked file is this repo's copy of `~/.codex/AGENTS.md`. The table decides when you may commit and when to hand open findings to the user. The rules under it cover a dispatch that returns no verdict.
+  3. Follow the **round table** in `~/.codex/AGENTS.md` to decide whether another review is due. (For readers without that file, [`agents/`](agents/rules/AGENTS.global.md#round-table) holds a copy, which can be older.) The table decides when you may commit and when to hand open findings to the user. The rules under it cover a dispatch that returns no verdict.
 
   In the claude-telegram pod, the Codex sandbox cannot start under the pod's seccomp profile, so `apps/claude-telegram/deployment.yaml` sets `REVIEWER_PEER_CODEX_SANDBOX=danger-full-access`. There, only the prompt's read contract and the pod's own limits bound Codex. It can write to the pod's checkout.
 
 **No Gemini, no PR-babysitting.**
-- **Review rubric.** Any reviewer (Codex or another agent) MUST check the diff against `.claude/review-invariants.md` — semantic bug-classes CI misses (Flux healthCheck GVK, Kyverno CEL autogen and `orValue` defaults, NetworkPolicy AND/OR, PSS Baseline hostPath, external access = a hostname row in `cloudflared-config-secret.yaml`, not a 2nd Ingress, except a Workers VPC Service origin such as `executor`, etc.). Grep the target file to confirm name/GVK claims before flagging.
+- **Review rubric.** Any reviewer (Codex or another agent) MUST check the diff against `.claude/review-invariants.md` — semantic bug-classes CI misses (Flux healthCheck GVK, Kyverno CEL autogen and `orValue` defaults, NetworkPolicy AND/OR, PSS Baseline hostPath, external access = the hostname in both keys of `cloudflared-config-secret.yaml`, not a 2nd Ingress, except a Workers VPC Service origin such as `executor`, etc.). Grep the target file to confirm name/GVK claims before flagging.
 
 ## Sessions & Worktrees (blast radius = uncommitted files)
 Concurrent agent sessions that share one checkout silently overwrite each other's files. So:
@@ -84,7 +85,7 @@ Concurrent agent sessions that share one checkout silently overwrite each other'
   | Where | `fr` |
   |---|---|
   | the Mac | `~/.local/bin/fr` |
-  | cp, w1, w2 | If the node has moved to bash, `~/.local/bin/fr`. Over SSH, call it by that full path: a remote command's `PATH` lacks `~/.local/bin` |
+  | cp, w1, w2 | `~/.local/bin/fr`. Over SSH, call it by that full path: a remote command's `PATH` lacks `~/.local/bin` |
   | immich-vm, the bot pod | absent |
 - **Solo escape.** No other agent session running? `touch .claude/.allow-main-edits` (gitignored, local) to edit main directly. One-off: `WORKTREE_GUARD_SKIP=1`. Commit the changes in a worktree. If the main tree's `main` holds a local commit, `merge-worktree.sh` still merges your PR, but it cannot fast-forward the main tree and exits 3.
 - **Scope = this repo only.** Worktree isolates the homelab tree, NOT `~/.claude/**` (skills/hooks/dotfiles = separate chezmoi repo) — two sessions editing those still race.

@@ -29,7 +29,8 @@ spec:
     strategy:
       name: RetryOnFailure
       retryInterval: 10m
-  # The chart has no per-component serviceAccount, so these patches set it and the token automount.
+  # These patches set the service account and the token automount. Chart 0.14.0 also takes both from
+  # values (`controllers.main.serviceAccount.name`).
   postRenderers:
     - kustomize:
         patches:
@@ -87,8 +88,8 @@ spec:
                   # on python:3.13, the CPU image on 3.11. Bump it with the tag. A version-independent
                   # symlink does not work: root owns /opt/venv and the container runs as uid 1000.
                   mountPath: /opt/venv/lib/python3.13/site-packages/rapidocr/models
-          # A JSON patch op in
-          # the block above failed silently: Kustomize treats a multi-doc JSON-patch array as a
+          # Keep this patch apart from the one above. As one more op in that block it failed
+          # silently: Kustomize treats a multi-doc JSON-patch array as a
           # strategic merge patch if the target has no explicit patch type.
           - target:
               kind: Deployment
@@ -352,8 +353,7 @@ spec:
               # The chart default timeoutSeconds of 1 is too tight. In the 2026-05-31 reboot
               # recovery the CPU-starved single ML worker could not answer /ping within 1s, so every
               # probe failed, startup used up its 600s budget and the pod got SIGTERM (2 restarts).
-              # Readiness is set in the postRenderer, because bjw-s ignores a custom readiness
-              # probe in values.
+              # The postRenderer sets the readiness probe.
               probes:
                 startup:
                   enabled: true

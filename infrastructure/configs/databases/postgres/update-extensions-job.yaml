@@ -6,10 +6,10 @@ metadata:
   labels:
     app: postgres-update-extensions
 spec:
-  # If a CNPG rebuild provides a newer pgvector under an unchanged image tag, renovate has
-  # nothing to bump and nothing re-creates immich-init-extensions, so only this CronJob
-  # raises the installed version. Immich crashloops until it runs, and a weekly schedule can
-  # leave it crashlooping for up to seven days.
+  # A CNPG rebuild can provide a newer pgvector under an unchanged image tag. Immich then
+  # crashloops until something raises the installed version, so a weekly run is too rare.
+  # immich-init-extensions does the same update about once a day, at a time that drifts. This
+  # CronJob runs at a fixed time.
   schedule: "0 6 * * *"
   timeZone: "UTC"
   successfulJobsHistoryLimit: 3

@@ -109,4 +109,4 @@ spec:
           port: 50555       # NAS rsync daemon
     # There is deliberately no all-ports 192.168.1.0/24 rule. Every monitor is
     # http/port/dns and the scoped ports above cover them, and NetworkPolicy cannot
-    # express ICMP. Add a ping-type monitor only with a /32 target and explicit ports.
+    # express ICMP. A ping-type monitor would need a /32 rule with no ports (not tested here).

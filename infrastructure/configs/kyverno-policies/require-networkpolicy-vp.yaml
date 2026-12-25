@@ -14,11 +14,10 @@ metadata:
     policies.kyverno.io/title: Require NetworkPolicy Per Namespace
     policies.kyverno.io/category: Security
     policies.kyverno.io/severity: high
-    policies.kyverno.io/subject: Namespace, NetworkPolicy
+    policies.kyverno.io/subject: Pod, workload controllers, Job, CronJob
     policies.kyverno.io/description: >-
       Every namespace running workloads must declare at least one NetworkPolicy.
       Homelab invariant: every ingress = NetworkPolicy (container port, not service port).
-      This policy backstops the manual NetworkPolicy curation (64 NP resources as of 2026-06).
 spec:
   matchConstraints:
     resourceRules:

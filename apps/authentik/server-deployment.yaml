@@ -40,8 +40,8 @@ spec:
                   component: server
               topologyKey: kubernetes.io/hostname
       # Server and worker both run Django migrations on startup. The worker's wait-for-server
-      # init container (worker-deployment.yaml) holds it until this server is ready, so
-      # migrations finish first.
+      # init container (worker-deployment.yaml) holds it until any server is ready, which orders the
+      # migrations on a cold start only.
       securityContext:
         fsGroup: 1000
         runAsUser: 1000
