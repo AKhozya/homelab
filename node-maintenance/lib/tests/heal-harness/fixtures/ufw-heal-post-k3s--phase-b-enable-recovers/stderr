@@ -1,4 +1,4 @@
-[ufw-heal] watchdog: ufw inactive, missing canary chains: none
+[ufw-heal] watchdog: ufw inactive, missing canary chains: none, a reload is due
 [ufw-heal] phase-c: per-chain repair starting
 [ufw-heal] phase-c: repair complete
 [ufw-heal] phase-b: ufw reload attempt 1/3

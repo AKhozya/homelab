@@ -1,0 +1,7 @@
+[ufw-heal] starting heal sequence (pid=N)
+[ufw-heal] phase-a: waiting for ufw-chain stability (max 90s, 5s windows, 3× stable)
+[ufw-heal] phase-a: stable 1/3 (nft_events=0, ufw_hash=e3b0c44298fc)
+[ufw-heal] phase-a: stable 2/3 (nft_events=0, ufw_hash=e3b0c44298fc)
+[ufw-heal] phase-a: stable 3/3 (nft_events=0, ufw_hash=e3b0c44298fc)
+[ufw-heal] phase-a: settled
+[ufw-heal] another firewall repair still holds /run/ufw-repair.lock — left to it and the watchdog

@@ -582,9 +582,9 @@ kube_proxy_trigger() {
 # clusterip-heal-cp.sh reads this stamp after a confirmed wedge and waits for it to age before it
 # probes again. Phase H writes it at the canary delete, so the CP heal can see it before it decides
 # whether to restart K3s.
-# No lock covers phase H's callers, and two runs can overlap. If one run stalls between its date and
-# its rename, it can replace a newer stamp with an older one, so the date, the write and the rename
-# run under a lock. If the lock stays busy for 2 s, the run logs the failure and keeps the previous
+# The repair lock keeps this script's runs apart, but not a run of an older copy. If one run stalls
+# between its date and its rename, it can replace a newer stamp with an older one, so the date, the
+# write and the rename run under a lock. If the lock stays busy for 2 s, the run logs the failure and keeps the previous
 # stamp, and phase H continues. Phase H creates the lock file with mode 0600: if any account could
 # open it, any account could hold the lock and block every stamp.
 RESYNC_STAMP=/run/ufw-heal-kube-proxy-resync
@@ -828,10 +828,11 @@ main() {
     # Phase A: settle (skip in watchdog — system already booted and stable)
     if [ "$WATCHDOG_MODE" -eq 0 ]; then
         phase_a_settle
-        # The watchdog's first run can overlap this one, and so can a drift-heal run.
+        # The watchdog's first run can overlap this one, and so can a drift-heal run. Exit 0 if one
+        # does: no timer reruns the boot unit, so it would stay failed after the other run's repair.
         if ! ufw_repair_lock $(($(budget_left) - 100)); then
-            log "another firewall repair still holds $UFW_REPAIR_LOCK — exiting"
-            exit 1
+            log "another firewall repair still holds $UFW_REPAIR_LOCK — left to it and the watchdog"
+            exit 0
         fi
     fi
 
@@ -845,7 +846,7 @@ main() {
 
     phase_c_repair
     if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
-        log "watchdog: no declared chain is missing — ufw reload skipped"
+        log "watchdog: no chain had to be created — ufw reload skipped"
     else
         phase_b_reload || true
         # After a failed reload UFW can report active with part of its rules loaded.

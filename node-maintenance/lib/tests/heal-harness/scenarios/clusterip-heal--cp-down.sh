@@ -10,3 +10,5 @@ behave curl <<'EOF'
 printf 000
 rc=7
 EOF
+# The touch that keeps NodeHealWatchdogStale quiet must show in the call log.
+install -m 0755 /harness-src/stub.sh /usr/bin/touch

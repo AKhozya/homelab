@@ -108,11 +108,13 @@ if "$PROBE" >/dev/null 2>&1; then
 	exit 0
 fi
 
-# A k3s-agent restart fixes neither the control plane nor the network to it, and an agent that starts while the API server is
-# down has no server to join. This run writes no state, so it does not count toward the cap, and no
-# metric, so an earlier wedged or give-up value stays.
+# A k3s-agent restart fixes neither the control plane nor the network to it, and an agent that starts
+# while the API server is down has no server to join. This run writes no state, so it does not count
+# toward the cap, and keeps the metric values, so an earlier wedged or give-up value stays. The touch
+# keeps NodeHealWatchdogStale quiet, because this watchdog still runs.
 if ! cp_api_answers; then
 	log "ClusterIP probe failed, but the API server does not answer this node at $CP_HEALTHZ either — the control plane or the network to it is down, NOT restarting k3s-agent."
+	touch -c "$METRIC" 2>/dev/null || true
 	exit 0
 fi
 

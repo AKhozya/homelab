@@ -150,12 +150,13 @@
           /var/log/node-maintenance/ufw-diag-*.txt on this node.
       when: ufw_rescue_ran | default(false)
 
-    - name: Fail if another firewall repair kept the UFW rule batch from running
+    - name: Fail if ufw-preheal.sh could not repair UFW on this node
       ansible.builtin.fail:
         msg: >-
-          Another repair held /run/ufw-repair.lock for 5 minutes, so this run did not check the
-          UFW rules. The next drift-heal applies them. See `journalctl -t ufw-heal` on this node.
-      when: "'LOCK_BUSY' in ufw_preheal.stdout | default('')"
+          {{ ufw_preheal.stdout }}. The watchdog retries a failed reload after 30 min. After
+          LOCK_BUSY this run did not check the UFW rules, and the next drift-heal applies them.
+          See `journalctl -t ufw-heal` on this node.
+      when: "'REPAIR_FAILED' in ufw_preheal.stdout | default('')"
 
 # The rolling restart installs k3s_version node by node; this play only decides whether to start
 # it. The start reports changed, so node-config-notify.sh reports the queued

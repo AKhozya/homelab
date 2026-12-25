@@ -2,9 +2,9 @@
 # Shared helpers for the node-maintenance scripts, installed by base_config as
 # /usr/local/lib/node-maintenance/node-script-lib.sh. Sourced, never run.
 #
-# Function definitions only. A caller sources this file inside an `if`, where errexit is off,
-# so a failing top-level command here would go unnoticed (lib/tests/test-node-script-lib.sh
-# fails the build if one appears).
+# Only function definitions and the UFW_* paths. A caller sources this file inside an `if`, where
+# errexit is off, so any other top-level command here could fail unnoticed
+# (lib/tests/test-node-script-lib.sh fails the build if one appears).
 
 # Reads stdin into a temp file beside PATH, sets MODE, then renames it over PATH. The temp
 # name does not end in .prom, so node-exporter never reads a half-written file. If any step
@@ -94,14 +94,15 @@ ufw_pin_enabled() {
 
 # Creates each chain that UFW's rule files declare and the kernel lacks, and prints one
 # "<iptables binary> <chain>" line for it. iptables exits 1 for a missing chain. Any other failure,
-# such as a busy lock, says nothing about the chain, so this function skips it.
+# such as a busy lock, says nothing about the chain, so this function skips it. Returns 1 if it left
+# a missing chain alone because it could not write UFW_RELOAD_DUE.
 # The new chain is empty: it filters nothing, but passes every check that only lists it. If this
 # function prints a line, the caller must call ufw_reload, and if that fails, pass the lines to
 # ufw_drop_created_chains.
 # The caller sets IPTABLES and IP6TABLES. UFW_RULES_DIR lets the offline tests use their own files.
 ufw_create_missing_chains() {
 	: "${IPTABLES:?set by the caller}" "${IP6TABLES:?set by the caller}"
-	local dir=${UFW_RULES_DIR:-/etc/ufw} v bin chain rc
+	local dir=${UFW_RULES_DIR:-/etc/ufw} v bin chain rc failed=0
 	for v in "" 6; do
 		bin=$IPTABLES
 		[ -z "$v" ] || bin=$IP6TABLES
@@ -112,6 +113,7 @@ ufw_create_missing_chains() {
 			# Without the file, the new chain could hide the fault that the missing one shows.
 			if [ ! -e "$UFW_RELOAD_DUE" ] && ! echo 0 >"$UFW_RELOAD_DUE"; then
 				echo "cannot write $UFW_RELOAD_DUE, so $chain stays missing" >&2
+				failed=1
 				continue
 			fi
 			"$bin" -N "$chain" || true
@@ -119,6 +121,7 @@ ufw_create_missing_chains() {
 		done < <(cat "$dir/before$v.rules" "$dir/after$v.rules" "$dir/user$v.rules" 2>/dev/null |
 			sed -n "s/^:\(ufw$v-[A-Za-z0-9_-]*\).*/\1/p")
 	done
+	return "$failed"
 }
 
 # Deletes the chains named on stdin, in the format above. -X refuses a chain that holds a rule or

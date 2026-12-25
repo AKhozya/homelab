@@ -262,6 +262,7 @@ chk "10 create leaves a reload due" due "$(: >"$T/have"; ufw_create_missing_chai
 : >"$T/have"
 : >"$T/ipt-calls"
 chk "10 create without the marker: prints no chain" "" "$(UFW_RELOAD_DUE="$T/no-dir/due" ufw_create_missing_chains 2>/dev/null)"
+chk "10 create without the marker: fails" 1 "$(UFW_RELOAD_DUE="$T/no-dir/due" ufw_create_missing_chains >/dev/null 2>&1; echo $?)"
 chk "10 create without the marker: creates none" 0 "$(grep -c -- ' -N ' "$T/ipt-calls")"
 if command -v flock >/dev/null; then
 	chk "10 lock: a second holder waits in vain" busy "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0) && echo got || echo busy) )"

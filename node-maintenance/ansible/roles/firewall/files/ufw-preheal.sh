@@ -2,8 +2,8 @@
 # ufw-preheal.sh — the firewall role runs this before it reads or changes any UFW rule.
 #
 # Exits 0 if the repair fails too: the serial firewall play would stop at this node. It deletes the
-# drift fingerprint instead, so the role's rules block runs, and its rescue and the report play in
-# node-config.yml handle a UFW that stays broken.
+# drift fingerprint instead, so the role's rules block runs, and prints REPAIR_FAILED, for which the
+# report play in node-config.yml fails this node after all other plays.
 set -uo pipefail
 
 # The functions in node-script-lib.sh read these four.
@@ -19,11 +19,11 @@ if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_create_missing_chains ufw_drop_cre
     exit 1
 fi
 
-# The boot healer, the longest holder of the lock, ends within 5 min. After LOCK_BUSY the role skips
-# its rules block, and the report play in node-config.yml fails this node.
+# The boot healer, the longest holder of the lock, ends within 5 min. After LOCK_BUSY the role
+# skips its rules block.
 if ! ufw_repair_lock 300; then
     rm -f "$FINGERPRINT"
-    echo "LOCK_BUSY: another firewall repair still holds $UFW_REPAIR_LOCK"
+    echo "REPAIR_FAILED: LOCK_BUSY, another firewall repair still holds $UFW_REPAIR_LOCK"
     exit 0
 fi
 
@@ -33,7 +33,12 @@ if grep -qi '^Status: inactive' <<<"$("$UFW_BIN" status 2>&1)"; then
     exit 0
 fi
 
-created=$(ufw_create_missing_chains)
+if ! created=$(ufw_create_missing_chains); then
+    rm -f "$FINGERPRINT"
+    ufw_drop_created_chains <<<"$created"
+    echo "REPAIR_FAILED: cannot write $UFW_RELOAD_DUE"
+    exit 0
+fi
 # Reload only if a repair needs it. On 2026-07-10 a reload on a healthy W2 cut the k3s agent's tunnel
 # to the CP: the node went NotReady and refused SSH for about 90 min, until a power cycle.
 if [ -z "$created" ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
@@ -49,5 +54,5 @@ fi
 # UFW can still report active with part of its rules loaded, so the fingerprint can still match.
 ufw_drop_created_chains <<<"$created"
 rm -f "$FINGERPRINT"
-echo "RELOAD_FAILED, was missing: ${created:-nothing} — $UFW_RELOAD_OUT"
+echo "REPAIR_FAILED: ufw reload, was missing: ${created:-nothing} — $UFW_RELOAD_OUT"
 exit 0

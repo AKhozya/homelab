@@ -4,6 +4,9 @@
 SCRIPT=node-maintenance/ansible/roles/firewall/files/ufw-heal-post-k3s.sh
 mkdir -p /etc/ufw && echo 'ENABLED=yes' >/etc/ufw/ufw.conf
 ARGS=(--watchdog)
+# An earlier reload failed. The enable loads every rule, so afterwards none is due.
+OUT_FILES=(/run/ufw-reload-due)
+echo 100 >/run/ufw-reload-due
 fake_uptime 1000
 behave ufw <<'EOF2'
 case "$*" in

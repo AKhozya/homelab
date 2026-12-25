@@ -28,7 +28,7 @@ ip6tables -L ufw6-before-input -n
 ip6tables -L ufw6-logging-deny -n
 ip6tables -L ufw6-user-input -n
 logger -t ufw-heal -- phase-c:\ repair\ complete
-logger -t ufw-heal -- watchdog:\ no\ declared\ chain\ is\ missing\ —\ ufw\ reload\ skipped
+logger -t ufw-heal -- watchdog:\ no\ chain\ had\ to\ be\ created\ —\ ufw\ reload\ skipped
 iptables -L ufw-logging-deny -n
 iptables -L ufw-user-input -n
 ip6tables -L ufw6-logging-deny -n
