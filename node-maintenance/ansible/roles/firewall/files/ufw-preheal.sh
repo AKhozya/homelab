@@ -1,9 +1,10 @@
 #!/bin/bash
 # ufw-preheal.sh — the firewall role runs this before it reads or changes any UFW rule.
 #
-# Exits 0 if the repair fails too: the serial firewall play would stop at this node. It deletes the
-# drift fingerprint instead, so the role's rules block runs, and prints REPAIR_FAILED, for which the
-# report play in node-config.yml fails this node after all other plays.
+# Exits 0 if the repair fails too: the serial firewall play would stop at this node. It prints
+# REPAIR_FAILED instead, for which the report play in node-config.yml fails this node after the
+# roles. It also deletes the drift fingerprint, so the role's rules block runs: in this run, or after
+# LOCK_BUSY, which skips the block, in the next one.
 set -uo pipefail
 
 # The functions in node-script-lib.sh read these four.
@@ -19,11 +20,10 @@ if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_create_missing_chains ufw_drop_cre
     exit 1
 fi
 
-# The boot healer, the longest holder of the lock, ends within 5 min. After LOCK_BUSY the role
-# skips its rules block.
+# The boot healer, the longest holder of the lock, ends within 5 min.
 if ! ufw_repair_lock 300; then
     rm -f "$FINGERPRINT"
-    echo "REPAIR_FAILED: LOCK_BUSY, another firewall repair still holds $UFW_REPAIR_LOCK"
+    echo "REPAIR_FAILED: LOCK_BUSY, another firewall repair still holds $UFW_REPAIR_LOCK, or it cannot be opened"
     exit 0
 fi
 

@@ -267,6 +267,9 @@ chk "10 create without the marker: creates none" 0 "$(grep -c -- ' -N ' "$T/ipt-
 if command -v flock >/dev/null; then
 	chk "10 lock: a second holder waits in vain" busy "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0) && echo got || echo busy) )"
 	chk "10 lock: free again after the holder exits" got "$( (ufw_repair_lock 0) && echo got)"
+	chk "10 lock: busy is 1" 1 "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0; echo $?)) )"
+	chk "10 lock: a file that cannot be opened is 2" 2 "$(UFW_REPAIR_LOCK="$T" ufw_repair_lock 0 2>/dev/null; echo $?)"
+	chk "10 lock: a flock error is 2" 2 "$(flock() { return 71; }; ufw_repair_lock 0; echo $?)"
 	chk "10 lock: only its owner can open it" 600 "$(stat -c %a "$UFW_REPAIR_LOCK" 2>/dev/null || stat -f %Lp "$UFW_REPAIR_LOCK")"
 fi
 
@@ -275,6 +278,41 @@ FW="$ROLES/firewall/tasks/main.yml"
 line() { grep -n -- "$1" "$FW" | head -1 | cut -d: -f1; }
 chk "11 role: the healer arrives before its first use" yes \
 	"$([ "$(line '^- name: Deploy ufw-heal-post-k3s.sh')" -lt "$(line '^  rescue:')" ] && echo yes)"
+
+# 12. What Ansible does with the output of ufw-preheal.sh, with the two real tasks. The cached
+# fingerprint differs from the current one, except in the case "no drift".
+yq '[.[] | select(.name == "Set ufw_drift_detected fact")]' "$FW" >"$T/drift.yml"
+yq '[.[].tasks[]? | select(.name == "Fail if ufw-preheal.sh could not repair UFW on this node")]' \
+	"$ROLES/../node-config.yml" >"$T/report.yml"
+cat >"$T/play.yml" <<'EOF'
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ufw_preheal: {stdout: "{{ out }}"}
+    ufw_current_fp: {stdout: new}
+    ufw_cached_fp_raw: {content: "{{ cached | b64encode }}"}
+  tasks:
+    - ansible.builtin.include_tasks: drift.yml
+    - block:
+        - ansible.builtin.include_tasks: report.yml
+        - ansible.builtin.set_fact: {report: ok}
+      rescue:
+        - ansible.builtin.set_fact: {report: failed}
+    - ansible.builtin.copy:
+        content: "rules={{ ufw_drift_detected | bool }} report={{ report }}"
+        dest: "{{ playbook_dir }}/result"
+        mode: "0600"
+EOF
+preheal_case() { # NAME STDOUT CACHED WANT
+	rm -f "$T/result"
+	jq -n --arg out "$2" --arg cached "$3" '{out: $out, cached: $cached}' >"$T/vars.json"
+	ansible-playbook -i localhost, -c local -e "@$T/vars.json" "$T/play.yml" >"$T/play.log" 2>&1
+	chk "12 pre-heal, $1" "$4" "$(cat "$T/result" 2>/dev/null || tail -5 "$T/play.log")"
+}
+preheal_case "nothing to heal" 'NOHEAL_NEEDED (no missing chains)' old 'rules=True report=ok'
+preheal_case "no drift" 'NOHEAL_NEEDED (no missing chains)' new 'rules=False report=ok'
+preheal_case "the lock is busy" 'REPAIR_FAILED: LOCK_BUSY, x' old 'rules=False report=failed'
+preheal_case "the reload failed" 'REPAIR_FAILED: ufw reload, x' old 'rules=True report=failed'
 
 echo "---- $pass passed, $fail failed ----"
 [ "$fail" -eq 0 ]

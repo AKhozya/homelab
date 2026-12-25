@@ -34,7 +34,7 @@ modprobe iptable_raw
 modprobe nf_conntrack
 logger -t firewall-preflight -- modprobe:\ loaded=10\ failed=0
 flock -w 300 8
-logger -t firewall-preflight -- ufw-state:\ another\ firewall\ repair\ still\ holds\ /run/ufw-repair.lock\ —\ no\ recovery\ here
+logger -t firewall-preflight -- ufw-state:\ another\ firewall\ repair\ still\ holds\ /run/ufw-repair.lock\,\ or\ it\ cannot\ be\ opened\ —\ no\ recovery\ here
 ufw status verbose
 date +%s
 hostname

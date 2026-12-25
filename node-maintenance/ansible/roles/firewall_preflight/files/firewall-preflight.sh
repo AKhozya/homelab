@@ -213,7 +213,7 @@ phase_ufw_state_recover() {
         return 0
     fi
     if ! ufw_repair_lock 300; then
-        log "ufw-state: another firewall repair still holds $UFW_REPAIR_LOCK — no recovery here"
+        log "ufw-state: another firewall repair still holds $UFW_REPAIR_LOCK, or it cannot be opened — no recovery here"
         return 0
     fi
     if ! status_out=$(/usr/sbin/ufw status 2>&1) || ! grep -qiE '^Status: (active|inactive)' <<<"$status_out"; then

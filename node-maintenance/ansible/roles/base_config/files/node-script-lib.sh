@@ -64,10 +64,11 @@ UFW_RELOAD_DUE="${UFW_RELOAD_DUE:-/run/ufw-reload-due}"
 # ufw_repair_lock SECONDS: waits for the lock that every script takes before it creates chains,
 # reloads UFW or flushes it. The caller holds it on fd 8 until it exits or closes the fd. Mode 0600:
 # if any account could open the file, any account could block every repair.
+# Returns 1 if another repair still holds the lock, and 2 if the file cannot be opened or locked.
 ufw_repair_lock() {
-	(umask 077 && : >>"$UFW_REPAIR_LOCK") 2>/dev/null || return 1
-	exec 8>>"$UFW_REPAIR_LOCK" || return 1
-	flock -w "$1" 8
+	(umask 077 && : >>"$UFW_REPAIR_LOCK") 2>/dev/null || return 2
+	exec 8>>"$UFW_REPAIR_LOCK" || return 2
+	flock -w "$1" 8 || return $(($? == 1 ? 1 : 2))
 }
 
 # Reloads UFW and leaves its output in UFW_RELOAD_OUT. Returns 0 only if UFW reloaded: with

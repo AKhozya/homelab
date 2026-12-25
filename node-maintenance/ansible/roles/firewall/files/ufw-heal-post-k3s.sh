@@ -186,13 +186,17 @@ phase_a_settle() {
 phase_c_repair() {
     log "phase-c: per-chain repair starting"
 
-    local created
-    mapfile -t CREATED_CHAINS < <(ufw_create_missing_chains)
+    local created out rc=0
+    out=$(ufw_create_missing_chains) || rc=1
+    CREATED_CHAINS=()
+    [ -z "$out" ] || mapfile -t CREATED_CHAINS <<<"$out"
     for created in "${CREATED_CHAINS[@]}"; do
         log "phase-c: missing chain: $created"
     done
 
+    [ "$rc" -eq 0 ] || log "phase-c: cannot write $UFW_RELOAD_DUE — a missing chain stays missing"
     log "phase-c: repair complete"
+    return "$rc"
 }
 
 # Phase B — ufw reload with retries (after chains pre-created).
@@ -807,7 +811,7 @@ main() {
         for n in 1 2; do
             if [ "$n" -gt 1 ]; then
                 if ! ufw_repair_lock 30; then
-                    log "watchdog: another firewall repair still holds $UFW_REPAIR_LOCK — exiting"
+                    log "watchdog: another firewall repair still holds $UFW_REPAIR_LOCK, or it cannot be opened — exiting"
                     exit 1
                 fi
                 nap 5
@@ -830,10 +834,18 @@ main() {
         phase_a_settle
         # The watchdog's first run can overlap this one, and so can a drift-heal run. Exit 0 if one
         # does: no timer reruns the boot unit, so it would stay failed after the other run's repair.
-        if ! ufw_repair_lock $(($(budget_left) - 100)); then
+        ufw_repair_lock $(($(budget_left) - 100))
+        case $? in
+        0) ;;
+        1)
             log "another firewall repair still holds $UFW_REPAIR_LOCK — left to it and the watchdog"
             exit 0
-        fi
+            ;;
+        *)
+            log "cannot open or lock $UFW_REPAIR_LOCK — no repair"
+            exit 1
+            ;;
+        esac
     fi
 
     if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ "${last_fail:-0}" -gt 0 ] &&
@@ -844,7 +856,9 @@ main() {
         return 1
     fi
 
-    phase_c_repair
+    # If /run is full, a boot run still reloads: that restores the rules, and the exit code reports
+    # the fault.
+    phase_c_repair || rc=1
     if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
         log "watchdog: no chain had to be created — ufw reload skipped"
     else

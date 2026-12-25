@@ -1,0 +1,18 @@
+[ufw-heal] starting heal sequence (pid=N)
+[ufw-heal] phase-a: waiting for ufw-chain stability (max 90s, 5s windows, 3× stable)
+[ufw-heal] phase-a: stable 1/3 (nft_events=0, ufw_hash=e3b0c44298fc)
+[ufw-heal] phase-a: stable 2/3 (nft_events=0, ufw_hash=e3b0c44298fc)
+[ufw-heal] phase-a: stable 3/3 (nft_events=0, ufw_hash=e3b0c44298fc)
+[ufw-heal] phase-a: settled
+[ufw-heal] phase-c: per-chain repair starting
+/usr/local/lib/node-maintenance/node-script-lib.sh: line N: /run/ufw-reload-due: No such file or directory
+cannot write /run/ufw-reload-due, so ufw-logging-deny stays missing
+[ufw-heal] phase-c: cannot write /run/ufw-reload-due — a missing chain stays missing
+[ufw-heal] phase-c: repair complete
+[ufw-heal] phase-b: ufw reload attempt 1/3
+/usr/local/lib/node-maintenance/node-script-lib.sh: line N: /run/ufw-reload-due: No such file or directory
+[ufw-heal] phase-b: reload succeeded (attempt 1)
+[ufw-heal] phase-e: SKIP — phase-b reloaded
+[ufw-heal] phase-d: probe-set UNHEALTHY — missing: iptables:ufw-logging-deny
+[ufw-heal] WARN: probe set still unhealthy after repair
+[ufw-heal] phase-f: ufw active — heal OK
