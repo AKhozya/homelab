@@ -166,7 +166,6 @@ echo "   ✅ Immich"
 
 # Home Assistant
 kubectl create namespace home-assistant --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f "${BACKUP_DIR}/secrets/home-assistant-admin-credentials.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/home-assistant-secrets.json"
 echo "   ✅ Home Assistant"
 
@@ -194,7 +193,6 @@ echo "   ✅ Audiobookshelf"
 
 # Uptime Kuma
 kubectl create namespace uptime-kuma --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f "${BACKUP_DIR}/secrets/uptime-kuma-admin.json"
 kubectl apply -f "${BACKUP_DIR}/secrets/uptime-kuma-mysql-credentials.json"
 echo "   ✅ Uptime Kuma"
 

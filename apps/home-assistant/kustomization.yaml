@@ -10,9 +10,6 @@ resources:
   - service.yaml
   - networkpolicy.yaml
   - ingress.yaml
-  - admin-credentials-secret.yaml
-  - admin-setup-job-networkpolicy.yaml
-  - admin-setup-job.yaml
   - certificate.yaml
   - secrets.yaml
   # OIDC config is embedded in secrets.yaml (oidc_client_secret key)

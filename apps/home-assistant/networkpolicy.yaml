@@ -12,7 +12,7 @@ spec:
     - Egress
   ingress:
     # HA is LOCAL-ONLY — not in the cloudflared route table, so no cloudflare-tunnel rule.
-    # Do not widen this to `namespaceSelector: {}`. Admit only the three consumers below.
+    # Do not widen this to `namespaceSelector: {}`. Admit only the two consumers below.
     # Traefik ingress (ha.h0melab.work)
     - from:
         - namespaceSelector:
@@ -26,14 +26,6 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: uptime-kuma
-      ports:
-        - protocol: TCP
-          port: 8123
-    # admin-setup Job — onboarding/OIDC bootstrap calls the HA API
-    - from:
-        - podSelector:
-            matchLabels:
-              app: home-assistant-admin-setup
       ports:
         - protocol: TCP
           port: 8123

@@ -115,7 +115,6 @@ kubectl get secret immich-db-password -n immich -o json > "${BACKUP_DIR}/secrets
 kubectl get secret immich-redis-url -n immich -o json > "${BACKUP_DIR}/secrets/immich-redis-url.json"
 
 # Home Assistant
-kubectl get secret home-assistant-admin-credentials -n home-assistant -o json > "${BACKUP_DIR}/secrets/home-assistant-admin-credentials.json"
 kubectl get secret home-assistant-secrets -n home-assistant -o json > "${BACKUP_DIR}/secrets/home-assistant-secrets.json"
 
 # Mealie
@@ -133,7 +132,6 @@ kubectl get secret meilisearch -n linkwarden -o json > "${BACKUP_DIR}/secrets/me
 kubectl get secret audiobookshelf-admin -n audiobookshelf -o json > "${BACKUP_DIR}/secrets/audiobookshelf-admin.json"
 
 # Uptime Kuma
-kubectl get secret uptime-kuma-admin -n uptime-kuma -o json > "${BACKUP_DIR}/secrets/uptime-kuma-admin.json"
 kubectl get secret uptime-kuma-mysql-credentials -n uptime-kuma -o json > "${BACKUP_DIR}/secrets/uptime-kuma-mysql-credentials.json"
 
 # Stirling PDF
