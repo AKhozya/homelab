@@ -25,7 +25,6 @@ spec:
       retries: 3
       remediateLastFailure: true
   rollback:
-    recreate: true
     cleanupOnFail: true
   values:
     # critical tier: CouchDB outranks standard/batch under node pressure

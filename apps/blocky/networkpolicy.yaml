@@ -53,7 +53,7 @@ spec:
               cnpg.io/cluster: main-postgres
       ports:
         - { protocol: TCP, port: 5432 }
-    # Public resolvers: DoT on 853, plain 53 for bootstrap
+    # Public resolvers: plain 53, to look up the names of the DNS-over-HTTPS servers
     - to:
         - { ipBlock: { cidr: 1.1.1.2/32 } }
         - { ipBlock: { cidr: 1.0.0.2/32 } }
@@ -62,7 +62,6 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-        - { protocol: TCP, port: 853 }
     # DoH and blocklist downloads. The CDNs behind them cannot be IP-pinned.
     - ports:
         - { protocol: TCP, port: 443 }

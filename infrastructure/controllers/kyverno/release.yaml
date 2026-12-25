@@ -27,7 +27,6 @@ spec:
       retries: 3
       remediateLastFailure: true
   rollback:
-    recreate: true
     cleanupOnFail: true
   # standard-tier — uniform postRenderer injection for 4 controllers.
   postRenderers:
