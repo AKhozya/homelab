@@ -26,7 +26,7 @@ tests:
             exp_annotations:
               summary: "Cloudflare route sync has not succeeded for over 2 hours"
               description: >-
-                CronJob cloudflare-tunnel/cloudflared-route-sync has no successful run in over 2h15m, so nothing compares git with Cloudflare's stored routes.
+                CronJob cloudflare-tunnel/cloudflared-route-sync has no successful run in over 2h15m: Cloudflare's stored routes differ from git, or nothing compares them.
                 Read its logs in Loki: {namespace="cloudflare-tunnel", container="route-sync"}.
         groupname: cloudflare-tunnel-alerts
       - eval_time: 155m

@@ -40,7 +40,7 @@ spec:
             - name: route-sync
               image: python:3.15.3-alpine3.24
               command: ["python3", "/app/sync.py"]
-              # If SYNC_WRITE is absent, sync.py only compares routes.
+              # If SYNC_WRITE is absent, sync.py never writes: a difference fails the Job.
               env:
                 - name: PYTHONDONTWRITEBYTECODE
                   value: "1"

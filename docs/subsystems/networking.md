@@ -49,7 +49,14 @@ Older copies also live in the `monitoring` namespace (`csp`, `rate-limit-standar
 ## Cloudflare Tunnel
 - Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = entry here, NOT a 2nd Ingress.**
 - Externally exposed (verified 2026-12-24 from SOPS; re-derive: `sops -d infrastructure/configs/cloudflare/cloudflared-config-secret.yaml | grep hostname`): authentik, couchdb, audiobooks, linkwarden, stirling, mealie, paperless, immich
-- Config sync via `PUT /accounts/{acct}/cfd_tunnel/{tunnel}/configurations` from the SOPS Secret; account + tunnel IDs inside it. The hourly `cloudflared-route-sync` CronJob (`infrastructure/configs/cloudflare/route-sync/`) compares the stored routes with Git. It writes only if `SYNC_WRITE` is `"true"`, and the manifest does not set it
+- Config sync via `PUT /accounts/{acct}/cfd_tunnel/{tunnel}/configurations` from the SOPS Secret. The account and tunnel IDs are in Secret `cloudflare-tunnel-mgmt-token`.
+
+  | If | Then |
+  |---|---|
+  | a cloudflared pod starts | its init container sends the routes to Cloudflare |
+  | the hourly CronJob `cloudflared-route-sync` (`infrastructure/configs/cloudflare/route-sync/`) finds a difference between Cloudflare and Git | its run fails, and `JobFailed` warns every hour until they match. The job writes only if `SYNC_WRITE` is `"true"`, and the manifest does not set it |
+  | a route change merges | wait until Flux applies the Secret, then delete one cloudflared pod. The next hourly run must log `in sync` |
+
 - Mgmt token in `cloudflare-tunnel-mgmt-token` Secret: API token `homelab-tunnel-routes`, Cloudflare Tunnel Edit on one account only. Expiry tracked in [SECRETS_ROTATION.md](../SECRETS_ROTATION.md)
 - Traffic path gotcha: tunnel hops `cloudflared → Service` directly — Traefik middlewares (CSP/headers/rate-limit) apply to the **internal path only**; external visitors get Cloudflare WAF + whatever the app itself sets (see ARCHITECTURE.md traffic flow)
 
