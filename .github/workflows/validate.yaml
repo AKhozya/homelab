@@ -191,6 +191,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-yq
+      - name: Offline tests for the check
+        run: scripts/ci/tests/test-check-sops-encrypted.sh
       - run: scripts/ci/check-sops-encrypted.sh
 
   init-resources:
