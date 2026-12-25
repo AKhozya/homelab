@@ -258,6 +258,10 @@ spec:
                 # iHD is the Intel media driver. The QSV accel setting lives in the admin UI
                 # ffmpeg settings, not here. A spike ran hevc_qsv at 25.3x, non-privileged.
                 LIBVA_DRIVER_NAME: iHD
+                # If the database is empty and this is not "false", the first visitor from the
+                # internet can create the admin account or start a restore. If you install Immich
+                # with an empty database, set "true" until its admin exists.
+                IMMICH_ALLOW_SETUP: "false"
               resources:
                 requests:
                   cpu: 200m

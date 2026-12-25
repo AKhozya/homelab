@@ -184,7 +184,7 @@ extract() {
   done | yq 'select(.kind == "Namespace" or .kind == "NetworkPolicy")'
 }
 
-extract | kubectl apply --dry-run=server -f -    # expect 24 namespaces + 61 policies (2026-12-22)
+extract | kubectl apply --dry-run=server -f -    # expect 23 namespaces + 57 policies (2026-12-25)
 extract | kubectl apply -f -
 ```
 
