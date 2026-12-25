@@ -7,7 +7,6 @@ spec:
   schedule: "5 3 * * *"  # 3:05 AM UTC daily (5 min after PostgreSQL backups)
   timeZone: "UTC"
   startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 3
   concurrencyPolicy: Forbid
   jobTemplate:
@@ -139,6 +138,10 @@ spec:
                   TIMESTAMP=$(date +%Y%m%d_%H%M%S)
                   BACKUP_DIR="/backup/$TIMESTAMP"
                   mkdir -p "$BACKUP_DIR"
+                  # backup-replication copies every file under /backup, and the NAS prune matches only
+                  # archives and their checksums. So a dump dir left by a failed run would stay on the
+                  # NAS for ever. A SIGKILL skips this trap.
+                  trap 'rm -rf "$BACKUP_DIR"' EXIT
 
                   COUCHDB_URL="http://$COUCHDB_USER:$COUCHDB_PASSWORD@couchdb-couchdb.databases.svc.cluster.local:5984"
 

@@ -30,14 +30,18 @@ All backup CronJobs set `startingDeadlineSeconds: 3600`. `immich-backup` shares 
 Whitelist (CRITICAL_PVCS) + `nodeSelector: worker-node` + `hostPath /mnt/k8s-storage/backups/pvc`: `infrastructure/configs/backup/pvc-backup-cronjob.yaml`. Compression gzip, except `audiobookshelf-{audiobooks,podcasts}` = uncompressed tar (already-compressed media). Retention: there is no local age sweep. `backup-replication` deletes a type's local files on the night that type passes validation and reaches the NAS. The NAS keeps 30 days.
 
 **Excluded by design** (the *why* matters — re-justify before re-adding):
-- `immich/immich-ml-cache` (`apps/immich/ml-cache-pvc.yaml`) — regenerable ML cache. The library has no PVC: it lives on the NAS, and the weekly `immich-backup` job covers it
-- `uptime-kuma` — emptyDir, state in MySQL
-- `claude-telegram/claude-telegram-home-pvc` — session-only state, bot rebuilds on restart
-- `loki/storage-loki-0`, `monitoring/vmsingle-vmsingle` — log/metric buffers, ephemeral
-- `stirling-pdf/stirling-pdf-{pipeline,tessdata}-pvc` — runtime + downloadable model data
-- Redis HA PVCs — cache + queue/broker only (DB0 = BullMQ/Celery/Django sessions, DB1 = TTL'd cache)
-- Blocky — no PVC; config in git (`apps/blocky/config.yml`), passwords in SOPS, query log in PG `blocky` DB
-- `executor/executor-data` — Executor's docs ask for a copy taken while it is stopped, and the nightly job copies running pods. It is rebuilt from Git, `apps/executor/README.md` and 1Password instead (owner's decision, 2026-12-11). A rebuild loses the client grants and the approval and call history
+
+| Volume | Why |
+|---|---|
+| PostgreSQL, MySQL and CouchDB data | a separate CronJob dumps each engine. A file copy of a running database can be inconsistent |
+| `immich/immich-ml-cache` (`apps/immich/ml-cache-pvc.yaml`) | the ML cache downloads again. The library has no PVC: it lives on the NAS, and the weekly `immich-backup` job covers it |
+| `uptime-kuma` | emptyDir; the state is in MySQL |
+| `claude-telegram/claude-telegram-home-pvc` | session state only; the bot rebuilds it on restart |
+| `loki/storage-loki-0`, `monitoring/vmsingle-vmsingle` | log and metric buffers |
+| `stirling-pdf/stirling-pdf-{pipeline,tessdata}-pvc` | runtime files, and model data that downloads again |
+| Redis | cache and queues only. DB0 holds the BullMQ and Celery queues and the Django sessions, which the apps recover from on restart. DB1 is cache with a timeout on every key. RDB snapshots, an AOF log, a replica and three Sentinels cover the loss of one pod |
+| Blocky | no PVC. The config is in Git (`apps/blocky/config.yml`), the passwords are in SOPS, the query log is in the PostgreSQL database `blocky` |
+| `executor/executor-data` | Executor's docs ask for a copy taken while it is stopped, and the nightly job copies running pods. The owner decided on 2026-12-11 to rebuild it instead, from Git, `apps/executor/README.md` and 1Password. A rebuild loses the client grants and the approval and call history. If Executor comes to hold an upstream OAuth sign-in, or an app with its own records, schedules or webhooks, add a stopped-pod backup |
 
 ## Replication topology
 Source: `infrastructure/configs/backup-replication/cronjob.yaml` (script inline; NAS rsync creds + Telegram = SOPS secrets alongside).
@@ -79,7 +83,7 @@ Images pinned in each CronJob manifest (`infrastructure/configs/databases/*/`, `
 - **Postgres:** host `main-postgres-rw`, user `postgres-admin`, format custom (`-F c`), excludes only the `postgres` DB
 - **MySQL:** host `main-mysql-haproxy:3306`, user `root` (from `mysql-cluster-secrets`), excludes `information_schema`/`mysql`/`performance_schema`/`sys`; the client image tracks the server's minor line, because `renovate.json` limits its updates to that line
 - **CouchDB:** npm-installs `@cloudant/couchbackup` per run, host `couchdb-couchdb.databases:5984`, `wait-for-couchdb` initContainer (30 × 2s), excludes `_*` system DBs
-- Each DB backup: tar.gz + SHA256, no local age sweep (`backup-replication` deletes the local files after it verifies the NAS copy; the NAS keeps 30 days), `successfulJobsHistoryLimit: 7`, `concurrencyPolicy: Forbid`, `nodeSelector: worker-node`, `hostPath /mnt/k8s-storage/backups/<engine>`
+- Each DB backup: tar.gz + SHA256, no local age sweep (`backup-replication` deletes the local files after it verifies the NAS copy; the NAS keeps 30 days), a finished Job stays for 24 hours (`ttlSecondsAfterFinished`) and its logs stay in Loki, `concurrencyPolicy: Forbid`, `nodeSelector: worker-node`, `hostPath /mnt/k8s-storage/backups/<engine>`
 
 ## DR scripts (`.backup/`)
 The scripts are tracked in Git; `.gitignore` excludes only their output (`.backup/secrets/`, the `.tar.gz.gpg` archives, `ENV_VARS.md`). Runbook: `docs/disaster-recovery/README.md`.

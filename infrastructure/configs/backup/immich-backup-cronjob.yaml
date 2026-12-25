@@ -96,6 +96,20 @@ spec:
                     [ "$rc" -eq 0 ] || echo "(pool cleanup refused, rsync exit $rc — prune manually)"
                   }
 
+                  # If the NAS does not get this run's tar, keep it under one fixed name that keep-2 does
+                  # not match. The next failed run replaces it, so failed runs never pile up as dated
+                  # sets, and the sets that did reach the NAS stay. The older one goes last: if a rename
+                  # fails, one of the two is still there. Call this after cleanup_pool_partial, because an
+                  # error here ends the script.
+                  UNPUSHED="/backup/.unpushed"
+                  keep_unpushed() {
+                    rm -rf "$UNPUSHED.old"
+                    if [ -d "$UNPUSHED" ]; then mv "$UNPUSHED" "$UNPUSHED.old"; fi
+                    mv "$BACKUP_ROOT" "$UNPUSHED"
+                    rm -rf "$UNPUSHED.old"
+                    echo "The tar stays on W2 as $UNPUSHED until the next run."
+                  }
+
                   # Pull the LIVE NAS library to W2 staging (read-only source; --delete
                   # makes staging == source, clearing any leftover).
                   echo "=== Pull live library (rsync personal_folder module) ==="
@@ -142,6 +156,7 @@ spec:
                        "$BACKUP_ROOT/" "${POOL}/${TIMESTAMP}/"; then
                     echo "ERROR: pool push failed — removing partial pool dir." >&2
                     cleanup_pool_partial
+                    keep_unpushed
                     exit 1
                   fi
 
@@ -154,6 +169,7 @@ spec:
                   else
                     echo "ERROR: tar missing on NAS pool after push — removing partial pool dir." >&2
                     cleanup_pool_partial
+                    keep_unpushed
                     exit 1
                   fi
 
@@ -165,6 +181,7 @@ spec:
                     echo "Deleting old W2 backup: $old"
                     rm -rf "$old"
                   done
+                  rm -rf "$UNPUSHED" "$UNPUSHED.old"
 
                   echo ""
                   echo "Current W2 immich backups:"

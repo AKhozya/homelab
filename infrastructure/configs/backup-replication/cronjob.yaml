@@ -357,7 +357,7 @@ spec:
 
                   # The NAS is the sole replication sink. There is no second copy on a worker.
 
-                  # Step 2: Sync to NAS (no --delete, NAS accumulates full history)
+                  # Step 2: Sync to NAS (no --delete: Step 4b prunes the NAS)
                   CURRENT_STEP="Step 2: Syncing to NAS"
                   echo ""
                   echo "=== Step 2: Syncing to NAS ==="
@@ -581,7 +581,7 @@ spec:
                     OVERALL_OK=false
                   fi
 
-                  # Step 5: Check NAS storage usage (500GB hard limit)
+                  # Step 5: Check NAS storage usage (500GB self-imposed limit, not a quota)
                   echo ""
                   echo "=== Step 5: Checking NAS storage ==="
                   # Capture the listing and check ITS status before measuring. The script sets

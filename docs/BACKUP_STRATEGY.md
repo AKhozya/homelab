@@ -18,7 +18,7 @@ copies a mistake as fast as it copies good data.
 
 | Target | Value | Basis |
 |---|---|---|
-| RPO (most data you can lose) | up to 24 hours for the databases and app volumes; up to 7 days for the Immich library; everything since the last run of the secret backup script for the secrets | the daily backups run once a night, the Immich backup once a week, the secret backup by hand |
+| RPO (most data you can lose) | up to 24 hours for the databases and app volumes; up to 7 days for the Immich library; everything since the last push for the secrets in Git; everything since the last run of the secret backup script for the few that exist only in the cluster | the daily backups run once a night, the Immich backup once a week, the secret backup by hand. Only in the cluster: the Flux deploy key and the Secrets that the database operators generate. 1Password also holds the SOPS age key |
 | RTO (time to restore) | about 30 minutes for a full rebuild, mostly the copy from the NAS and the per-engine restores | an estimate; no full rebuild has been timed. The CouchDB restore was drilled end to end on 2026-07-24. |
 
 ## Schedule
@@ -33,7 +33,7 @@ All times are UTC. Every backup job runs on `worker-node` and writes under
 | App volumes | `pvc-backup` (`kube-system`) | daily 03:10 | one tar per PVC, with a SHA-256 file | until the copy to the NAS, then 30 days there |
 | MySQL | `mysql-backup` (`databases`) | daily 03:15 | `mysqldump` of each database, with a SHA-256 file | until the copy to the NAS, then 30 days there |
 | Copy to the NAS | `backup-replication` (`backup-replication`) | daily 03:30 | the four backups above, copied to the NAS; it then deletes the copies on worker-node | 30 days on the NAS |
-| Immich library | `immich-backup` (`backup-replication`) | Sunday 03:00 | an uncompressed tar of the library and a SHA-256 file, on worker-node-2 and on the NAS | the newest 2 of each |
+| Immich library | `immich-backup` (`backup-replication`) | Sunday 03:00 | an uncompressed tar of the library and a SHA-256 file, on worker-node-2 and on the NAS | the newest 2 of each. If the copy to the NAS fails, worker-node-2 also keeps that set as `.unpushed`, until another failed run replaces it or a good run deletes it |
 | Secrets | `.backup/secrets-backup.sh`, by hand | monthly, and before a large change | a GPG-encrypted archive | as long as you keep it; store the passphrase in 1Password |
 
 ## What is backed up
@@ -53,16 +53,7 @@ Kept elsewhere, not in the secret backup: the SSH keys and a local copy of the S
 
 ### What is not backed up, on purpose
 
-From the 2026-05-22 audit:
-
-| Resource | Why |
-|---|---|
-| `redis-replication` PVCs (DB0 and DB1) | Cache and job queues only, with no lasting user data. DB0 holds BullMQ and Celery queues and Django sessions, which the apps recover from on restart; DB1 is cache with a timeout on every key. Redis keeps RDB snapshots and an AOF log, and runs two replicas and three Sentinels, which cover the loss of one pod. |
-| `immich/immich-machine-learning` | A model cache that downloads again |
-| `claude-telegram/claude-telegram-home-pvc` | Session state only; the bot rebuilds it on restart, and its secrets are in SOPS |
-| `executor/executor-data` | A consistent copy needs Executor stopped, and the nightly job copies running pods. Git, `apps/executor/README.md` and 1Password hold everything a rebuild needs (owner's decision, 2026-12-11). A rebuild loses every client grant and the approval and call history. Each client signs in again. If Executor comes to hold an upstream OAuth sign-in, or an app with its own records, schedules or webhooks, add a stopped-pod backup |
-| `loki/storage-loki-0`, `monitoring/vmsingle-vmsingle` | Log and metric buffers |
-| `stirling-pdf/stirling-pdf-pipeline-pvc`, `stirling-pdf-tessdata-pvc` | Runtime files and model data that download again |
+[backup-restore.md](subsystems/backup-restore.md#pvc-backup) lists each volume left out and why.
 
 ## What matters most
 
@@ -111,7 +102,7 @@ records that as an accepted risk.
 
 The rules are in `monitoring/configs/victoria-metrics/vmrules.yaml`. The
 [`backup-nightly-verify`](../agents/skills/backup-nightly-verify/SKILL.md) skill checks a night's run
-by hand, including the two silent failure modes the alerts cannot see.
+by hand.
 
 To run one of the four daily backups by hand, for a test:
 
