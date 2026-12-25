@@ -1243,7 +1243,7 @@ t_gone_pid() {
   }
   chk_true "gone_pid: if ps fails, the process is not gone" not gone_pid "$pid"
   ps() { return 2; }
-  chk_true "gone_pid: if ps fails without a message, the process is not gone" not gone_pid "$pid"
+  chk_true "gone_pid: if ps returns 2 without a message, the process is not gone" not gone_pid "$pid"
   unset -f ps
 }
 now_us() { printf '%s' "${EPOCHREALTIME/[.,]/}"; }
