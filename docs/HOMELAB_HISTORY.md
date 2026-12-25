@@ -18,6 +18,16 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-25 — Authentik sign-in without a password again
+
+Sign-in asked for a password again, then for a passkey or a TOTP code. The upgrade to Authentik 2026.11.0 on 2026-12-03 applied `default-brand.yaml`, which also applies the default sign-in flow. In a local copy, that creates the password step again.
+
+| Item | Change |
+|---|---|
+| Password step | blueprint 40 no longer deletes the step's binding. It adds a policy that always skips the step, and the default flow does not touch that policy |
+| Account without a passkey or TOTP | sign-in is refused. Before, sign-in offered to enrol a passkey, so without the password step a username alone was enough to do that, for example for Authentik's built-in `AnonymousUser`. On 2026-12-25 that account had no device and no sign-in on record |
+| Docs | the email recovery flow does not sign anyone in. If the passkey and TOTP are both lost, a one-time link from the cluster does |
+
 ### 2026-12-25 — Audit of the repo: seven groups of fixes
 
 An audit looked for leftover code and wrong facts. The owner approved the first seven groups of its ranked list.
