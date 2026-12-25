@@ -4,9 +4,8 @@
 #   rc=<status>      the exit status (default 0)
 #   line=<text>      the stdout line; @RUN@ expands to NM_RUN_ID and @W@ to the worker argument.
 #                    Without a line key, stdout stays empty
-#   raw=<file>       copy this file to stdout byte for byte, in place of line
 #   marker=<worker>  write the stop marker $DBSW_STATE_DIR/db-switchover-stop/$NM_RUN_ID naming
-#                    <worker>; marker=garbage writes a marker with no worker= line
+#                    <worker>
 #   child=1          leave `sleep 30` running with this call's stdout and stderr open; its PID goes
 #                    to $SCEN_DIR/child.pid and this call's exit time to $SCEN_DIR/exit.time
 # publish-metric takes no scenario file and exits with the content of $SCEN_DIR/publish_rc
@@ -30,7 +29,7 @@ if [[ ! -f $f ]]; then
   exit 99
 fi
 
-rc=0 line='' has_line=0 raw='' marker='' child=0
+rc=0 line='' has_line=0 marker='' child=0
 while IFS= read -r kv || [[ -n $kv ]]; do
   k=${kv%%=*}
   v=${kv#*=}
@@ -40,7 +39,6 @@ while IFS= read -r kv || [[ -n $kv ]]; do
     line=$v
     has_line=1
     ;;
-  raw) raw=$v ;;
   marker) marker=$v ;;
   child) child=$v ;;
   esac
@@ -48,15 +46,9 @@ done <"$f"
 
 if [[ -n $marker ]]; then
   m="$DBSW_STATE_DIR/db-switchover-stop/$NM_RUN_ID"
-  if [[ $marker == garbage ]]; then
-    printf 'not a marker\n' >"$m"
-  else
-    printf 'run=%s\nworker=%s\nstate before the takeover\n' "$NM_RUN_ID" "$marker" >"$m"
-  fi
+  printf 'run=%s\nworker=%s\nstate before the takeover\n' "$NM_RUN_ID" "$marker" >"$m"
 fi
-if [[ -n $raw ]]; then
-  cat "$raw"
-elif ((has_line)); then
+if ((has_line)); then
   line=${line//@RUN@/${NM_RUN_ID-}}
   printf '%s\n' "${line//@W@/${2:-}}"
 fi

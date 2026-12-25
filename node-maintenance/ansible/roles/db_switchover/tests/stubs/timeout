@@ -2,9 +2,5 @@
 # Stub timeout: logs argv to $STUB_LOG, then runs the real GNU timeout ($STUB_REAL_TIMEOUT), so
 # the -k kill and the 124/137 statuses are real.
 set -uo pipefail
-{
-  printf 'timeout'
-  printf ' %s' "$@"
-  printf '\n'
-} >>"$STUB_LOG"
+printf 'timeout %s\n' "$*" >>"$STUB_LOG"
 exec "$STUB_REAL_TIMEOUT" "$@"

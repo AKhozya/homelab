@@ -1,7 +1,6 @@
 ---
 # Cases for tasks/k3s-version-verdict.yml. Each case: running (node -> kubeletVersion), target,
 # allow (k3s_allow_downgrade as -e would pass it), and the expected verdict and refused flag.
-# expected: the inventory hosts; defaults to cp, w1, w2, w3.
 k3s_verdict_cases:
   - name: every node on target
     running: {cp: v1.37.1+k3s1, w1: v1.37.1+k3s1, w2: v1.37.1+k3s1, w3: v1.37.1+k3s1}

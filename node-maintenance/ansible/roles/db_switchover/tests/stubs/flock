@@ -14,8 +14,8 @@
 #                            release ends it, so a test that releases on an event does not
 #                            race the script's 10 s wait
 #   STUB_FLOCK_RELEASE=<f>   a wait with -E ignores -w and ends with the -E status once <f>
-#                            exists; after STUB_FLOCK_WATCHDOG seconds (default 300) it
-#                            writes $STUB_SYNC_FAILED, if set, and ends the same way
+#                            exists; after 300 s it writes
+#                            $STUB_SYNC_FAILED, if set, and ends the same way
 # After its first failed attempt to take the lock, it logs "flock-blocked @<path>"; once it
 # holds the lock, "flock-acquired @<path>".
 # The modes apply only to a call with -E, which is the maintenance lock; the metric lock call
@@ -32,7 +32,6 @@ while (@ARGV && $ARGV[0] =~ /^-/) {
   my $opt = shift @ARGV;
   if ($opt eq '-E') { $conflict = shift @ARGV; $has_e = 1 }
   elsif ($opt eq '-w') { $wait = shift @ARGV }
-  elsif ($opt eq '-x' || $opt eq '-e') { }
   else { die "stub flock: unsupported option $opt\n" }
 }
 my $fd = shift @ARGV;
@@ -60,7 +59,7 @@ if ($has_e) {
 exit 1 unless $opened;
 my $release = $has_e ? $ENV{STUB_FLOCK_RELEASE} : undef;
 my $end = defined $wait ? time + $wait : undef;
-$end = time + ($ENV{STUB_FLOCK_WATCHDOG} // 300) if defined $release;
+$end = time + 300 if defined $release;
 my $blocked = 0;
 until (flock($fh, LOCK_EX | LOCK_NB)) {
   if (!$blocked++) {

@@ -68,11 +68,7 @@ wait_file() {
 }
 
 if [[ -n ${STUB_TRACE:-} ]]; then sh -c "$STUB_TRACE" >>"$STUB_LOG" 2>/dev/null; fi
-{
-  printf 'kubectl'
-  printf ' %s' "$@"
-  printf '\n'
-} >>"$STUB_LOG"
+printf 'kubectl %s\n' "$*" >>"$STUB_LOG"
 # One line per call with each argument quoted, so argument boundaries and newlines survive.
 {
   printf '%q ' "$@"

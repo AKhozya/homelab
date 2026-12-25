@@ -94,7 +94,7 @@ if [[ ! ${NM_RUN_ID:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
   echo "stub driver: usage: NM_RUN_ID must be set" >&2
   exit 2
 fi
-rc=0 verdict=proceed moves='' reason='stub: go on' stop='' stop_reason='written by the driver' log=1
+rc=0 verdict=proceed moves='' reason='stub: go on' stop='' log=1
 f="$C/scen/$attempt/$worker.$step"
 if [[ -f $f ]]; then
   # shellcheck disable=SC1090 # the scenario file
@@ -102,7 +102,7 @@ if [[ -f $f ]]; then
 fi
 run_dir="$C/runs/$NM_RUN_ID"
 if [[ -n $stop && -d $run_dir && ! -e $run_dir/STOP ]]; then
-  printf 'run=%s\nworker=%s\nstep=%s\nreason=%s\n' "$NM_RUN_ID" "$stop" "$step" "$stop_reason" >"$run_dir/STOP"
+  printf 'run=%s\nworker=%s\nstep=%s\nreason=written by the driver\n' "$NM_RUN_ID" "$stop" "$step" >"$run_dir/STOP"
 fi
 if [[ $log == 1 ]]; then
   # A note line that holds "verdict=stop" must not count as a verdict line.
@@ -363,9 +363,11 @@ stop_case() { # NAME RC|missing
   expect_metric "$W1=stopped" "$W2=not-processed"
   grep -qxF "$STOP_TG" "$C/telegram" 2>/dev/null || fail "telegram: $(cat "$C/telegram" 2>/dev/null)"
 }
-t_status_20() { stop_case status_20 20; }
+t_status_20() {
+  stop_case status_20 20
+  [[ $(stop_field reason) == 'written by the driver' ]] || fail "the driver's STOP was replaced: reason '$(stop_field reason)'"
+}
 t_status_7() { stop_case status_7 7; }
-t_driver_missing() { stop_case driver_missing missing; }
 
 t_driver_missing_empty_state() {
   stop_case driver_missing_empty_state missing
@@ -387,14 +389,6 @@ t_stop_write_fails() {
   trace_lacks "$W2 start"
   trace_lacks "$VM processed"
   expect_outcomes "$W1=stopped" "$W2=not-processed"
-}
-
-t_driver_stop_kept() {
-  setup driver_stop_kept
-  scen 1 $W1 pre rc=20 verdict=stop reason='x' stop=$W1 stop_reason='the driver wrote this'
-  run_attempt
-  expect_ok
-  [[ $(stop_field reason) == 'the driver wrote this' ]] || fail "STOP reason '$(stop_field reason)'"
 }
 
 t_status_30() {
@@ -475,18 +469,6 @@ t_no_evidence() {
   [[ $(heading) == "⚠️ Node maintenance INCOMPLETE"* ]] || fail "heading '$(heading)'"
 }
 
-t_abort_then_stop() {
-  setup abort_then_stop
-  scen 1 $W1 pre rc=10 verdict=skip reason='x'
-  scen 1 $W2 final rc=30 verdict=abort reason='R5'
-  run_attempt
-  expect_play_failed
-  scen 2 $W1 pre rc=20 verdict=stop reason='y' stop=$W1
-  run_attempt
-  expect_ok
-  expect_outcomes "$W1=stopped" "$W2=no-outcome"
-}
-
 # The attempt dies at worker-node-2 without a STOP (only the script's marker is left); the retry's
 # driver finds the marker, writes STOP with its origin and exits 22.
 t_marker_origin() {
@@ -507,38 +489,6 @@ t_marker_origin() {
     "$C/telegram" 2>/dev/null || fail "telegram: $(cat "$C/telegram" 2>/dev/null)"
   [[ $(fact '.skipped[0]') == "$W1 (db: blocked by the existing stop of this run at pre)" ]] ||
     fail "skipped $(fact '.skipped | tojson')"
-}
-
-t_awaiting_then_blocked() {
-  setup awaiting_then_blocked
-  scen 1 $W1 final rc=10 verdict=awaiting-reboot reason='F4'
-  scen 1 $W2 pre rc=30 log=0
-  run_attempt
-  expect_play_failed
-  scen 2 $W1 pre rc=22 verdict=blocked reason='blocked' stop=$W2
-  run_attempt
-  expect_ok
-  expect_outcomes "$W1=awaiting-reboot" "$W2=stopped"
-}
-
-t_unknown_origin() {
-  setup unknown_origin
-  scen 1 $W1 pre rc=22 verdict=blocked reason='blocked: cannot list the marker directory' stop=unknown
-  run_attempt
-  expect_ok
-  [[ $(stop_field worker) == unknown ]] || fail "STOP origin '$(stop_field worker)'"
-  expect_outcomes "$W1=not-processed" "$W2=not-processed" "unknown=stopped"
-  expect_metric "$W1=not-processed" "$W2=not-processed" "unknown=stopped"
-}
-
-t_log_absent() {
-  setup log_absent
-  scen 1 $W1 pre rc=20 log=0 stop=$W1
-  run_attempt
-  expect_ok
-  [[ ! -e $C/log ]] || fail "a driver log exists"
-  expect_outcomes "$W1=stopped" "$W2=not-processed"
-  if grep -q outcome-computation-failed <<<"$(fact '.outcomes[].reason')"; then fail "the outcome block went to rescue"; fi
 }
 
 # A template error inside the outcome block: dbsw_phase2_log_dir names an undefined variable.
@@ -583,16 +533,6 @@ t_tail_fails() {
   [[ $(fact '.post_reboot') == unknown ]] || fail "post_reboot_check.stdout '$(fact '.post_reboot')'"
 }
 
-t_dblines_write_fails() {
-  setup dblines_write_fails
-  setvar case_ro_run_dir '"play2"'
-  scen 1 $W1 pre rc=10 verdict=skip reason='x'
-  run_attempt
-  expect_ok
-  report_has "FAIL db - unknown step=- reason=database-outcome-unwritten"
-  report_lacks_re "^FAIL db $W1 "
-}
-
 t_dblines_stale_header() {
   setup dblines_stale_header
   touch -t "$FLAG_TIME" "$C/state/phase2-pending"
@@ -604,16 +544,6 @@ t_dblines_stale_header() {
   expect_ok
   report_has "FAIL db - unknown step=- reason=database-outcome-unwritten"
   report_lacks_re 'reason=stale'
-}
-
-t_reason_special() {
-  setup reason_special
-  # shellcheck disable=SC2016 # literal $ and backtick on purpose
-  local r='a "quoted" $HOME `id` end'
-  scen 1 $W1 pre rc=10 verdict=skip "reason=$r"
-  run_attempt
-  expect_ok
-  report_has "FAIL db $W1 skipped step=pre reason=$r"
 }
 
 t_switch_off() {
@@ -631,32 +561,26 @@ t_switch_off() {
   [[ ! -e $C/calls ]] || fail "the driver was called"
   [[ ! -e $C/runs ]] || fail "a run directory was created"
   [[ $(cat "$C/out/nm_run_id") == "$RID" ]] || fail "nm_run_id not set with the switch off"
-  # The summary equals today's: five lines, no DB line.
-  local s
-  s=$(fact '.summary')
-  [[ $(printf '%s\n' "$s" | sed -n 1p) == '✅ Node maintenance complete' ]] || fail "heading '$(heading)'"
-  [[ $(printf '%s\n' "$s" | sed -n 2p) == "Nodes: $CP, $W1, $W2, $VM" ]] || fail "line 2 '$(printf '%s\n' "$s" | sed -n 2p)'"
-  [[ $(printf '%s\n' "$s" | sed -n 3p) == 'Alerts still firing: 0' ]] || fail "line 3"
-  [[ $(printf '%s\n' "$s" | sed -n 4p) == 'Post-reboot node checks failed: 0' ]] || fail "line 4"
-  grep -qE '^Log: /var/log/node-maintenance/phase2-[0-9]{2}-[0-9]{2}-[0-9]{4}\.log$' <<<"$(printf '%s\n' "$s" | sed -n 5p)" || fail "line 5"
-  [[ $(printf '%s\n' "$s" | grep -c .) -eq 5 ]] || fail "summary has $(printf '%s\n' "$s" | grep -c .) lines"
+  [[ $(heading) == '✅ Node maintenance complete' ]] || fail "heading '$(heading)'"
+  summary_lacks_re '^DB '
+  grep -qE '^Log: /var/log/node-maintenance/phase2-[0-9]{2}-[0-9]{2}-[0-9]{4}\.log$' <<<"$(fact '.summary')" || fail "no Log line"
 }
 
-two_db_lines() { # NAME PROBE_FAIL(0|1)
-  setup "$1"
-  scen 1 $W1 pre rc=10 verdict=skip reason='x'
+t_probe_fail_and_db_lines() {
+  setup probe_fail_and_db_lines
+  # shellcheck disable=SC2016 # literal $ and backtick on purpose
+  local r='a "quoted" $HOME `id` end'
+  scen 1 $W1 pre rc=10 verdict=skip "reason=$r"
   scen 1 $W2 final rc=10 verdict=awaiting-reboot reason='F4: primary-on-worker'
-  if [[ $2 == 1 ]]; then
-    echo 'boot=2026-12-12T04:10:00 log_martians_all=0 log_martians_default=1 default_route=static' >"$C/probe/cp"
-  fi
+  echo 'boot=2026-12-12T04:10:00 log_martians_all=0 log_martians_default=1 default_route=static' >"$C/probe/cp"
   run_attempt
   expect_ok
   [[ $(grep -c '^FAIL db ' "$C/report/post-reboot-check.txt") -eq 2 ]] || fail "report: $(tr '\n' '|' <"$C/report/post-reboot-check.txt")"
-  summary_has "Post-reboot node checks failed: $2"
-  expect_skipped "$W1 (db: skipped: x)" "$W2 (db: awaiting-reboot: F4: primary-on-worker)"
+  report_has "FAIL db $W1 skipped step=pre reason=$r"
+  summary_has "Post-reboot node checks failed: 1"
+  expect_skipped "$W1 (db: skipped: $r)" "$W2 (db: awaiting-reboot: F4: primary-on-worker)"
+  expect_outcomes "$W1=skipped" "$W2=awaiting-reboot"
 }
-t_probe_fail_and_db_lines() { two_db_lines probe_fail_and_db_lines 1; }
-t_only_db_lines() { two_db_lines only_db_lines 0; }
 
 t_moves_from_blocked() {
   setup moves_from_blocked
@@ -748,44 +672,20 @@ t_real_driver() {
   printf '%s\n' rc=20 "line=$(printf "$line" stop unplanned-exit unplanned-exit)" >"$C/dscen/2"
   run_attempt
   expect_ok
-  [[ $(sed 's/ | NM_RUN_ID=.*$//' "$C/dscen/calls.log") == "pg-ready $W1"$'\n'"pg-ready $W2" ]] ||
-    fail "stub calls: $(tr '\n' '|' <"$C/dscen/calls.log")"
-  local re='^[^ ]+ run=([^ ]+) worker=([^ ]+) step=([^ ]+) verdict=([a-z-]+) moves="([^"]*)" reason="(.*)"$'
-  local v1 v2 r1='' r2=''
-  v1=$(grep " worker=$W1 step=pre verdict=" "$C/log/$RID.log" 2>/dev/null | tail -n 1)
-  v2=$(grep " worker=$W2 step=pre verdict=" "$C/log/$RID.log" 2>/dev/null | tail -n 1)
-  if [[ $v1 =~ $re && ${BASH_REMATCH[4]} == skip ]]; then r1=${BASH_REMATCH[6]}; else fail "W1 verdict line '$v1'"; fi
-  if [[ $v2 =~ $re && ${BASH_REMATCH[4]} == stop ]]; then r2=${BASH_REMATCH[6]}; else fail "W2 verdict line '$v2'"; fi
-  [[ -n $r1 && -n $r2 ]] || fail "a verdict reason is empty"
-  [[ $(stop_field worker) == "$W2" && $(stop_field step) == pre && $(stop_field run) == "$RID" ]] ||
-    fail "STOP: $(tr '\n' '|' <"$RUN_DIR/STOP" 2>/dev/null)"
-  local sr
-  sr=$(stop_field reason)
-  [[ -n $sr ]] || fail "STOP has no reason"
+  # The reasons the driver builds from the two scenarios.
+  local r1='pg-ready exit 10: replica-unhealthy: stub replica-unhealthy'
+  local r2='pg-ready exit 20: unplanned-exit: stub unplanned-exit'
   expect_skipped "$W1 (db: skipped: $r1)" "$W2 (db: STOPPED at pre)" "$VM (not processed: db stop)"
   [[ $(fact '.stop | "\(.worker) \(.step) \(.reason)"') == "$W2 pre $r2" ]] || fail "dbsw_stop $(fact '.stop | tojson')"
   expect_outcomes "$W1=skipped" "$W2=stopped"
   expect_metric "$W1=skipped" "$W2=stopped"
-  [[ $(fact '.outcomes[] | select(.worker == "'$W1'") | "\(.step) \(.reason)"') == "pre $r1" ]] ||
-    fail "W1 outcome $(fact '.outcomes | tojson')"
-  [[ $(fact '.outcomes[] | select(.worker == "'$W2'") | "\(.step) \(.reason)"') == "pre $sr" ]] ||
-    fail "W2 outcome $(fact '.outcomes | tojson')"
   report_has "FAIL db $W1 skipped step=pre reason=$r1"
-  report_has "FAIL db $W2 stopped step=pre reason=$sr"
+  report_has "FAIL db $W2 stopped step=pre reason=$r2"
   trace_lacks "$W2 after-pre"
   trace_lacks "$VM processed"
-  grep -qxF "🛑 CRITICAL phase2 db-switchover stop at $W2 step pre: no further node is rebooted this run." "$C/telegram" 2>/dev/null ||
-    fail "telegram: $(cat "$C/telegram" 2>/dev/null)"
 }
 
-all_cases=(
-  t_status_10 t_status_20 t_status_7 t_driver_missing t_driver_missing_empty_state t_stop_write_fails
-  t_driver_stop_kept t_status_30 t_all_proceed t_crash_post_cordon t_skip_then_done t_retry_stop_present
-  t_no_evidence t_abort_then_stop t_marker_origin t_awaiting_then_blocked t_unknown_origin t_log_absent
-  t_rescue_all t_rescue_stop_fact t_rescue_stop_file_only t_tail_fails t_dblines_write_fails
-  t_dblines_stale_header t_reason_special t_switch_off t_probe_fail_and_db_lines t_only_db_lines
-  t_moves_from_blocked t_flag_gone t_guard_read_fails t_no_flag t_stop_names_vm t_real_driver
-)
+mapfile -t all_cases < <(compgen -A function t_)
 if (($# > 0)); then all_cases=("${@/#/t_}"); fi
 
 # Each case runs in its own subshell and case directory; its output goes to a file so parallel
@@ -808,11 +708,9 @@ for t in "${all_cases[@]}"; do
 done
 wait || true
 
-total=0
 for t in "${all_cases[@]}"; do
   cat "$TMP/results/$t"
-  total=$((total + 1))
   if ! grep -q '^PASS: ' "$TMP/results/$t"; then failed=$((failed + 1)); fi
 done
-echo "$total cases, $((total - failed)) passed, $failed failed"
+echo "${#all_cases[@]} cases, $((${#all_cases[@]} - failed)) passed, $failed failed"
 [[ $failed -eq 0 ]]

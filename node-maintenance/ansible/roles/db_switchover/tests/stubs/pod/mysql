@@ -6,11 +6,7 @@
 # $STUB_LOST_SQL_A and $STUB_LOST_SQL_B.
 # Logs its argv to $STUB_K/pod-argv and prints $STUB_POD_OUT.
 set -uo pipefail
-{
-  printf 'pod-mysql'
-  printf ' %s' "$@"
-  printf '\n'
-} >>"$STUB_K/pod-argv"
+printf 'pod-mysql %s\n' "$*" >>"$STUB_K/pod-argv"
 pw=$STUB_MYSQL_PW
 for a in "$@"; do
   if [[ $a == *"$pw"* ]]; then
