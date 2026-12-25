@@ -1,1 +1,1 @@
-clusterip-heal: ClusterIP probe failed, but the API server does not answer at https://192.168.1.127:6443/healthz either — the fault is on the control plane, NOT restarting k3s-agent.
+clusterip-heal: ClusterIP probe failed, but the API server does not answer this node at https://192.168.1.127:6443/healthz either — the control plane or the network to it is down, NOT restarting k3s-agent.

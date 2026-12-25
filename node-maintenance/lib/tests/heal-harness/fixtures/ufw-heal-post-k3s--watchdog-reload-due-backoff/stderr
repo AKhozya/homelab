@@ -1,0 +1,4 @@
+[ufw-heal] watchdog: ufw active, missing canary chains: none, a reload is due
+[ufw-heal] watchdog: a ufw reload failed 28 min ago — next attempt after 30 min
+[ufw-heal] phase-d: probe-set healthy
+[ufw-heal] phase-f: ufw active — heal OK

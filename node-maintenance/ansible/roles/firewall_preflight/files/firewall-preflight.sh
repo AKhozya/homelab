@@ -65,7 +65,7 @@ log() {
 # Shared helpers. NODE_SCRIPT_LIB lets the offline tests point at the repo copy.
 NODE_SCRIPT_LIB="${NODE_SCRIPT_LIB:-/usr/local/lib/node-maintenance/node-script-lib.sh}"
 # shellcheck source=../../base_config/files/node-script-lib.sh
-if ! . "$NODE_SCRIPT_LIB" || ! declare -F textfile_write ufw_chains_hash >/dev/null; then
+if ! . "$NODE_SCRIPT_LIB" || ! declare -F textfile_write ufw_chains_hash ufw_repair_lock >/dev/null; then
     log "cannot load $NODE_SCRIPT_LIB — exiting."
     exit 1
 fi
@@ -212,6 +212,10 @@ phase_ufw_state_recover() {
         log "ufw-state: ENABLED=${enabled_conf:-unset} — skip recover"
         return 0
     fi
+    if ! ufw_repair_lock 300; then
+        log "ufw-state: another firewall repair still holds $UFW_REPAIR_LOCK — no recovery here"
+        return 0
+    fi
     if ! status_out=$(/usr/sbin/ufw status 2>&1) || ! grep -qiE '^Status: (active|inactive)' <<<"$status_out"; then
         log "ufw-state: ufw status is unclear — no flush-all, left to the firewall role: $status_out"
         return 0
@@ -251,6 +255,7 @@ main() {
     phase_settle
     phase_modprobe
     phase_ufw_state_recover
+    exec 8>&- # the repair lock
     phase_probe_ufw_status
     log "complete"
     [ "$CNI_HEAL_FAILED" -eq 0 ] || exit 3

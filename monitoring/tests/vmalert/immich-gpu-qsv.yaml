@@ -25,9 +25,10 @@ tests:
                 immich_gpu_qsv_ok=0 for 90 minutes on immich-vm: the hourly vainfo probe of renderD129
                 fails or lists no QSV encoder, so Immich hardware transcoding probably fails. On the node, run
                 LIBVA_DRIVER_NAME=iHD vainfo --display drm --device /dev/dri/renderD129, and check the intel-media-driver
-                package and the kernel log for i915 errors.
+                package and the kernel log for i915 errors. If NodeHealWatchdogStale fires for immich-gpu-heal too, the value
+                is old: fix the watchdog first.
         groupname: immich-gpu-node-alerts
-  # A failed probe holds 0 until the next probe, at most 66 minutes later.
+  # One failed probe: the gauge holds 0 for 66 minutes, until the next probe.
   - name: one failed probe stays silent
     interval: 1m
     input_series:

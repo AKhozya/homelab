@@ -45,7 +45,7 @@ nodes and applies these roles in order:
 | `security_scan` | all | the monthly scan timer and script |
 | `ad_hoc` | on demand | tasks run only by tag, such as firmware (see below) |
 | `immich_gpu_node` | `immich-vm` | the GPU node's heal script, watchdog units, sysctl and kernel-command-line guards, and the local-path bind mount |
-| `clusterip_heal` | workers | a watchdog: if a probe through a ClusterIP fails (a stuck DNAT rule after a reboot), it restarts `k3s-agent`. If the API server does not answer on the CP's own address either, the fault is on the CP, so the watchdog logs that and restarts nothing. Journal tag `clusterip-heal`. |
+| `clusterip_heal` | workers | a watchdog: if a probe through a ClusterIP fails (a stuck DNAT rule after a reboot), it restarts `k3s-agent`. If the API server does not answer the worker on the CP's own address either, the CP or the network to it is down, so the watchdog logs that and restarts nothing. Journal tag `clusterip-heal`. |
 | `node_isolation_heal` | the two physical workers | if a worker loses the CP, it first restarts `k3s-agent`, then reboots itself on a staggered timer. Active since 2026-07-23. |
 | `clusterip_heal_cp` | CP | a watchdog that calls the API server's ClusterIP from inside the CoreDNS pod's network namespace and restarts K3s with `timeout 120` if the probe confirms a wedge (rc 1). The conditions before a restart (two route checks, the resync wait, the second probe, the count save and the evidence) are in the [networking condition table](../docs/subsystems/networking.md#ufw-firewall-post-reboot-drift-gotcha). The role writes `LAN_IFACE` to `/etc/default/clusterip-heal-cp`. Journal tag `clusterip-heal-cp`. |
 | `nas_watch` | CP | watches the NAS's SSH and firewall hardening |
@@ -92,6 +92,8 @@ script that sources it.
 | `textfile_write PATH` | the 4 heal watchdogs, `firewall-preflight.sh`, `ufw-state-metric.sh` | writes a node-exporter metric atomically, mode 0644; returns 1 on failure, and the callers ignore that |
 | `state_write PATH FIELD...` | the 4 heal watchdogs | writes a one-line state file atomically, mode 0600; returns 1 on failure. If the save before a restart or reboot fails, the watchdog skips that action |
 | `ufw_chains_hash` | `firewall-preflight.sh`, `k3s-wait-ready.sh`, `ufw-heal-post-k3s.sh` | hashes the ufw chains only, the settle signal |
+| `ufw_repair_lock SECONDS` | `firewall-preflight.sh`, `ufw-preheal.sh`, `ufw-heal-post-k3s.sh` | waits for the lock that lets only one of them change the firewall |
+| `ufw_reload`, `ufw_pin_enabled` | `ufw-preheal.sh`, `ufw-heal-post-k3s.sh` | reloads UFW and records a reload that is still due; after a failure it writes `ENABLED=yes` back |
 | `ufw_create_missing_chains` | `ufw-preheal.sh`, `ufw-heal-post-k3s.sh` | creates each chain that UFW's rules files declare and the kernel lacks, and prints it. The new chain is empty until a `ufw reload` |
 | `ufw_drop_created_chains` | `ufw-preheal.sh`, `ufw-heal-post-k3s.sh` | after a failed reload, deletes those chains if they are still empty: with empty chains, `ufw status` reports active |
 
@@ -499,7 +501,8 @@ On every boot, `/usr/local/sbin/ufw-heal-post-k3s.sh` runs once. The table lists
 |---|---|
 | A | Wait until a hash of the UFW chains stays the same for three 5 s windows. Give up waiting after 90 s and go on. |
 | C | Create each chain that the UFW rules files declare and the kernel lacks. The chain is empty until the next reload |
-| B | Wait up to 30 s for kube-proxy's IPv4 mangle canary, then `ufw reload`, up to three attempts. If a reload fails or reports that it skipped (`skipping reload`, `not enabled`), delete phase C's empty chains, and write `ENABLED=yes` to `ufw.conf`. Only if `ufw status` then says `Status: inactive`, recover with `ufw-init flush-all` and `ufw --force enable` |
+| B | Wait up to 30 s for kube-proxy's IPv4 mangle canary, then `ufw reload`, up to three attempts. If a reload fails or reports that it skipped (`skipping reload`, `not enabled`), write `ENABLED=yes` back to `ufw.conf` and delete phase C's empty chains |
+| B, after a failed reload | Only if `ufw status` says `Status: inactive`, recover with `ufw-init flush-all` and `ufw --force enable` |
 | E | If phase B reloaded or recovered UFW, skip phase E: a second reload can race K3s's iptables writes at boot, fail, and leave UFW inactive. If every phase B attempt failed, wait up to 30 s for the same canary and reload again |
 | D | Check that `ufw-logging-deny`, `ufw6-logging-deny`, `ufw-user-input` and `ufw6-user-input` exist |
 | G | If recovery ran `flush-all`, restore the portmap CNI entry rules (hostPort traffic), which only a pod start would re-add |
@@ -510,9 +513,14 @@ On every boot, `/usr/local/sbin/ufw-heal-post-k3s.sh` runs once. The table lists
 
 | If the watchdog finds | It |
 |---|---|
-| UFW active and the four phase D chains present | exits 0 and logs nothing |
+| UFW active, the four phase D chains present, and no reload due | exits 0 and logs nothing |
 | anything else, in two reads 5 s apart | runs the phases from C |
-| that UFW does not report inactive, and phase C found no missing chain | skips the reload (B and E), because a needless `ufw reload` can cut a node off the network. Phases D and F report the fault |
+| that UFW does not report inactive, and a reload failed less than 30 min ago | exits 1 without a repair, so a fault that no reload fixes does not cost a series of reloads every 5 min |
+| that UFW does not report inactive, no reload is due, and phase C found no missing chain | skips the reload (B and E), because a needless `ufw reload` can cut a node off the network. Phases D and F report the fault |
+
+A reload is due if `/run/ufw-reload-due` exists: from the moment a script creates a chain or starts a reload
+until a reload succeeds. The file holds the uptime of the last failed reload, or 0. The healer, `ufw-preheal.sh` and the recovery in
+`firewall-preflight.sh` take the lock `/run/ufw-repair.lock`, so only one of them changes the firewall at a time.
 
 The watchdog also turns UFW back on after a manual `ufw disable`. To keep UFW off while you debug, first run
 `sudo systemctl stop ufw-heal-watchdog.timer`. The next drift-heal run still turns UFW and the timer on again.
@@ -546,7 +554,7 @@ Alerts, in the `firewall-alerts` group of the `homelab-alerts` VMRule:
 |---|---|
 | `UfwDisabled` (critical, 5m) | the config is switched off |
 | `UfwServiceInactive` (critical, 5m) | the systemd unit has stopped |
-| `UfwChainsUnhealthy` (critical, 5m) | a probe chain is missing, so UFW's rules loaded only in part. `ufw-heal-watchdog.timer` checks the same chains every 5 minutes and reloads UFW, so the alert usually clears within about 10 minutes; drift-heal also repairs it before its firewall step. If the reload fails, `ufw-heal-watchdog.service` fails: read `journalctl -t ufw-heal`. |
+| `UfwChainsUnhealthy` (critical, 5m) | a probe chain is missing, so UFW's rules loaded only in part. `ufw-heal-watchdog.timer` checks the same chains every 5 minutes and reloads UFW; drift-heal also repairs it before its firewall step. The alert clears once a reload succeeds. If the reload fails, `ufw-heal-watchdog.service` fails: read `journalctl -t ufw-heal`. |
 
 ## Recovery
 

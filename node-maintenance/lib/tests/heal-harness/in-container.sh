@@ -409,4 +409,4 @@ done
 	fi
 } | sort >/out/listing
 # mktemp's random suffix would change the fixture on every run.
-sed -i -E 's/(ufw-heal-kube-proxy-resync)\.[A-Za-z0-9]{6}/\1.TMP/g' /out/calls /out/stdout /out/stderr /out/listing
+sed -i -E 's/(ufw-heal-kube-proxy-resync|rkhunter-scan)\.[A-Za-z0-9]{6}/\1.TMP/g' /out/calls /out/stdout /out/stderr /out/listing

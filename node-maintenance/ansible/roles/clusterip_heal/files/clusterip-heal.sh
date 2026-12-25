@@ -18,7 +18,7 @@
 # that is handled by ufw-heal + the phase2 nat-jump gate.
 #
 # Safety: acts only when k3s-agent is active AND clusterip-probe.sh confirms WEDGED AND the API server
-# answers on the control plane's own address (else the fault is there, not here). A cooldown
+# answers this node on the control plane's own address (else the ClusterIP rules are not the fault). A cooldown
 # between restarts and a max-restarts-per-window cap stop a restart that does NOT fix the wedge from
 # repeating; past the cap it backs off and emits a give-up metric so an alert fires — a persistent
 # wedge is a deeper fault, and masking it with endless restarts is worse than surfacing it.
@@ -78,7 +78,7 @@ write_state() { # $1 win  $2 count  $3 total  $4 last
 cp_api_answers() {
 	local code _
 	for _ in 1 2 3; do
-		code="$(curl -sS -m5 -k -o /dev/null -w '%{http_code}' "$CP_HEALTHZ" 2>/dev/null)" || true
+		code="$(curl -sS -m5 -k -o /dev/null -w '%{http_code}' "$CP_HEALTHZ" 2>/dev/null)" || return 1
 		[ "$code" = 401 ] || [ "$code" = 200 ] || return 1
 		sleep 1
 	done
@@ -108,11 +108,11 @@ if "$PROBE" >/dev/null 2>&1; then
 	exit 0
 fi
 
-# A k3s-agent restart cannot fix the control plane, and an agent that starts while the API server is
+# A k3s-agent restart fixes neither the control plane nor the network to it, and an agent that starts while the API server is
 # down has no server to join. This run writes no state, so it does not count toward the cap, and no
 # metric, so an earlier wedged or give-up value stays.
 if ! cp_api_answers; then
-	log "ClusterIP probe failed, but the API server does not answer at $CP_HEALTHZ either — the fault is on the control plane, NOT restarting k3s-agent."
+	log "ClusterIP probe failed, but the API server does not answer this node at $CP_HEALTHZ either — the control plane or the network to it is down, NOT restarting k3s-agent."
 	exit 0
 fi
 

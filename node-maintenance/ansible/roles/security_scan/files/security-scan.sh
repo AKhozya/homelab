@@ -35,7 +35,8 @@ RKHUNTER_LOG=/var/log/rkhunter.log
   echo
   echo "── LYNIS ──"
   if command -v lynis >/dev/null 2>&1; then
-    rm -f "$LYNIS_REPORT"
+    fresh=1
+    rm -f "$LYNIS_REPORT" || fresh=0
     rc=0
     lynis audit system --quick --quiet --no-colors >/dev/null 2>&1 || rc=$?
 
@@ -43,7 +44,7 @@ RKHUNTER_LOG=/var/log/rkhunter.log
     lynis --version 2>/dev/null | head -1 || true
     echo
 
-    if grep -qsx 'finish=true' "$LYNIS_REPORT"; then
+    if [ "$fresh" -eq 1 ] && grep -qsx 'finish=true' "$LYNIS_REPORT"; then
       echo "# Hardening index:"
       grep -E '^hardening_index=' "$LYNIS_REPORT" | tail -1 || echo "(n/a)"
       echo
@@ -82,11 +83,12 @@ RKHUNTER_LOG=/var/log/rkhunter.log
     # internally and Arch's grep emits a deprecation banner per call. Harmless but drowns
     # out real warnings.
     # The --update run above writes the same log.
-    rm -f "$RKHUNTER_LOG"
+    fresh=1
+    rm -f "$RKHUNTER_LOG" || fresh=0
     rkhunter --check --sk --rwo --nocolors 2>&1 | grep -v '^egrep: warning: egrep is obsolescent' >"$RKHUNTER_TMP"
     rc=${PIPESTATUS[0]}
     RKHUNTER_DONE=0
-    grep -qs 'Info: End date is' "$RKHUNTER_LOG" && RKHUNTER_DONE=1
+    [ "$fresh" -eq 1 ] && grep -qs 'Info: End date is' "$RKHUNTER_LOG" && RKHUNTER_DONE=1
     echo "# Warnings:"
     if [ -s "$RKHUNTER_TMP" ]; then
       cat "$RKHUNTER_TMP"

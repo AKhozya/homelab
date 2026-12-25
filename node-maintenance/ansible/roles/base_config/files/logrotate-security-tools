@@ -1,4 +1,4 @@
-# Full per-tool logs. Each scan replaces both files.
+# Each scan replaces both files.
 # Retention: 6 months — older rotations compressed + pruned.
 /var/log/lynis.log /var/log/rkhunter.log {
     monthly

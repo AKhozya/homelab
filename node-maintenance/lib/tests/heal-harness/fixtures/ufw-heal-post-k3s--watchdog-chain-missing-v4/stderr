@@ -1,4 +1,4 @@
-[ufw-heal] watchdog: ufw active, missing canary chains: iptables:ufw-logging-deny — starting heal
+[ufw-heal] watchdog: ufw active, missing canary chains: iptables:ufw-logging-deny
 [ufw-heal] phase-c: per-chain repair starting
 [ufw-heal] phase-c: missing chain: /usr/sbin/iptables ufw-logging-deny
 [ufw-heal] phase-c: repair complete

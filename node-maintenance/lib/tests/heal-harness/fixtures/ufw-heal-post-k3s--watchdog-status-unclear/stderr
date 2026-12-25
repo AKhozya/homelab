@@ -1,6 +1,6 @@
 [ufw-heal] ufw status is unclear: ERROR: cannot start
 [ufw-heal] ufw status is unclear: ERROR: cannot start
-[ufw-heal] watchdog: ufw unknown, missing canary chains: none — starting heal
+[ufw-heal] watchdog: ufw unknown, missing canary chains: none
 [ufw-heal] phase-c: per-chain repair starting
 [ufw-heal] phase-c: repair complete
 [ufw-heal] watchdog: no declared chain is missing — ufw reload skipped

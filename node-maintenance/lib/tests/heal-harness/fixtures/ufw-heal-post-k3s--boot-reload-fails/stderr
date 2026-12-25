@@ -8,15 +8,12 @@
 [ufw-heal] phase-c: repair complete
 [ufw-heal] phase-b: ufw reload attempt 1/3
 [ufw-heal] phase-b: reload failed or was skipped: ERROR: problem running iptables
-[ufw-heal] pinned ENABLED=yes in /etc/ufw/ufw.conf
 [ufw-heal] phase-b: ufw does not report inactive — no flush-all
 [ufw-heal] phase-b: ufw reload attempt 2/3
 [ufw-heal] phase-b: reload failed or was skipped: ERROR: problem running iptables
-[ufw-heal] pinned ENABLED=yes in /etc/ufw/ufw.conf
 [ufw-heal] phase-b: ufw does not report inactive — no flush-all
 [ufw-heal] phase-b: ufw reload attempt 3/3
 [ufw-heal] phase-b: reload failed or was skipped: ERROR: problem running iptables
-[ufw-heal] pinned ENABLED=yes in /etc/ufw/ufw.conf
 [ufw-heal] phase-b: ufw does not report inactive — no flush-all
 [ufw-heal] phase-b: all reload attempts failed
 [ufw-heal] phase-e: final ufw reload attempt 1/3

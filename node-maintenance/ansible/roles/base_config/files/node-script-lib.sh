@@ -54,11 +54,49 @@ ufw_chains_hash() {
 	} | sha256sum | awk '{print $1}'
 }
 
+# The two files below are in /run, so a boot clears them.
+UFW_REPAIR_LOCK="${UFW_REPAIR_LOCK:-/run/ufw-repair.lock}"
+# This file exists from the moment a chain is created or a reload starts until a reload succeeds, so
+# an interrupted repair, or an empty chain that could not be deleted, is never taken for a healthy
+# firewall. It holds the uptime in seconds of the last failed reload, or 0 if none failed yet.
+UFW_RELOAD_DUE="${UFW_RELOAD_DUE:-/run/ufw-reload-due}"
+
+# ufw_repair_lock SECONDS: waits for the lock that every script takes before it creates chains,
+# reloads UFW or flushes it. The caller holds it on fd 8 until it exits or closes the fd. Mode 0600:
+# if any account could open the file, any account could block every repair.
+ufw_repair_lock() {
+	(umask 077 && : >>"$UFW_REPAIR_LOCK") 2>/dev/null || return 1
+	exec 8>>"$UFW_REPAIR_LOCK" || return 1
+	flock -w "$1" 8
+}
+
+# Reloads UFW and leaves its output in UFW_RELOAD_OUT. Returns 0 only if UFW reloaded: with
+# ENABLED=no it skips the reload and still exits 0. A failed reload itself writes ENABLED=no, so this
+# function writes ENABLED=yes back; else every later reload skips, and UFW stays off after a boot.
+# The caller sets UFW_BIN and UFW_CONF.
+ufw_reload() {
+	local up _
+	[ -e "$UFW_RELOAD_DUE" ] || echo 0 >"$UFW_RELOAD_DUE"
+	if UFW_RELOAD_OUT="$("$UFW_BIN" reload 2>&1)" &&
+		! grep -qi 'skipping reload\|not enabled' <<<"$UFW_RELOAD_OUT"; then
+		rm -f "$UFW_RELOAD_DUE"
+		return 0
+	fi
+	read -r up _ </proc/uptime
+	echo "${up%.*}" >"$UFW_RELOAD_DUE"
+	ufw_pin_enabled
+	return 1
+}
+
+ufw_pin_enabled() {
+	grep -q '^ENABLED=yes' "$UFW_CONF" 2>/dev/null || sed -i 's/^ENABLED=.*/ENABLED=yes/' "$UFW_CONF"
+}
+
 # Creates each chain that UFW's rule files declare and the kernel lacks, and prints one
 # "<iptables binary> <chain>" line for it. iptables exits 1 for a missing chain. Any other failure,
 # such as a busy lock, says nothing about the chain, so this function skips it.
 # The new chain is empty: it filters nothing, but passes every check that only lists it. If this
-# function prints a line, the caller must reload UFW, and if the reload fails, pass the lines to
+# function prints a line, the caller must call ufw_reload, and if that fails, pass the lines to
 # ufw_drop_created_chains.
 # The caller sets IPTABLES and IP6TABLES. UFW_RULES_DIR lets the offline tests use their own files.
 ufw_create_missing_chains() {
@@ -71,6 +109,7 @@ ufw_create_missing_chains() {
 			rc=0
 			"$bin" -L "$chain" -n >/dev/null 2>&1 || rc=$?
 			[ "$rc" -eq 1 ] || continue
+			[ -e "$UFW_RELOAD_DUE" ] || echo 0 >"$UFW_RELOAD_DUE"
 			"$bin" -N "$chain" || true
 			echo "$bin $chain"
 		done < <(cat "$dir/before$v.rules" "$dir/after$v.rules" "$dir/user$v.rules" 2>/dev/null |
@@ -79,7 +118,8 @@ ufw_create_missing_chains() {
 }
 
 # Deletes the chains named on stdin, in the format above. -X refuses a chain that holds a rule or
-# that a rule jumps to, so a chain that UFW has refilled stays.
+# that a rule jumps to, so a chain that UFW has refilled stays. If another failure keeps an empty
+# chain in place, UFW_RELOAD_DUE still exists, and the watchdog reloads later.
 ufw_drop_created_chains() {
 	local bin chain
 	while read -r bin chain; do

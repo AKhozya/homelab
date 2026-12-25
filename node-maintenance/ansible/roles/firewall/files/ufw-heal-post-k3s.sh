@@ -26,6 +26,8 @@
 # --watchdog (every 5 min): exits at once if UFW is active and the canary chains exist. If
 # UFW does not report inactive and phase C finds no missing chain, it skips the reload: on
 # 2026-07-10 a needless `ufw reload` cut worker-node-2 off the network.
+# If a reload failed less than RELOAD_RETRY_SEC ago and UFW does not report inactive, it repairs
+# nothing and exits 1: a fault that no reload fixes must not cost a series of reloads every 5 min.
 # To keep UFW off while you debug, stop ufw-heal-watchdog.timer first. Otherwise the next
 # watchdog run turns UFW on again. The next drift-heal run does so too.
 #
@@ -38,6 +40,8 @@ set -uo pipefail
 
 LOG_TAG="ufw-heal"
 UFW_BIN="/usr/sbin/ufw"
+# ufw_reload and ufw_pin_enabled in node-script-lib.sh read this one.
+# shellcheck disable=SC2034
 UFW_CONF="/etc/ufw/ufw.conf"
 IPTABLES="/usr/sbin/iptables"
 IP6TABLES="/usr/sbin/ip6tables"
@@ -55,6 +59,8 @@ PROBE_CHAINS_V6=(ufw6-logging-deny ufw6-user-input)
 SETTLE_MAX_SEC=90
 SETTLE_WINDOW_SEC=5
 SETTLE_STABLE_WINDOWS=3
+
+RELOAD_RETRY_SEC=1800
 
 # State tracking
 RECOVERED_FROM_DISABLED=0
@@ -102,7 +108,7 @@ log() {
 # Shared helpers. NODE_SCRIPT_LIB lets the offline tests point at the repo copy.
 NODE_SCRIPT_LIB="${NODE_SCRIPT_LIB:-/usr/local/lib/node-maintenance/node-script-lib.sh}"
 # shellcheck source=../../base_config/files/node-script-lib.sh
-if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_chains_hash ufw_create_missing_chains ufw_drop_created_chains >/dev/null; then
+if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_chains_hash ufw_create_missing_chains ufw_drop_created_chains ufw_repair_lock ufw_reload ufw_pin_enabled >/dev/null; then
     log "cannot load $NODE_SCRIPT_LIB — exiting."
     exit 1
 fi
@@ -189,16 +195,6 @@ phase_c_repair() {
     log "phase-c: repair complete"
 }
 
-# Pin ENABLED=yes in /etc/ufw/ufw.conf — prevents reload failure from flipping
-# the config back to ENABLED=no (observed 2026-05-16).
-pin_ufw_enabled() {
-    if grep -q '^ENABLED=yes' "$UFW_CONF" 2>/dev/null; then
-        return 0
-    fi
-    sed -i 's/^ENABLED=.*/ENABLED=yes/' "$UFW_CONF" 2>/dev/null
-    log "pinned ENABLED=yes in $UFW_CONF"
-}
-
 # Phase B — ufw reload with retries (after chains pre-created).
 # If UFW then reports inactive → ufw flipped to disabled mid-runtime (e.g.
 # post-pacman kernel-module wipe → ip6tables errors).
@@ -216,22 +212,15 @@ phase_b_reload() {
     wait_kube_proxy_started
     for attempt in 1 2 3; do
         log "phase-b: ufw reload attempt $attempt/3"
-        local out rc
-        out=$("$UFW_BIN" reload 2>&1)
-        rc=$?
-        if [ $rc -eq 0 ] && ! grep -qi "skipping reload\|not enabled" <<<"$out"; then
+        if ufw_reload; then
             log "phase-b: reload succeeded (attempt $attempt)"
             PHASE_B_RELOADED=1
             return 0
         fi
-        log "phase-b: reload failed or was skipped: $out"
+        log "phase-b: reload failed or was skipped: $UFW_RELOAD_OUT"
         # Phase C's chains are still empty. ufw status says active if the ufw-user chains exist, even
         # empty, and so does every check that only lists a chain.
         printf '%s\n' "${CREATED_CHAINS[@]}" | ufw_drop_created_chains
-        # A failed reload leaves ENABLED=no, and UFW then skips every later reload. Pin it BEFORE
-        # enable too — so even if enable's internal reload races and fails, the config stays
-        # ENABLED=yes for next boot/retry.
-        pin_ufw_enabled
         if [ "$(ufw_state)" != inactive ]; then
             log "phase-b: ufw does not report inactive — no flush-all"
             nap 10
@@ -248,13 +237,14 @@ phase_b_reload() {
             RECOVERED_FROM_DISABLED=1
 
             # Re-pin (enable may have written config) + verify it stuck
-            pin_ufw_enabled
+            ufw_pin_enabled
             sleep 2  # brief settle — let any in-flight kube-proxy writes land
 
             local verify_status
             verify_status=$("$UFW_BIN" status 2>&1 || true)
             if grep -qi "Status: active" <<<"$verify_status"; then
                 log "phase-b: post-enable verify PASS — ufw active"
+                rm -f "$UFW_RELOAD_DUE"
                 return 0
             fi
             log "phase-b: post-enable verify FAIL — ufw got raced, retrying"
@@ -294,8 +284,7 @@ phase_e_final_reload() {
             return 1
         fi
         log "phase-e: final ufw reload attempt $attempt/3"
-        # As in phase B, a reload that exits 0 but reports a skip did not reload.
-        if s=$("$UFW_BIN" reload 2>&1) && ! grep -qi "skipping reload\|not enabled" <<<"$s"; then
+        if ufw_reload; then
             # If the reload succeeds but UFW's status is unclear, retry only the status read: a
             # second reload can race K3s.
             if [ "$(ufw_state)" = active ]; then
@@ -805,26 +794,33 @@ main() {
         WATCHDOG_MODE=1
         SCRIPT_DEADLINE=$(($(uptime_s) + 165))
     fi
-    # firewall-preflight.sh calls this after its own flush-all recovery.
+    # firewall-preflight.sh calls this after its own flush-all recovery, and holds the repair lock.
     if [[ "${1:-}" == "--cni-heal" ]]; then
         FLUSHED=1
         run_cni_heal
         exit $?
     fi
 
-    local state="" missing n rc=0
+    local state="" missing last_fail="" n rc=0
     if [ "$WATCHDOG_MODE" -eq 1 ]; then
         # Read twice: another process's ufw reload removes the chains for a moment.
         for n in 1 2; do
-            [ "$n" -gt 1 ] && nap 5
+            if [ "$n" -gt 1 ]; then
+                if ! ufw_repair_lock 30; then
+                    log "watchdog: another firewall repair still holds $UFW_REPAIR_LOCK — exiting"
+                    exit 1
+                fi
+                nap 5
+            fi
             state=$(ufw_state)
             missing=$(missing_canaries)
-            if [ "$state" = active ] && [ -z "$missing" ]; then
-                # Silent exit — don't spam journal every 5min
+            if [ "$state" = active ] && [ -z "$missing" ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
+                # No log line: this runs every 5 min.
                 exit 0
             fi
         done
-        log "watchdog: ufw $state, missing canary chains: ${missing:-none} — starting heal"
+        last_fail=$(cat "$UFW_RELOAD_DUE" 2>/dev/null)
+        log "watchdog: ufw $state, missing canary chains: ${missing:-none}${last_fail:+, a reload is due}"
     else
         log "starting heal sequence (pid=$$)"
     fi
@@ -832,10 +828,23 @@ main() {
     # Phase A: settle (skip in watchdog — system already booted and stable)
     if [ "$WATCHDOG_MODE" -eq 0 ]; then
         phase_a_settle
+        # The watchdog's first run can overlap this one, and so can a drift-heal run.
+        if ! ufw_repair_lock $(($(budget_left) - 100)); then
+            log "another firewall repair still holds $UFW_REPAIR_LOCK — exiting"
+            exit 1
+        fi
+    fi
+
+    if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ "${last_fail:-0}" -gt 0 ] &&
+        [ $(($(uptime_s) - last_fail)) -lt "$RELOAD_RETRY_SEC" ]; then
+        log "watchdog: a ufw reload failed $((($(uptime_s) - last_fail) / 60)) min ago — next attempt after $((RELOAD_RETRY_SEC / 60)) min"
+        phase_d_verify
+        phase_f_status
+        return 1
     fi
 
     phase_c_repair
-    if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ "${#CREATED_CHAINS[@]}" -eq 0 ]; then
+    if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
         log "watchdog: no declared chain is missing — ufw reload skipped"
     else
         phase_b_reload || true

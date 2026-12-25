@@ -58,6 +58,16 @@
   changed_when: "'SET' in _martians.stdout"
   tags: [firewall]
 
+# Before the rules block: its rescue runs this script, so an update must arrive first.
+- name: Deploy ufw-heal-post-k3s.sh (boot-time healer)
+  ansible.builtin.copy:
+    src: ufw-heal-post-k3s.sh
+    dest: /usr/local/sbin/ufw-heal-post-k3s.sh
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [firewall]
+
 - name: Deploy ufw-preheal.sh
   ansible.builtin.copy:
     src: ufw-preheal.sh
@@ -390,15 +400,6 @@
   ansible.builtin.copy:
     src: check-phase2-flag-age.sh
     dest: /usr/local/sbin/check-phase2-flag-age.sh
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [firewall]
-
-- name: Deploy ufw-heal-post-k3s.sh (boot-time healer)
-  ansible.builtin.copy:
-    src: ufw-heal-post-k3s.sh
-    dest: /usr/local/sbin/ufw-heal-post-k3s.sh
     owner: root
     group: root
     mode: "0755"

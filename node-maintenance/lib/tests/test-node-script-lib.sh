@@ -185,11 +185,11 @@ for s in clusterip_heal/files/clusterip-heal.sh clusterip_heal_cp/files/clusteri
 	chk "7 guard, ${s##*/}: stops before any systemctl call" 0 "$(if [ -f "$T/systemctl-calls" ]; then wc -l <"$T/systemctl-calls" | tr -d ' '; else echo 0; fi)"
 done
 
-# 8. the library holds function definitions only: sourcing it under xtrace runs no command.
+# 8. the library holds function definitions and two path settings: sourcing it runs no command.
 chk "8 lib: bash -n" 0 "$(bash -n "$LIB" >/dev/null 2>&1; echo $?)"
 # The trace shows the `.` itself; any other traced line is a command the library runs.
 # shellcheck source=../../ansible/roles/base_config/files/node-script-lib.sh
-chk "8 lib: no top-level command" 0 "$( (PS4='+'; set -x; . "$LIB") 2>&1 | grep -v '^+*\. ' | grep -c '^+')"
+chk "8 lib: no top-level command" 0 "$( (PS4='+'; set -x; . "$LIB") 2>&1 | grep -v '^+*\. ' | grep -vE '^\++ ?UFW_[A-Z_]+=/run/' | grep -c '^+')"
 
 # 9. ufw_create_missing_chains and ufw_drop_created_chains, against stub iptables binaries. `have`
 # lists the chains that exist, `busy` the ones whose -L exits 4.
@@ -211,6 +211,7 @@ export T
 IPTABLES="$STUBS/ipt4" IP6TABLES="$STUBS/ipt6"
 mkdir -p "$T/rules"
 export UFW_RULES_DIR="$T/rules"
+UFW_RELOAD_DUE="$T/reload-due" UFW_REPAIR_LOCK="$T/repair.lock"
 printf '%s\n' '*filter' ':ufw-before-input - [0:0]' ':ufw-not-local - [0:0]' ':INPUT ACCEPT [0:0]' '-A ufw-before-input -j RETURN' >"$T/rules/before.rules"
 printf '%s\n' '*filter' ':ufw-user-input - [0:0]' ':ufw-busy - [0:0]' >"$T/rules/user.rules"
 printf '%s\n' '*filter' ':ufw6-user-input - [0:0]' >"$T/rules/user6.rules"
@@ -231,6 +232,43 @@ chk "9 drop: -X with the binary of each family" "$(printf '%s\n' 'ipt4 -X ufw-no
 : >"$T/ipt-calls"
 printf '\n' | ufw_drop_created_chains
 chk "9 drop: an empty list deletes nothing" "" "$(cat "$T/ipt-calls")"
+
+# 10. ufw_reload, ufw_pin_enabled and ufw_repair_lock.
+cat >"$STUBS/ufw" <<'EOF'
+#!/usr/bin/env bash
+cat "$T/ufw-out"
+exit "$(cat "$T/ufw-rc")"
+EOF
+chmod +x "$STUBS/ufw"
+# shellcheck disable=SC2034 # the library reads it
+UFW_BIN="$STUBS/ufw"
+UFW_CONF="$T/ufw.conf"
+reload_case() { # NAME RC OUTPUT WANT_RC WANT_CONF WANT_DUE
+	echo 'ENABLED=no' >"$UFW_CONF"
+	echo "$2" >"$T/ufw-rc"
+	echo "$3" >"$T/ufw-out"
+	ufw_reload
+	chk "10 reload, $1: exit" "$4" "$?"
+	chk "10 reload, $1: config" "$5" "$(cat "$UFW_CONF")"
+	chk "10 reload, $1: due file" "$6" "$(if [ -e "$UFW_RELOAD_DUE" ]; then echo due; else echo none; fi)"
+}
+if [ -r /proc/uptime ]; then
+	reload_case "fails" 1 'ERROR: problem running iptables' 1 ENABLED=yes due
+	reload_case "skips" 0 'Firewall not enabled (skipping reload)' 1 ENABLED=yes due
+	reload_case "works" 0 'Firewall reloaded' 0 ENABLED=no none
+fi
+chk "10 create leaves a reload due" due "$(: >"$T/have"; ufw_create_missing_chains >/dev/null; if [ -e "$UFW_RELOAD_DUE" ]; then echo due; fi)"
+if command -v flock >/dev/null; then
+	chk "10 lock: a second holder waits in vain" busy "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0) && echo got || echo busy) )"
+	chk "10 lock: free again after the holder exits" got "$( (ufw_repair_lock 0) && echo got)"
+	chk "10 lock: only its owner can open it" 600 "$(stat -c %a "$UFW_REPAIR_LOCK" 2>/dev/null || stat -f %Lp "$UFW_REPAIR_LOCK")"
+fi
+
+# 11. the firewall role installs the healer before the rules block, whose rescue runs it.
+FW="$ROLES/firewall/tasks/main.yml"
+line() { grep -n -- "$1" "$FW" | head -1 | cut -d: -f1; }
+chk "11 role: the healer arrives before its first use" yes \
+	"$([ "$(line '^- name: Deploy ufw-heal-post-k3s.sh')" -lt "$(line '^  rescue:')" ] && echo yes)"
 
 echo "---- $pass passed, $fail failed ----"
 [ "$fail" -eq 0 ]

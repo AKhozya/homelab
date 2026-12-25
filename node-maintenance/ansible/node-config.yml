@@ -28,8 +28,8 @@
     - role: base_config
     - role: k3s_config
     - role: k3s_image_gc
-    # firewall_preflight runs BEFORE firewall so any drift-induced ip6tables
-    # error gets healed (settle + modprobe) before ufw tasks touch the firewall.
+    # Before the firewall play: it loads the netfilter modules and waits until K3s stops changing
+    # the rules, which ufw needs.
     - role: firewall_preflight
 
 - name: Node config drift-heal — firewall (serial, blast-radius limit)
