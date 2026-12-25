@@ -52,7 +52,7 @@ spec:
           regex: 'apiserver_admission_controller_admission_duration_seconds_bucket'
           action: drop
         - sourceLabels: [__name__]
-          regex: 'rest_client_(request_duration|request_size|response_size)_bytes?_bucket'
+          regex: 'rest_client_(request_size|response_size)_bytes_bucket'
           action: drop
         - sourceLabels: [__name__]
           regex: 'kubelet_.*_bucket'

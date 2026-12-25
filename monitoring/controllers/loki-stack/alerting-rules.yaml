@@ -80,4 +80,4 @@ data:
                 The hourly sync found Cloudflare's stored tunnel config different from git, wrote
                 the git version and verified it. Expected after a merged route change. Otherwise
                 compare git history with the account audit log ("Update Tunnel configuration")
-                to find who changed the routes; see docs/runbooks/cloudflare-tunnel-routes.md.
+                to find who changed the routes; see docs/subsystems/networking.md.
