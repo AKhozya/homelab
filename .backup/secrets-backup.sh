@@ -5,6 +5,7 @@
 # encrypted archives, not the rest of .backup/.
 
 set -euo pipefail
+umask 077
 
 BACKUP_DIR="$(dirname "$0")"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -19,6 +20,18 @@ if ! mkdir "${BACKUP_DIR}/secrets"; then
   echo "   delete it, then run this script again." >&2
   exit 1
 fi
+
+# Until the archive is verified, the directory holds plaintext, the age key included.
+cleanup() {
+  if [ -d "${BACKUP_DIR}/secrets" ]; then
+    rm -rf "${BACKUP_DIR}/secrets"
+    echo "❌ Backup stopped before it finished. Removed the plaintext exports; there is no new archive." >&2
+  fi
+}
+trap cleanup EXIT
+
+# Give no export a fallback: an archive that lacks a Secret must not look complete. If you remove an
+# app, remove its lines here too.
 
 # =============================================================================
 # CRITICAL - SOPS Age Key (must be first, needed to decrypt everything else)
@@ -36,10 +49,10 @@ echo "📦 Backing up infrastructure secrets..."
 kubectl get secret cloudflare-api-token -n cert-manager -o json > "${BACKUP_DIR}/secrets/cloudflare-api-token.json"
 
 # Cloudflare Tunnel
-kubectl get secret tunnel-credentials -n cloudflare-tunnel -o json > "${BACKUP_DIR}/secrets/cloudflare-tunnel-credentials.json" 2>/dev/null || echo "   ⚠️  No cloudflare-tunnel/tunnel-credentials found"
+kubectl get secret tunnel-credentials -n cloudflare-tunnel -o json > "${BACKUP_DIR}/secrets/cloudflare-tunnel-credentials.json"
 
 # Flux system
-kubectl get secret flux-system -n flux-system -o json > "${BACKUP_DIR}/secrets/flux-system.json" 2>/dev/null || echo "   ⚠️  No flux-system secret (may be using SSH key)"
+kubectl get secret flux-system -n flux-system -o json > "${BACKUP_DIR}/secrets/flux-system.json"
 
 # =============================================================================
 # Monitoring Secrets
@@ -47,14 +60,14 @@ kubectl get secret flux-system -n flux-system -o json > "${BACKUP_DIR}/secrets/f
 echo "📦 Backing up monitoring secrets..."
 kubectl get secret grafana-admin-secret -n monitoring -o json > "${BACKUP_DIR}/secrets/grafana-admin-secret.json"
 kubectl get secret alertmanager-telegram -n monitoring -o json > "${BACKUP_DIR}/secrets/alertmanager-telegram.json"
-kubectl get secret couchdb-couchdb -n monitoring -o json > "${BACKUP_DIR}/secrets/couchdb-couchdb-monitoring.json" 2>/dev/null || echo "   ⚠️  No monitoring/couchdb-couchdb (VMAgent CouchDB auth mirror)"
+kubectl get secret couchdb-couchdb -n monitoring -o json > "${BACKUP_DIR}/secrets/couchdb-couchdb-monitoring.json"
 
 # =============================================================================
 # Database Secrets
 # =============================================================================
 echo "📦 Backing up database secrets..."
 kubectl get secret redis-passwords -n databases -o json > "${BACKUP_DIR}/secrets/redis-passwords.json"
-kubectl get secret redis-acl-secret -n databases -o json > "${BACKUP_DIR}/secrets/redis-acl-secret.json" 2>/dev/null || echo "   ⚠️  No databases/redis-acl-secret (Phase 1 redis HA)"
+kubectl get secret redis-acl-secret -n databases -o json > "${BACKUP_DIR}/secrets/redis-acl-secret.json"
 kubectl get secret postgres-admin-user -n databases -o json > "${BACKUP_DIR}/secrets/postgres-admin-user.json"
 
 # CNPG cluster-managed credentials (app/replication/pooler/CA/server). There is no
@@ -62,11 +75,11 @@ kubectl get secret postgres-admin-user -n databases -o json > "${BACKUP_DIR}/sec
 # The nightly backups are per-database pg_dump files, which carry no roles, so CNPG
 # sets role passwords from these Secrets at bootstrap. Restoring the originals keeps
 # the old passwords and CA, so no copy of them held elsewhere needs updating.
-kubectl get secret main-postgres-app -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-app.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-app"
-kubectl get secret main-postgres-replication -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-replication.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-replication"
-kubectl get secret main-postgres-pooler -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-pooler.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-pooler"
-kubectl get secret main-postgres-ca -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-ca.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-ca"
-kubectl get secret main-postgres-server -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-server.json" 2>/dev/null || echo "   ⚠️  No databases/main-postgres-server"
+kubectl get secret main-postgres-app -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-app.json"
+kubectl get secret main-postgres-replication -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-replication.json"
+kubectl get secret main-postgres-pooler -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-pooler.json"
+kubectl get secret main-postgres-ca -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-ca.json"
+kubectl get secret main-postgres-server -n databases -o json > "${BACKUP_DIR}/secrets/main-postgres-server.json"
 
 # PostgreSQL app-user Secrets. They are SOPS files in git, under
 # infrastructure/configs/databases/postgres/. cluster.yaml names each one as a
@@ -76,7 +89,7 @@ kubectl get secret immich-db-user -n databases -o json > "${BACKUP_DIR}/secrets/
 kubectl get secret linkwarden-db-app-user -n databases -o json > "${BACKUP_DIR}/secrets/linkwarden-db-user.json"
 kubectl get secret mealie-db-user -n databases -o json > "${BACKUP_DIR}/secrets/mealie-db-user.json"
 kubectl get secret paperless-db-user -n databases -o json > "${BACKUP_DIR}/secrets/paperless-db-user.json"
-kubectl get secret blocky-db-user -n databases -o json > "${BACKUP_DIR}/secrets/blocky-db-user.json" 2>/dev/null || echo "   ⚠️  No databases/blocky-db-user"
+kubectl get secret blocky-db-user -n databases -o json > "${BACKUP_DIR}/secrets/blocky-db-user.json"
 
 # MySQL secrets (Percona cluster - contains root, replication, xtrabackup, etc.)
 kubectl get secret mysql-cluster-secrets -n databases -o json > "${BACKUP_DIR}/secrets/mysql-cluster-secrets.json"
@@ -84,7 +97,7 @@ kubectl get secret mysql-cluster-secrets -n databases -o json > "${BACKUP_DIR}/s
 # Percona operator-managed internal credentials (operator/monitor/orchestrator/etc.).
 # The nightly backups are per-database mysqldump files, which carry no users, so the
 # operator creates its users from this Secret. Restoring it keeps the old passwords.
-kubectl get secret internal-main-mysql -n databases -o json > "${BACKUP_DIR}/secrets/internal-main-mysql.json" 2>/dev/null || echo "   ⚠️  No databases/internal-main-mysql"
+kubectl get secret internal-main-mysql -n databases -o json > "${BACKUP_DIR}/secrets/internal-main-mysql.json"
 
 # MySQL app credentials (uptime-kuma-mysql-credentials, pricebuddy-mysql-credentials)
 # live in their app namespaces, so backup and restore both handle them with each app below.
@@ -100,7 +113,7 @@ kubectl get secret authentik -n authentik -o json > "${BACKUP_DIR}/secrets/authe
 # Immich
 kubectl get secret immich-admin-credentials -n immich -o json > "${BACKUP_DIR}/secrets/immich-admin-credentials.json"
 kubectl get secret immich-db-password -n immich -o json > "${BACKUP_DIR}/secrets/immich-db-password.json"
-kubectl get secret immich-redis-url -n immich -o json > "${BACKUP_DIR}/secrets/immich-redis-url.json" 2>/dev/null || echo "   ⚠️  No immich/immich-redis-url (SOPS)"
+kubectl get secret immich-redis-url -n immich -o json > "${BACKUP_DIR}/secrets/immich-redis-url.json"
 
 # Home Assistant
 kubectl get secret home-assistant-admin-credentials -n home-assistant -o json > "${BACKUP_DIR}/secrets/home-assistant-admin-credentials.json"
@@ -132,12 +145,12 @@ kubectl get secret stirling-pdf-custom-settings -n stirling-pdf -o json > "${BAC
 kubectl get secret homehub-password -n homehub -o json > "${BACKUP_DIR}/secrets/homehub-password.json"
 
 # Blocky DNS
-kubectl get secret blocky-credentials -n blocky -o json > "${BACKUP_DIR}/secrets/blocky-credentials.json" 2>/dev/null || echo "   ⚠️  No blocky/blocky-credentials"
+kubectl get secret blocky-credentials -n blocky -o json > "${BACKUP_DIR}/secrets/blocky-credentials.json"
 
 # Claude Telegram bot
-kubectl get secret claude-telegram-env -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-env.json" 2>/dev/null || echo "   ⚠️  No claude-telegram/claude-telegram-env"
-kubectl get secret claude-telegram-ssh -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-ssh.json" 2>/dev/null || echo "   ⚠️  No claude-telegram/claude-telegram-ssh"
-kubectl get secret claude-telegram-chezmoi -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-chezmoi.json" 2>/dev/null || echo "   ⚠️  No claude-telegram/claude-telegram-chezmoi"
+kubectl get secret claude-telegram-env -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-env.json"
+kubectl get secret claude-telegram-ssh -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-ssh.json"
+kubectl get secret claude-telegram-chezmoi -n claude-telegram -o json > "${BACKUP_DIR}/secrets/claude-telegram-chezmoi.json"
 
 # PriceBuddy
 kubectl get secret pricebuddy-secrets -n pricebuddy -o json > "${BACKUP_DIR}/secrets/pricebuddy-secrets.json"
@@ -145,21 +158,21 @@ kubectl get secret pricebuddy-mysql-credentials -n pricebuddy -o json > "${BACKU
 kubectl get secret pricebuddy-telegram -n pricebuddy -o json > "${BACKUP_DIR}/secrets/pricebuddy-telegram.json"
 
 # Obsidian CouchDB
-kubectl get secret couchdb-admin-credentials -n obsidian -o json > "${BACKUP_DIR}/secrets/couchdb-admin-credentials.json" 2>/dev/null || echo "   ⚠️  No obsidian/couchdb-admin-credentials"
-kubectl get secret couchdb-credentials -n obsidian -o json > "${BACKUP_DIR}/secrets/couchdb-credentials.json" 2>/dev/null || echo "   ⚠️  No obsidian/couchdb-credentials"
+kubectl get secret couchdb-admin-credentials -n obsidian -o json > "${BACKUP_DIR}/secrets/couchdb-admin-credentials.json"
+kubectl get secret couchdb-credentials -n obsidian -o json > "${BACKUP_DIR}/secrets/couchdb-credentials.json"
 
 # CouchDB (for Obsidian) - in databases namespace
-kubectl get secret couchdb-couchdb -n databases -o json > "${BACKUP_DIR}/secrets/couchdb-couchdb.json" 2>/dev/null || echo "   ⚠️  No databases/couchdb-couchdb"
+kubectl get secret couchdb-couchdb -n databases -o json > "${BACKUP_DIR}/secrets/couchdb-couchdb.json"
 
 # Backup Replication (NAS rsync credentials + Telegram)
-kubectl get secret nas-rsync-credentials -n backup-replication -o json > "${BACKUP_DIR}/secrets/nas-rsync-credentials.json" 2>/dev/null || echo "   ⚠️  No backup-replication/nas-rsync-credentials"
-kubectl get secret backup-telegram -n backup-replication -o json > "${BACKUP_DIR}/secrets/backup-telegram.json" 2>/dev/null || echo "   ⚠️  No backup-replication/backup-telegram"
+kubectl get secret nas-rsync-credentials -n backup-replication -o json > "${BACKUP_DIR}/secrets/nas-rsync-credentials.json"
+kubectl get secret backup-telegram -n backup-replication -o json > "${BACKUP_DIR}/secrets/backup-telegram.json"
 
 # Cloudflare Tunnel config
-kubectl get secret cloudflared-config -n cloudflare-tunnel -o json > "${BACKUP_DIR}/secrets/cloudflared-config.json" 2>/dev/null || echo "   ⚠️  No cloudflare-tunnel/cloudflared-config"
+kubectl get secret cloudflared-config -n cloudflare-tunnel -o json > "${BACKUP_DIR}/secrets/cloudflared-config.json"
 
 # Cloudflare Tunnel management API token (for syncing tunnel config from Git)
-kubectl get secret cloudflare-tunnel-mgmt-token -n cloudflare-tunnel -o json > "${BACKUP_DIR}/secrets/cloudflare-tunnel-mgmt-token.json" 2>/dev/null || echo "   ⚠️  No cloudflare-tunnel/cloudflare-tunnel-mgmt-token"
+kubectl get secret cloudflare-tunnel-mgmt-token -n cloudflare-tunnel -o json > "${BACKUP_DIR}/secrets/cloudflare-tunnel-mgmt-token.json"
 
 # =============================================================================
 # OIDC Integration Secrets (for Authentik SSO)
@@ -173,7 +186,7 @@ echo "📦 Backing up OIDC integration secrets..."
 #   - stirling-pdf-custom-settings Secret (stirling-pdf)
 #   - main app secret (linkwarden)
 # These are already backed up in their respective app secret sections above.
-kubectl get secret grafana-oidc -n monitoring -o json > "${BACKUP_DIR}/secrets/grafana-oidc.json" 2>/dev/null || echo "   ⚠️  No monitoring/grafana-oidc"
+kubectl get secret grafana-oidc -n monitoring -o json > "${BACKUP_DIR}/secrets/grafana-oidc.json"
 
 # =============================================================================
 # Extract important plaintext values for easy reference
@@ -196,13 +209,14 @@ kubectl get secret redis-passwords -n databases -o jsonpath='{.data.blocky-passw
 # main-postgres-* Secrets). On a rebuilt cluster no object has those UIDs, so the
 # garbage collector would delete each restored Secret.
 echo "🧹 Cleaning up JSON exports..."
-# The redirect leaves an empty file behind each optional Secret that does not exist, and
-# `kubectl apply` fails on one, which stops the restore.
-find "${BACKUP_DIR}/secrets" -name '*.json' -empty -delete
 # Two plain statements, not `jq ... && mv`: set -e ignores a failure left of `&&`, so a
 # bad export would reach encryption and the plaintext delete.
 for f in "${BACKUP_DIR}/secrets/"*.json; do
-  jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.managedFields, .metadata.ownerReferences)' "$f" > "${f}.tmp"
+  # -e and select: plain jq exits 0 on an empty export.
+  jq -e 'select(.kind == "Secret") | del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.managedFields, .metadata.ownerReferences)' "$f" > "${f}.tmp" || {
+    echo "❌ ${f##*/} is not a Secret" >&2
+    exit 1
+  }
   mv "${f}.tmp" "$f"
 done
 
@@ -251,6 +265,7 @@ if tar -czf - -C "${BACKUP_DIR}" secrets \
 
   echo "🗑️  Removing unencrypted secrets directory for security..."
   rm -rf "${BACKUP_DIR}/secrets"
+  trap - EXIT # from here on, the directory could belong to another run
 
   echo ""
   echo "🔓 To decrypt this backup later, use:"
@@ -261,7 +276,7 @@ if tar -czf - -C "${BACKUP_DIR}" secrets \
   echo "   gpg --decrypt --batch --passphrase-file <(echo \"\$GPG_PASSPHRASE\") ${ENCRYPTED_FILE} | tar -xzf - -C ${BACKUP_DIR}"
 else
   rm -f "${ENCRYPTED_FILE}"
-  echo "❌ Encryption or its check failed! Secrets remain unencrypted in ${BACKUP_DIR}/secrets/"
+  echo "❌ Encryption or its check failed!" >&2
   exit 1
 fi
 
