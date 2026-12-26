@@ -12,6 +12,9 @@
 # exits 0 is worse than no check, because it reads as proof the chart is fine.
 set -euo pipefail
 
+# shellcheck source=scripts/ci/retry.sh
+. "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
+
 repo_root="${1:-.}"
 cd "$repo_root" || exit 1
 
@@ -65,6 +68,14 @@ helm_error() {
       for (i = start ? start : 1; i <= n; i++) out = out (out == "" ? "" : " ") line[i]
       print out
     }' "$1"
+}
+
+# Each attempt truncates the error file, so it holds only the last attempt's error.
+add_repo() { helm repo add --force-update "$1" "$2" >/dev/null 2>"$tmp/err"; }
+pull_chart() {
+  rm -rf "$tmp/chart"
+  mkdir "$tmp/chart" || return 1
+  helm pull "$1" --version "$2" --destination "$tmp/chart" >"$tmp/err" 2>&1
 }
 
 # post_render <manifest> <postRenderers JSON>: run each renderer on the output of the one before, as
@@ -151,7 +162,7 @@ while read -r hr; do
     yq -N -o=json "select(document_index == $idx) | .spec.postRenderers // []" "$hr" > "$tmp/post.json"
     if [ "${url#oci://}" != "$url" ]; then
       target="$url/$chart"
-    elif helm repo add --force-update "chk-$src" "$url" >/dev/null 2>"$tmp/err"; then
+    elif retry add_repo "chk-$src" "$url"; then
       target="chk-$src/$chart"
     else
       echo "REPOADD $chart@$ver -> $(grep -m1 . "$tmp/err")"
@@ -168,7 +179,9 @@ while read -r hr; do
       schema_args=(--skip-schema-validation)
       note=" (values schema not checked: disableSchemaValidation is set)"
     fi
-    if helm template "$release" "$target" --namespace "$namespace" --version "$ver" \
+    # Pull first, so that the retries cover only the download: a render error is final.
+    if retry pull_chart "$target" "$ver" &&
+      helm template "$release" "$tmp/chart"/*.tgz --namespace "$namespace" \
       --kube-version "$KUBE_VERSION" "${API_VERSIONS[@]}" "${schema_args[@]}" \
       -f "$tmp/values.yaml" >"$tmp/out.yaml" 2>"$tmp/err" &&
       post_render "$tmp/out.yaml" "$tmp/post.json" 2>>"$tmp/err"; then

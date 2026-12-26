@@ -16,6 +16,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# One retry, without a wait.
+export RETRY_DELAYS=0
+
 # A proxy would receive the loopback requests and fail them.
 export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 
@@ -243,13 +246,13 @@ expect "one release's postRenderers do not reach the next release in the file" 1
   "$bad"$'\n'"$ok"$'\n--- rendered 2 chart(s), exit 1'
 
 # These cases put a stand-in helm first in PATH, because a real OCI chart needs a registry. It
-# prints the lines that helm 4.3.1 printed for ghcr.io/immich-app/immich-charts/immich, then runs
+# prints, for a pull, the lines that helm 4.3.1 printed for ghcr.io/immich-app/immich-charts/immich, then runs
 # the real helm.
 real_helm=$(command -v helm)
-mkdir "$work/oci" "$work/panic"
+mkdir "$work/oci" "$work/panic" "$work/refuse"
 cat >"$work/oci/helm" <<STUB
 #!/usr/bin/env bash
-if [ "\$1" = template ]; then
+if [ "\$1" = pull ]; then
   printf '%s\\n' "Pulled: ghcr.io/immich-app/immich-charts/immich:0.13.4" \\
     "Digest: sha256:9957cfe69ed64f4d4550f39b369c6cf3b2b040bb4d9a5abdced9a60c1153093f" |
     tee "$work/oci/sent" >&2
@@ -264,25 +267,39 @@ if [ "\$1" = template ]; then
 fi
 exec "$real_helm" "\$@"
 STUB
-chmod +x "$work/oci/helm" "$work/panic/helm"
+# Logs each call's subcommand. Refuses the first \$REFUSE calls of \$REFUSE_CMD with the line that a CI
+# run printed on 2026-12-25.
+cat >"$work/refuse/helm" <<STUB
+#!/usr/bin/env bash
+echo "\$1" >>"$work/refuse/calls"
+if [ "\$1" = "\$REFUSE_CMD" ] && [ "\$(grep -cx "\$1" "$work/refuse/calls")" -le "\$REFUSE" ]; then
+  echo 'Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/immich-app/immich-charts/immich/manifests/0.14.0": response status code 429: toomanyrequests' >&2
+  exit 1
+fi
+exec "$real_helm" "\$@"
+STUB
+chmod +x "$work/oci/helm" "$work/panic/helm" "$work/refuse/helm"
 
-# expect_line <name> <regex for the whole FAIL line>
+# expect_line <name> <regex for the whole result line>: an OK line needs exit 0, any other exit 1.
 expect_line() {
-  local name=$1 regex=$2 out
-  out=$("$check" "$case_dir" 2>&1) || true
-  if grep -qx -- "$regex" <<<"$out"; then
+  local name=$1 regex=$2 want=1 got=0 out
+  [[ $regex != OK* ]] || want=0
+  out=$("$check" "$case_dir" 2>&1) || got=$?
+  if [ "$got" -eq "$want" ] && grep -qx -- "$regex" <<<"$out"; then
     pass=$((pass + 1))
     echo "ok   $name"
   else
     fail=$((fail + 1))
-    echo "FAIL $name: no line matches $regex, output:"
+    echo "FAIL $name: exit $got (want $want), or no line matches $regex, output:"
     sed 's/^/     /' <<<"$out"
   fi
 }
 
 new_case
-release - - "$bad_values"
-PATH="$work/oci:$PATH" expect_line "an OCI pull does not hide the error" "FAIL demo@1.0.0 -> Error: .*size.*"
+release - - "$good_values"
+sed 's/version: 1.0.0/version: 9.9.9/' "$case_dir/apps/release.yaml" >"$work/release.new"
+mv "$work/release.new" "$case_dir/apps/release.yaml"
+PATH="$work/oci:$PATH" expect_line "an OCI pull does not hide the error" "FAIL demo@9.9.9 -> Error: .*9\.9\.9.*"
 # If the stand-in prints no pull lines, the case above can pass without testing them.
 for prefix in Pulled Digest; do
   if ! grep -qs "^$prefix: " "$work/oci/sent"; then
@@ -290,7 +307,28 @@ for prefix in Pulled Digest; do
     echo "FAIL the stand-in helm did not print its $prefix: line"
   fi
 done
+new_case
+release - - "$good_values"
 PATH="$work/panic:$PATH" expect_line "a failure without an Error: line is shown" "FAIL demo@1.0.0 -> panic: stand-in failure"
+
+# expect_calls <name> <subcommand to refuse> <times> <values> <output line> <repo adds> <pulls> <templates>
+expect_calls() {
+  local name=$1 got
+  : >"$work/refuse/calls"
+  new_case
+  release - - "$4"
+  REFUSE_CMD=$2 REFUSE=$3 PATH="$work/refuse:$PATH" expect_line "$name" "$5"
+  got=$(sort "$work/refuse/calls" | uniq -c | awk '{n[$2] = $1} END {print n["repo"] + 0, n["pull"] + 0, n["template"] + 0}')
+  if [ "$got" != "$6 $7 $8" ]; then
+    fail=$((fail + 1))
+    echo "FAIL $name: want $6 $7 $8 repo, pull and template calls, got $got"
+  fi
+}
+expect_calls "the script retries a refused pull" pull 1 "$good_values" "OK   demo@1.0.0" 1 2 1
+expect_calls "the script retries a refused repo add" repo 1 "$good_values" "OK   demo@1.0.0" 2 1 1
+expect_calls "a pull that stays refused fails with its error" pull 9 "$good_values" "FAIL demo@1.0.0 -> Error: .*429: toomanyrequests" 1 2 0
+expect_calls "a repo add that stays refused fails with its error" repo 9 "$good_values" "REPOADD demo@1.0.0 -> Error: .*429: toomanyrequests" 2 0 0
+expect_calls "the script does not retry a render error" none 0 "$bad_values" "FAIL demo@1.0.0 -> Error: .*size.*" 1 1 1
 
 echo "--- $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

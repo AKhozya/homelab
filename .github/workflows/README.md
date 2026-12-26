@@ -31,7 +31,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | `init-resources` | every init container sets resource limits | `scripts/ci/check-init-resources.sh` |
 | `image-pin` | A tag needs a numeric `major.minor.patch`, with an optional `v` prefix and an optional suffix such as `-alpine`. Two-part tags pass only for `postgres` and `postgresql`. Workload image strings and image-volume references pass with `@sha256:`. In HelmRelease values, the script checks a map that has `imageTag`, or has `tag` and either sits under a key ending in `image` (case-insensitive) or has `repository`. If such a map or an operator CR `image` map supplies a valid `sha256` digest, the script skips the tag check | `scripts/ci/image-pin-audit.sh` |
 | `manifest-conventions` | the six conventions in the gate table at the top of the script. The check reads the YAML files in git outside `agents/`. It renders `clusters/flux-system` with kustomize to read the Flux controllers' values. It does not see objects that a Helm chart renders | `scripts/ci/check-manifest-conventions.sh`, after its offline tests in `scripts/ci/tests/` |
-| `kubeconform` | manifest schemas in all seven Kustomize roots | inline |
+| `kubeconform` | manifest schemas in all seven Kustomize roots, one after another; the end of the log names each root that failed. The script fetches both schema repositories with git and validates from disk. Before the roots, it checks that kubeconform rejects a wrong Deployment and a wrong Certificate, so a repository without the pinned Kubernetes version, or with another layout, fails the job. It still skips a single kind that has no schema | `scripts/ci/kubeconform-roots.sh`, after its offline tests in `scripts/ci/tests/` |
 | `homelab-analysis-drift` | key numbers in `docs/HOMELAB_ANALYSIS.md` still match the repo; warn-only (`continue-on-error: true`) | inline |
 | `helm-render` | every HelmRelease chart renders at its pinned version; kubeconform checks only the HelmRelease resource, not the chart's templates. If a release sets `disableSchemaValidation: true` for both install and upgrade, the render skips the chart's values schema, as Flux does. The check then applies the release's `postRenderers` with kustomize, as helm-controller does. It fails if a patch fails, or if a patch target matches no rendered object | `scripts/ci/helm-render-check.sh`, after its offline tests in `scripts/ci/tests/` |
 | `ci-ok` | every job above except `homelab-analysis-drift` succeeded; the ruleset requires this check | inline |
@@ -46,6 +46,13 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 The `env` block of `validate.yaml` (for gitleaks, of `gitleaks.yaml`) pins each tool that CI downloads from a GitHub release to a version and a SHA-256 digest. For each tool the table marks "version and digest", Renovate's regex manager reads the `*_SHA256` line directly below the `*_VERSION` line. Renovate PR #1682 (kubeconform v0.6.7 to v0.8.0) rewrote both lines, and CI passed with the new digest. If a digest is wrong, the install step fails.
 
 A GitHub release asset can be replaced under the same tag, and its old digest then fails every run. On 2026-12-12 ast-grep re-tagged 0.51.4 and rebuilt its zip after Renovate PR #1760 had pinned the first one. So ast-grep comes from PyPI, which never lets a published file be replaced. Renovate also waits 3 days after a release before it proposes any pin under `.github/` or in `.pre-commit-config.yaml`. The VictoriaMetrics group waits 3 days too, because `VMUTILS_VERSION` in `validate.yaml` must move in the same PR as the images.
+
+`validate.yaml` and `gitleaks.yaml` retry these downloads:
+
+| Download | Retry |
+|---|---|
+| tools from GitHub releases | `curl --retry 5 --retry-all-errors`, with no new attempt after 2 minutes |
+| Helm charts and schema repositories | `scripts/ci/retry.sh`: three attempts, 5 and 15 seconds apart. A chart that does not render, or an object that breaks its schema, fails at once |
 
 | Tool | Pin | Renovate |
 |---|---|---|
