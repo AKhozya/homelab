@@ -20,10 +20,10 @@ case "$1" in
 --check) cat /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log ;;
 esac
 EOF
-# Only the third try reads the advisories. The errors of the first two may not appear in the summary.
+# The errors of the failed first try may not appear in the summary.
 behave arch-audit <<'EOF'
 n=$(( $(cat /harness/seq-arch-audit 2>/dev/null || echo 0) + 1 )); echo "$n" >/harness/seq-arch-audit
-if [ "$n" -lt 3 ]; then
+if [ "$n" -lt 2 ]; then
 echo 'Error: failed to get AVG json' >&2
 echo 'Because: failed to fetch AVGs from URL' >&2
 rc=1

@@ -20,7 +20,6 @@ case "$1" in
 --check) cat /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log ;;
 esac
 EOF
-# The advisories cannot be read in any of the three tries.
 behave arch-audit <<'EOF'
 echo 'Error: failed to get AVG json' >&2
 echo 'Because: failed to fetch AVGs from URL' >&2

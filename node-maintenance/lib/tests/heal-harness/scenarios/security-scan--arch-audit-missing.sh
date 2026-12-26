@@ -20,5 +20,4 @@ case "$1" in
 --check) cat /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log ;;
 esac
 EOF
-# Only arch-audit is missing.
 rm /usr/bin/arch-audit

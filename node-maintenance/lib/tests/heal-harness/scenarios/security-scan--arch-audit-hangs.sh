@@ -20,9 +20,12 @@ case "$1" in
 --check) cat /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log ;;
 esac
 EOF
-# Each try of arch-audit runs into the time limit. The harness itself also calls timeout, for the whole script.
+# The harness calls timeout too, for the whole script, so the stub passes every other call on.
 cp /usr/bin/timeout /usr/bin/real-timeout
 stub_at /usr/bin/timeout
 behave timeout <<'EOF'
-case "$*" in *arch-audit*) rc=124 ;; *) /usr/bin/real-timeout "$@"; rc=$? ;; esac
+case "$*" in *arch-audit*)
+	n=$(( $(cat /harness/seq-timeout 2>/dev/null || echo 0) + 1 )); echo "$n" >/harness/seq-timeout
+	rc=$(( n < 3 ? 124 : 137 ))
+	;; *) /usr/bin/real-timeout "$@"; rc=$? ;; esac
 EOF

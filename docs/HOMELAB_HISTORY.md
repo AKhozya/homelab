@@ -20,7 +20,7 @@ The table summarises the months before the dated entries below.
 
 ### 2026-12-26 — Monthly security scan lists packages with known CVEs
 
-`arch-audit` was installed on every node, but no job ran it. The scan on the 1st of each month now runs it after lynis and rkhunter.
+The scan on the 1st of each month runs `arch-audit` after lynis and rkhunter.
 
 | Item | Behaviour |
 |---|---|
