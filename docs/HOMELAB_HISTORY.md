@@ -18,6 +18,11 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-26 — A check of the tunnel routes, faster node tests
+
+- **Tunnel routes:** a pre-commit hook refuses a commit if the two route lists in `cloudflared-config-secret.yaml` differ.
+- **Node test harness:** `run-all.sh` runs two scenarios at once.
+
 ### 2026-12-26 — Monthly security scan lists packages with known CVEs
 
 The scan on the 1st of each month runs `arch-audit` after lynis and rkhunter.

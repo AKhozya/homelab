@@ -197,6 +197,9 @@ jobs:
       - uses: ./.github/actions/install-yq
       - name: Offline tests for the check
         run: scripts/ci/tests/test-check-sops-encrypted.sh
+      # The check itself runs as a pre-commit hook: CI has no key for the tunnel Secret.
+      - name: Offline tests for the tunnel route check
+        run: scripts/ci/tests/test-check-tunnel-hosts.sh
       - run: scripts/ci/check-sops-encrypted.sh
 
   init-resources:

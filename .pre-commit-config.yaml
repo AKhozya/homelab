@@ -68,6 +68,14 @@ repos:
         pass_filenames: false
         files: \.ya?ml$
 
+      # The Mac only: CI has no key for the Secret. The hook passes on a machine without the key.
+      - id: tunnel-hosts
+        name: same routes in both keys of the tunnel config
+        entry: scripts/ci/check-tunnel-hosts.sh
+        language: script
+        pass_filenames: false
+        files: ^infrastructure/configs/cloudflare/cloudflared-config-secret\.yaml$
+
       - id: init-container-resources
         name: initContainer resource limits
         entry: scripts/ci/check-init-resources.sh
