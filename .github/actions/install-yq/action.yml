@@ -4,7 +4,8 @@ runs:
   using: composite
   steps:
     - shell: bash
-      run: |
+      # The step adds a constant path to GITHUB_PATH, so no outside input can choose it.
+      run: | # zizmor: ignore[github-env]
         set -euo pipefail
         : "${YQ_VERSION:?set YQ_VERSION in the workflow env}" "${YQ_SHA256:?set YQ_SHA256 in the workflow env}"
         mkdir -p "$HOME/.local/bin"

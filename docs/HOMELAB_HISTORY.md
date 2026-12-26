@@ -18,6 +18,15 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-26 — CI checks its own workflows with zizmor
+
+The `shell lint` job runs zizmor 1.33.1 on `.github/`. The first scan found no fault that an attacker could use.
+
+| Item | Change |
+|---|---|
+| Checkouts | 14 of 15 no longer leave the job's token in the git config. The bot image build still needs it to push a tag |
+| `flux-update.yaml` | its `GITHUB_TOKEN` can only read. The PR comes from `FLUX_UPDATE_TOKEN`, as before |
+
 ### 2026-12-26 — A check of the tunnel routes, faster node tests
 
 - **Tunnel routes:** a pre-commit hook refuses a commit if the two route lists in `cloudflared-config-secret.yaml` differ.

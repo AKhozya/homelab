@@ -61,6 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
@@ -72,6 +74,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -114,6 +118,14 @@ jobs:
           git ls-files -z '*.sh' '*.bash' | xargs -0 -r shellcheck -S warning
       - name: Run actionlint
         run: actionlint
+      - name: Install zizmor
+        run: |
+          set -euo pipefail
+          pip install --require-hashes --only-binary :all: -r .github/ci/zizmor-requirements.txt
+          zizmor --version
+      - name: Run zizmor on the workflows and actions
+        # Offline: a new advisory or a GitHub API fault must not fail an unrelated PR.
+        run: zizmor --offline --no-progress --min-severity medium .github
       - name: Embedded shell tests (offline)
         run: bash scripts/ci/tests/test-check-embedded-shell.sh
       - name: Lint shell embedded in YAML, and run the ast-grep rules
@@ -124,6 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # The db_switchover step below compares HEAD with HEAD^1.
           fetch-depth: 2
       - uses: ./.github/actions/install-yq
@@ -177,6 +190,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       - name: VictoriaMetrics CR image tags match VMUTILS_VERSION
         run: scripts/ci/vm-version-check.sh .
@@ -197,6 +212,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       - name: Offline tests for the check
         run: scripts/ci/tests/test-check-sops-encrypted.sh
@@ -210,6 +227,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       - run: scripts/ci/check-init-resources.sh
 
@@ -218,6 +237,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       # Kyverno's image-pin policy rejects only :latest and a missing tag, so major-only and
       # major.minor tags float silently. This audit requires major.minor.patch or an @sha256
@@ -229,6 +250,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       - uses: ./.github/actions/install-kustomize
       - name: Offline tests for the check
@@ -240,6 +263,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-kustomize
       - name: Install kubeconform
         run: |
@@ -279,6 +304,8 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Count live invariants vs documented
         run: |
           set -euo pipefail
@@ -325,6 +352,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/install-yq
       - uses: ./.github/actions/install-kustomize
       - name: Offline tests for the check

@@ -13,12 +13,15 @@ on:
 jobs:
   update-flux:
     runs-on: ubuntu-latest
+    # The job runs the newest Flux CLI, so its own token stays read-only. The last step
+    # pushes the branch and opens the PR with FLUX_UPDATE_TOKEN.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Flux CLI
         uses: fluxcd/flux2/action@efb8df68d7ecc2ad693d86f8472d27f6b65236ac # v2.10.2

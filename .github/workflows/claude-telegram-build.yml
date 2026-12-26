@@ -25,12 +25,15 @@ jobs:
       - name: Checkout homelab (for git tags)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The last step pushes the version tag with this token.
+          persist-credentials: true
           fetch-depth: 0
           fetch-tags: true
 
       - name: Checkout bot repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: AKhozya/claude-telegram-bot
           path: bot
 
