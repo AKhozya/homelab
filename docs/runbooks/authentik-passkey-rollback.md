@@ -53,6 +53,37 @@ ak_api GET "/stages/identification/?name=default-authentication-identification"
 ak_api GET "/stages/authenticator/validate/?name=default-authentication-mfa-validation"
 ```
 
+## Check that the password step is off
+
+```bash
+kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
+from authentik.flows.models import FlowStageBinding
+from authentik.policies.expression.models import ExpressionPolicy
+from authentik.policies.models import PolicyBinding
+steps = FlowStageBinding.objects.filter(
+    target__slug='default-authentication-flow',
+    stage__name='default-authentication-password')
+never = ExpressionPolicy.objects.filter(name='homelab-never-ask-password', expression='return False')
+on = [b for b in steps if b.policy_engine_mode != 'all' or not PolicyBinding.objects.filter(
+    target=b, enabled=True, negate=False, policy__in=never).exists()]
+print('password step:', 'ON' if on else 'off')
+"
+```
+
+Expected: `password step: off`. Any other output, or none, means that the check failed or the step is on.
+
+## One-time link for another user
+
+A new user, or one who lost every passkey and TOTP device, cannot sign in. Give that user a one-time link, then ask them to enrol a passkey in the user settings. Replace `USERNAME`:
+
+```bash
+kubectl exec -n authentik deploy/authentik-worker -- ak create_recovery_key 60 USERNAME
+```
+
+The link signs in as `USERNAME` and is valid for 60 minutes. Read the name again before you run the command: never send anyone a link for `akadmin`. The command prints a path; the link is `https://authentik.h0melab.work<path>`.
+
+If a link reaches the wrong person, open the user under **Directory → Users**, delete the link's token, the user's sessions, and each passkey or TOTP device that the user does not know.
+
 ## Quick rollback (single phase)
 
 ```bash
@@ -87,14 +118,14 @@ Every PATCH must include `user_fields` and `sources`: the serializer requires at
 
 ## Full rollback (phases 0-3)
 
-This section reverts phases 0-3. It also removes blueprint `40-remove-password-binding.yaml` (added 2026-06-05, `5a79e178`) and restores the password binding, first. It keeps `50-homepage-forward-auth.yaml` (added 2026-07-25, `21071530`).
+This section reverts phases 0-3. It also removes blueprint `40-remove-password-binding.yaml` (added 2026-06-05, `5a79e178`) and restores the password step, first. It keeps `50-homepage-forward-auth.yaml` (added 2026-07-25, `21071530`).
 
-Restore the **password** binding first. Blueprint 40 deletes the password stage's binding from `default-authentication-flow`. An Authentik upgrade can put the binding back, because it can re-apply Authentik's own default blueprint. So the binding may or may not exist now. Reverting phase 3 sets the MFA stage back to `not_configured_action: skip`. With `skip` and no password binding, a user without an MFA device signs in with a username alone, on an internet-facing hostname. So before any revert below:
+Restore the **password** step first. The password stage is bound in `default-authentication-flow`, but blueprint 40 adds a policy to the binding that always skips it. Reverting phase 3 sets the MFA stage back to `not_configured_action: skip`. With `skip` and no password step, a user without an MFA device signs in with a username alone, on an internet-facing hostname. So before any revert below:
 
-1. In a worktree, delete `apps/authentik/blueprints/40-remove-password-binding.yaml` and its line in `apps/authentik/kustomization.yaml`, so that blueprint 40 does not delete the binding again. Do not use `git revert`: blueprint 50 later added a neighbouring line, so reverting `5a79e178` can cause a conflict.
+1. In a worktree, delete `apps/authentik/blueprints/40-remove-password-binding.yaml` and its line in `apps/authentik/kustomization.yaml`, so that blueprint 40 does not switch the step off again. Do not use `git revert`: blueprint 50 later added a neighbouring line, so reverting `5a79e178` can cause a conflict.
 2. Commit, and merge with `agents/skills/_shared/merge-worktree.sh "$(git branch --show-current)"`. If it exits 0 or 3, go on; otherwise stop and read its message.
 3. Run `flux reconcile kustomization apps --with-source`.
-4. Recreate the binding with step 2 of [Lockout recovery](#lockout-recovery-worst-case--cannot-log-in-at-all). Reverting the file does not bring it back.
+4. Switch the step on with step 2 of [Lockout recovery](#lockout-recovery-worst-case--cannot-log-in-at-all). Removing the file does not do that.
 5. Check that a sign-in asks for the password before you revert the phases.
 
 The phase commits edited `apps/base/authentik/`, before `b92a8032` moved it to `apps/authentik/`:
@@ -163,11 +194,15 @@ print(v.device_classes, v.not_configured_action)
 
 ## Lockout recovery (worst case — cannot log in at all)
 
-**Do these steps in order.** Step 3 lets an account without an MFA device skip the MFA check. If the password stage is not in the sign-in flow at that moment, such an account signs in with a username alone, on an internet-facing hostname. So step 2 puts the password back first, and step 5 makes MFA required again. **If you ran step 3, you must finish step 5, even if you cannot sign in.** Until then, an account without an MFA device needs only its password.
+**Do these steps in order.** Step 3 lets an account without an MFA device skip the MFA check. If the sign-in does not ask for a password at that moment, such an account signs in with a username alone, on an internet-facing hostname. So step 2 switches the password step on first, and step 5 makes MFA required again. **If you ran step 3, you must finish step 5, even if you cannot sign in.** Until then, an account without an MFA device needs only its password.
 
-**Nothing undoes step 3 for you.** These settings live in the Authentik database, which Flux does not manage. Authentik checks its blueprints when a worker starts and once an hour, but that check applies only a file whose content has changed. Do not merge a change to `apps/authentik/blueprints/` until you complete step 5: such a change has made Authentik re-apply the unchanged files too, and blueprint 40 deletes the password binding.
+**Nothing undoes step 3 for you.** These settings live in the Authentik database, which Flux does not manage. Authentik checks its blueprints when a worker starts and once an hour, but that check applies only a file whose content has changed. Do not merge a change to `apps/authentik/blueprints/` until you complete step 5: such a change has made Authentik re-apply the unchanged files too, and blueprint 40 switches the password step off.
 
-The commands that change something here have not been run.
+Tests on 2026-12-25, on a local copy of Authentik 2026.11.1 with these blueprints:
+
+| Tested | Not tested |
+|---|---|
+| the `ak` commands of steps 1, 2, 3 and 5 | the restart of the server pods, a passkey in a browser, step 6, and any step on the cluster |
 
 1. Try a one-time sign-in link first. It changes no sign-in setting, and it works without a password or an MFA device:
 
@@ -177,33 +212,41 @@ The commands that change something here have not been run.
 
    The command prints a path. Open `https://authentik.h0melab.work<path>` within 10 minutes. Anyone who has the link can sign in as akadmin until it is used or expires, so do not share it. If you are in, register a new passkey in the user settings and stop here.
 
-2. Put the password stage back into the sign-in flow. If it is there already, this changes nothing:
+2. Switch the password step on. A second run changes nothing:
 
    ```bash
    kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
    from authentik.flows.models import Flow, FlowStageBinding
+   from authentik.policies.models import PolicyBinding
    from authentik.stages.password.models import PasswordStage
    b, created = FlowStageBinding.objects.get_or_create(
        target=Flow.objects.get(slug='default-authentication-flow'),
        stage=PasswordStage.objects.get(name='default-authentication-password'),
        order=20)
-   print('password binding:', b.pk, 'created:', created)
+   for p in PolicyBinding.objects.filter(target=b, policy__name='homelab-never-ask-password'):
+       p.enabled = False
+       p.save()
+   b.save()
+   print('password step on:', b.pk, 'created:', created)
    "
    ```
 
-   Go on only if it prints a `password binding:` line. If you do not know the akadmin password, set a new one: `kubectl exec -it -n authentik deploy/authentik-worker -- ak changepassword akadmin`.
+   Go on only if it prints a `password step on:` line. If you do not know the akadmin password, set a new one: `kubectl exec -it -n authentik deploy/authentik-worker -- ak changepassword akadmin`.
 
-3. Reset the stages. The `assert` stops the script before any change if the password binding is missing. The script makes all its changes or none:
+3. Reset the stages. The `assert` stops the script before any change if the password step is missing or switched off. The script makes all its changes or none:
 
    ```bash
    kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
    from django.db import transaction
    from authentik.flows.models import FlowStageBinding
+   from authentik.policies.models import PolicyBinding
    from authentik.stages.identification.models import IdentificationStage
    from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
-   assert FlowStageBinding.objects.filter(
+   b = FlowStageBinding.objects.filter(
        target__slug='default-authentication-flow',
-       stage__name='default-authentication-password').exists(), 'no password binding: do step 2 first'
+       stage__name='default-authentication-password').first()
+   assert b and not PolicyBinding.objects.filter(
+       target=b, enabled=True, policy__name='homelab-never-ask-password').exists(), 'no password step: do step 2 first'
    with transaction.atomic():
        s = IdentificationStage.objects.get(name='default-authentication-identification')
        s.webauthn_stage = None
@@ -225,7 +268,7 @@ The commands that change something here have not been run.
 
 4. Sign in with the username and the password. If the account has an MFA device, Authentik still asks for it: `skip` applies only to an account without one. For akadmin, use the TOTP code if the passkey does not work.
 
-5. **Straight after you sign in, or if you give up**, put the enforced settings back. Blueprint 30 sets `not_configured_action` to `configure` again:
+5. **Straight after you sign in, or if you give up**, put the enforced settings back. Blueprint 30 sets `not_configured_action` to `deny` again:
 
    ```bash
    kubectl exec -n authentik deploy/authentik-worker -- ak apply_blueprint custom/30-enforce.yaml
@@ -239,7 +282,7 @@ The commands that change something here have not been run.
    v = AuthenticatorValidateStage.objects.get(name='default-authentication-mfa-validation')
    print(v.not_configured_action, v.device_classes, [x.name for x in v.configuration_stages.all()])
    "
-   # Expected: configure ['webauthn', 'totp'] ['default-authenticator-webauthn-setup']
+   # Expected: deny ['webauthn', 'totp'] []
    ```
 
    If the values differ, write them without the blueprint, then read them back again with the command above:
@@ -248,13 +291,12 @@ The commands that change something here have not been run.
    kubectl exec -n authentik deploy/authentik-worker -- ak shell -c "
    from django.db import transaction
    from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
-   from authentik.stages.authenticator_webauthn.models import AuthenticatorWebAuthnStage
    with transaction.atomic():
        v = AuthenticatorValidateStage.objects.get(name='default-authentication-mfa-validation')
-       v.not_configured_action = 'configure'
+       v.not_configured_action = 'deny'
        v.device_classes = ['webauthn', 'totp']
        v.save()
-       v.configuration_stages.set([AuthenticatorWebAuthnStage.objects.get(name='default-authenticator-webauthn-setup')])
+       v.configuration_stages.clear()
    print('enforcement restored')
    "
    ```
@@ -277,7 +319,16 @@ The commands that change something here have not been run.
    # Expected: Stage homelab-passwordless-webauthn-validate | Flow Passwordless Authentication (homelab-authentication-webauthn-passwordless)
    ```
 
-   If the values match, restart the server pods again with the command above. If they do not, read the worker's log for the blueprint error, then check that you can sign in with the password and MFA. The password binding can stay.
+   | If the values | Then |
+   |---|---|
+   | match | restart the server pods again with the command above. In a private browser window, sign in with the passkey |
+   | do not match, or the passkey sign-in fails | leave the password step on. Read the worker's log for the blueprint error, then check that you can sign in with the password and MFA |
+
+   **Only if the passkey sign-in worked**, switch the password step off, then run the [check](#check-that-the-password-step-is-off):
+
+   ```bash
+   kubectl exec -n authentik deploy/authentik-worker -- ak apply_blueprint custom/40-remove-password-binding.yaml
+   ```
 
 6. Last resort: restore the `authentik` database from the nightly `pg_dump`. Changes since that night's 03:00 dump are lost. There is no point-in-time recovery: the cluster keeps logical dumps only, by design ([BACKUP_STRATEGY.md](../BACKUP_STRATEGY.md)).
 

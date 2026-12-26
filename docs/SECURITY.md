@@ -42,17 +42,20 @@ them is exposed to the internet, not only to the LAN. That is an accepted cost.
 
 ### Authentik
 
-Authentik is the identity provider. Since 2026-06-05 its main sign-in flow has no password step:
+Authentik is the identity provider. Its main sign-in flow does not ask for a password:
 
 | Step | How |
 |---|---|
 | Normal sign-in | A passkey (WebAuthn) |
 | Lost passkey | Username and a TOTP code (from an authenticator app), then enrol a new passkey |
-| Lost passkey and TOTP | Authentik's email recovery flow |
+| Lost passkey and TOTP (`akadmin`) | A one-time link from the cluster: [Lockout recovery](runbooks/authentik-passkey-rollback.md#lockout-recovery-worst-case--cannot-log-in-at-all), step 1. Then enrol a new passkey |
+| Any other user without a passkey | [One-time link for another user](runbooks/authentik-passkey-rollback.md#one-time-link-for-another-user) |
 
 A TOTP code can be phished; a passkey cannot. The owner keeps TOTP anyway, for account recovery
 after losing a device. The blueprints that set this up are in `apps/authentik/blueprints/`, and
 [runbooks/authentik-passkey-rollback.md](runbooks/authentik-passkey-rollback.md) undoes them.
+
+The email recovery flow sets a new password only. That is not enough to sign in.
 
 The admin account is `akadmin`. The `authentik` hostname has no edge check, so its sign-in page,
 including the TOTP and email recovery paths, is reachable from the internet.
