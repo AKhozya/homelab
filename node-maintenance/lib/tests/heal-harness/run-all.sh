@@ -9,7 +9,7 @@
 # Desktop). The output is the script's exit code, stdout, stderr, every .prom file, the state
 # files the scenario names, a listing of files left behind, and the ordered log of stubbed calls.
 # HARNESS_JOBS scenarios run at once. The default of 2 leaves resources for other work on the Mac.
-# Exit: 0 all equal (check) or recorded; 1 a difference; 2 usage or Docker error.
+# Exit: 0 all equal (check) or recorded; 1 a difference; 2 usage or Docker error, or a failed comparison.
 set -euo pipefail
 
 IMAGE="archlinux:base-20260927.0.600689"
@@ -64,9 +64,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# run_one NAME: 0 same or recorded, 1 a difference, 2 the scenario could not run or be saved.
+# run_one NAME returns 0 for a match or a recording, 1 for a difference, and 2 if it cannot run, compare
+# or save the scenario.
 run_one() {
-	local name="$1" out="$work/out/$1"
+	local name="$1" out="$work/out/$1" rc=0
 	mkdir -p "$out" "$work/trace/$name" || return 2
 	if ! docker run --rm --privileged --platform linux/amd64 \
 		-v "$REPO:/repo:ro" -v "$HERE:/harness-src:ro" -v "$out:/out" -v "$work/trace/$name:/trace" \
@@ -81,12 +82,18 @@ run_one() {
 		trap '' INT TERM
 		{ rm -rf "$HERE/fixtures/$name" && mkdir -p "$HERE/fixtures" && cp -R "$out" "$HERE/fixtures/$name"; } || return 2
 		echo "RECORDED $name (rc=$(cat "$out/rc"))"
-	elif diff -r "$HERE/fixtures/$name" "$out" >"$work/$name.diff"; then
-		echo "SAME     $name"
 	else
-		echo "DIFFERS  $name"
+		diff -r "$HERE/fixtures/$name" "$out" >"$work/$name.diff" || rc=$?
+		case "$rc" in
+		0) echo "SAME     $name" ;;
+		1) echo "DIFFERS  $name" ;;
+		*)
+			echo "ERROR $name: diff could not compare with the recorded result"
+			rc=2
+			;;
+		esac
 		cat "$work/$name.diff"
-		return 1
+		return "$rc"
 	fi
 }
 
