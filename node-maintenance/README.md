@@ -351,10 +351,10 @@ Each node runs the scan on its own; nothing coordinates them.
 | Schedule | the 1st of each month, 04:00 UTC, plus up to an hour's random delay (`RandomizedDelaySec=3600`) |
 | Units | `node-maintenance-security-scan.timer` starts `node-maintenance-security-scan.service` |
 | Script | `/usr/local/sbin/node-maintenance-security-scan.sh`; its source is `ansible/roles/security_scan/files/security-scan.sh` |
-| Tools | `lynis audit system --quick`, `rkhunter --check --sk --rwo --nocolors` |
+| Tools | `lynis audit system --quick`, `rkhunter --check --sk --rwo --nocolors`, `arch-audit --color never --show-cve` (installed packages with known CVEs, from security.archlinux.org) |
 | Summary log | `/var/log/node-maintenance/security-scan-YYYY-MM.log`, kept 12 months, `root:adm` 0640 |
 | Full logs | `/var/log/lynis.log` and `/var/log/rkhunter.log`, kept 6 months. `/var/log/lynis-report.dat`: only the latest |
-| Alerts | Telegram if lynis or rkhunter is missing or does not finish (the unit's `ExecStopPost`). The monthly review reads the findings. |
+| Alerts | Telegram if lynis, rkhunter or arch-audit is missing or does not finish (the unit's `ExecStopPost`). The monthly review reads the findings. |
 
 The timer keeps `Persistent=false`: if a node is down at the scheduled time, it skips that month's
 scan. Each node's stamp file still dates from July 2026, so `Persistent=true` would start a

@@ -1,6 +1,6 @@
 ---
-# security_scan — monthly lynis + rkhunter scan. Applies to all hosts.
-# Requires lynis and rkhunter from the `packages` role.
+# security_scan — monthly lynis + rkhunter + arch-audit scan. Applies to all hosts.
+# Requires lynis, rkhunter and arch-audit from the `packages` role.
 
 - name: Ensure /var/log/node-maintenance exists (owner root:adm 0750)
   ansible.builtin.file:

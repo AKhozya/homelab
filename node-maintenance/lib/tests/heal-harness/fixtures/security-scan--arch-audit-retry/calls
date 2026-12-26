@@ -1,0 +1,12 @@
+date -u +%Y-%m
+hostname
+date -u +%Y-%m-%d\ %H:%M:%S\ %Z
+lynis audit system --quick --quiet --no-colors
+lynis --version
+rkhunter --version
+rkhunter --update --quiet
+rkhunter --check --sk --rwo --nocolors
+arch-audit --color never --show-cve
+sleep 60
+arch-audit --color never --show-cve
+date -u +%Y-%m-%d\ %H:%M:%S\ %Z

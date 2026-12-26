@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# security-scan.sh — Monthly lynis + rkhunter scan.
+# security-scan.sh — Monthly lynis + rkhunter + arch-audit scan.
 # Runs as root via systemd timer (node-maintenance-security-scan.timer).
 # Writes a compact month-indexed summary to /var/log/node-maintenance/;
 # full per-tool logs live at /var/log/{lynis.log,lynis-report.dat,rkhunter.log}.
@@ -16,7 +16,8 @@ HOST=$(hostname)
 START_TS=$(date -u +'%Y-%m-%d %H:%M:%S %Z')
 
 RKHUNTER_TMP=$(mktemp -t rkhunter-scan.XXXXXX) || exit 1
-trap 'rm -f "$RKHUNTER_TMP"' EXIT
+trap 'rm -f "$RKHUNTER_TMP" "${ARCH_AUDIT_TMP:-}"' EXIT
+ARCH_AUDIT_TMP=$(mktemp -t arch-audit.XXXXXX) || exit 1
 
 # A scan tool that is missing or does not finish = hard failure (unit's ExecStopPost notifies).
 # Tool WARNING exits stay benign: rkhunter also exits nonzero on normal monthly warnings, so the
@@ -107,6 +108,30 @@ RKHUNTER_LOG=/var/log/rkhunter.log
     fi
   else
     echo "rkhunter not installed — FAIL"
+    FAIL=1
+  fi
+
+  echo
+  echo "── ARCH-AUDIT ──"
+  if command -v arch-audit >/dev/null 2>&1; then
+    # arch-audit reads the advisories from security.archlinux.org and has no time limit of its own.
+    # It exits 0 whether or not it lists a package, and 1 if it cannot read the advisories.
+    for try in 1 2 3; do
+      rc=0
+      timeout 60 arch-audit --color never --show-cve >"$ARCH_AUDIT_TMP" 2>&1 || rc=$?
+      [ "$rc" -eq 0 ] && break
+      [ "$try" -eq 3 ] || sleep 60
+    done
+    if [ "$rc" -eq 0 ]; then
+      echo "# Vulnerable packages (an update exists if the line says \"Update to at least\"):"
+      awk '{ print } / is affected by / { n++ } END { print "count=" n + 0 }' "$ARCH_AUDIT_TMP" || FAIL=1
+    else
+      echo "arch-audit did not finish (exit $rc) in 3 tries — FAIL"
+      cat "$ARCH_AUDIT_TMP"
+      FAIL=1
+    fi
+  else
+    echo "arch-audit not installed — FAIL"
     FAIL=1
   fi
 

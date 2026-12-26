@@ -30,6 +30,10 @@ Rootkit Hunter 1.4.6
 
 rkhunter did not finish (exit 1): no complete /var/log/rkhunter.log from this run — FAIL
 
+── ARCH-AUDIT ──
+# Vulnerable packages (an update exists if the line says "Update to at least"):
+count=0
+
 =====================================================
 Finished:  2026-10-01 04:00:00 UTC
 =====================================================

@@ -8,5 +8,6 @@ rkhunter --version
 rkhunter --update --quiet
 rm -f /var/log/rkhunter.log
 rkhunter --check --sk --rwo --nocolors
+arch-audit --color never --show-cve
 date -u +%Y-%m-%d\ %H:%M:%S\ %Z
-rm -f /tmp/rkhunter-scan.TMP
+rm -f /tmp/rkhunter-scan.TMP /tmp/arch-audit.TMP
