@@ -17,7 +17,7 @@ rather than connecting directly". The owner accepted these differences from toda
 | --- | --- |
 | Percy gets six servers, with a limit per server (Decisions) | Percy has only Exa today |
 | Codex also gets Voiceflow, Context7 and Home Assistant | Claude Code and Codex share the `mac` connection |
-| Context7 replaces docfork | docfork's backend is gone: on 2026-12-26 its local server listed tools, but every search returned "fetch failed", because `api.docfork.com` no longer resolves (NXDOMAIN at 1.1.1.1 and 8.8.8.8). The owner asked for Context7 or better, and created a Context7 API key (1Password, item `Context7`, category API Credential, field `credential`) |
+| Context7 replaces docfork | on 2026-12-26 docfork's local server listed its tools, but a `search_docs` call returned "fetch failed". The server calls `api.docfork.com`, which returned NXDOMAIN at 1.1.1.1 and 8.8.8.8. The owner asked for Context7 or better, and created a Context7 API key (1Password, item `Context7`, category API Credential, field `credential`) |
 | Home Assistant works in every Claude Code project, not only homelab | the `mac` connection is not per project |
 
 ## Decisions
@@ -50,7 +50,7 @@ Read on 2026-12-26 from `~/.claude.json`, `~/.codex/config.toml` and the endpoin
 | Server | Today | How it signs in | Executor app | Percy |
 | --- | --- | --- | --- | --- |
 | Exa | Claude Code: `exa-key` (local `npx`) and the Exa plugin. Codex and Percy: Executor already | API key | exists (`executor-apps/exa`) | `web_search_exa` and `web_fetch_exa`, as today |
-| Context7 (replaces docfork) | docfork in Claude Code, local `npx -y docfork@latest`, broken (Decisions) | API key, header `CONTEXT7_API_KEY`. On 2026-12-26 a call with the key returned results, and a call with a wrong key returned "Invalid API key" | new, the same pattern as Exa | `resolve-library-id` and `query-docs` (both marked read-only by the server) |
+| Context7 (replaces docfork) | docfork in Claude Code, local `npx -y docfork@latest`, broken (Intent). Context7's hosted server is `https://mcp.context7.com/mcp` | API key, header `CONTEXT7_API_KEY`. On 2026-12-26 a call with the key returned results, and a call with a wrong key returned "Invalid API key" | new, the same pattern as Exa | `resolve-library-id` and `query-docs` (both marked read-only by the server) |
 | Voiceflow | Claude Code, `https://mcp.voiceflow.com/mcp` | OAuth. The server asks for `universal.workspace.read universal.workspace.write` | new, `oauth2({ discover })` | every tool listed at the move |
 | agentic-coding-school | Claude Code and Codex, `https://www.agenticcoding.school/api/mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | read tools only |
 | superlogical | Claude Code and Codex, `https://www.superlogical.com/rex/community-mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | read tools only |
@@ -70,7 +70,7 @@ after both of these:
 
 ## Approaches
 
-How the author limits Percy to read tools on the three read-only servers.
+How the author limits Percy to read tools on Home Assistant, agentic-coding-school and superlogical.
 
 | Approach | Trade-off |
 | --- | --- |
@@ -85,11 +85,10 @@ counts as change.
 
 **What a named list does not catch.** A server can keep a tool's name and later give it a
 field that writes. Percy would keep that tool. The author re-reads the tools on Percy's lists
-for the read-only servers at each quarterly rebuild drill. Between drills the risk stays open,
+for those three servers and Context7 at each quarterly rebuild drill. Between drills the risk stays open,
 and the owner decides whether to accept it (Open decisions).
 
-On Voiceflow and Context7, Percy's connection also uses a named list, of every tool at the move,
-for the same reason: a new tool reaches Percy only through a PR.
+On Voiceflow, Percy's connection also uses a named list, of every tool at the move. On Context7 it names `resolve-library-id` and `query-docs`. The reason is the same: a new tool reaches Percy only through a PR.
 
 ## How calls are checked
 
@@ -132,7 +131,9 @@ rules limit what it opens:
 | Rule | Reason |
 | --- | --- |
 | If the owner chooses the bridge, it refuses any request without a bearer token. Only the HA app's account holds that token, in Executor's secret store | every app runs in the same Executor pod, so a NetworkPolicy cannot tell the HA app from another app |
-| Executor's egress allows, inside the cluster, only DNS and the bridge's (or HA's) listening port. If the owner chooses the bridge: its NetworkPolicy allows ingress from Executor only, and egress to HA's listening port and DNS only, and HA's NetworkPolicy adds ingress from the bridge on 8123. If the owner chooses HA's own integration: HA's NetworkPolicy adds ingress from Executor on 8123. Both use the shared DNS component | `.claude/review-invariants.md`: each side of a connection needs its own rule |
+| Executor's egress allows, inside the cluster, only DNS (the shared DNS component) and the listening port of the chosen endpoint | `.claude/review-invariants.md`: each side of a connection needs its own rule |
+| If the owner chooses the bridge: the bridge's NetworkPolicy allows ingress from Executor only, and egress only to HA on 8123 and to DNS. HA's NetworkPolicy adds ingress from the bridge on 8123 | the same |
+| If the owner chooses HA's own integration: HA's NetworkPolicy adds ingress from Executor on 8123 | the same |
 | Executor's public HTTPS egress (`networkpolicy.yaml`, today `0.0.0.0/0` except the three RFC1918 ranges, which already hold the cluster's pod and Service ranges) also excludes link-local `169.254.0.0/16` and `100.64.0.0/10` | private fetch would otherwise reach those over 443 |
 | Executor listens on `127.0.0.1:4400` inside its own pod. A NetworkPolicy does not cover traffic inside the pod, so only spike S7 can show whether an app can call Executor's own API there | an app that reaches it could act on Executor itself |
 | If spike S7 fails, private fetch stays off and Home Assistant stays on the Mac | |
@@ -141,14 +142,16 @@ rules limit what it opens:
 
 Each step is one PR plus the dashboard changes it needs.
 
-1. Spikes S1–S6 on a throwaway Executor. S7 runs before step 6 at the live version (beta.114 on 2026-12-26).
+1. Spikes S1–S6 on a throwaway Executor at the live version (beta.114 on 2026-12-26). Spike S7 runs before step 6.
 2. Claude Code's per-app rules (spike S2). Then remove the Mac's direct Exa registrations.
 3. Voiceflow.
 4. agentic-coding-school and superlogical, the same pattern for both.
 5. Context7, in place of docfork. Then remove the Mac's docfork registration.
 6. Home Assistant, after the owner decides the option and the token (Open decisions).
 
-**Before a step removes a registration**, compare the tool list the old registration shows with the list the Executor app shows. For Codex's registrations, also make the same harmless call through both routes and compare whether Codex asks for approval. If a tool is missing or differs, or Codex asks on one route and not the other, keep the old registration until the owner accepts the difference. Context7 replaces docfork on purpose, so docfork's tools are not compared.
+**Before an app joins the `mac` connection**, spike S2 (the rules or the fallback) must pass. For an app that Codex will use, the S6 comparison on both routes must match, or the owner must accept the difference. Until then, the `mac` connection does not select the app. If a connection takes every app in its audience, the app's audience stays empty until then. If a check fails after the app has joined, remove it from `mac` and keep the direct registration.
+
+**Before a step removes a registration**, compare the tool list the old registration shows with the list the Executor app shows. For Codex's registrations, also make the same harmless call through both routes and compare whether Codex asks for approval. If a tool is missing or differs, or Codex asks on one route and not the other, keep the old registration until the owner accepts the difference. Skip the tool comparison for docfork, because Context7 replaces it.
 
 **If the Executor image or the pinned `apps` package changes**, run spikes S1, S2, S3 and S5 again before the next step. The owner merges Executor upgrades as they come.
 
@@ -166,7 +169,7 @@ cause and run it again.
 | S4 | Does the Context7 app, with the key in an app-level account, return results through Executor? | a `query-docs` call through the `mac` connection and through a `bots` member returns documentation |
 | S5 | Does a connection with **Specific tools** hold on an OAuth app? | a known tool with a valid input succeeds on a connection that allows it. The same call, on a connection that leaves it out, returns `GrantForbidden` (phase 1, evidence rows 1 and 13), and the app records no upstream call. `search` on the limited connection lists exactly the selected tools, on every page |
 | S6 | Which Executor calls make Codex ask for approval, compared with the direct route? | recorded for a per-app tool, `call` and `execute`, next to the same call on the direct registration. Any difference goes to the owner (section "Order") |
-| S7 | With private fetch on and the proposed NetworkPolicies, what can an app other than the HA app reach? Run it before step 6 | the HA app makes an authenticated read. The bridge refuses a missing and a wrong token. Another test app cannot reach `127.0.0.1:4400`, `169.254.169.254`, or any private address outside the allowed one |
+| S7 | With private fetch on and the proposed NetworkPolicies, what can an app other than the HA app reach? Run it before step 6 | the HA app makes an authenticated read. the chosen endpoint (the bridge, or HA's own integration) refuses a missing and a wrong credential. Another test app cannot reach `127.0.0.1:4400`, `169.254.169.254`, or any private address outside the allowed one |
 
 ## Readers whose meaning changes
 
@@ -191,7 +194,7 @@ cause and run it again.
 | For each new app: accept the 1 MiB risk, as for Exa, or keep the app off Percy | accept for Voiceflow, agentic-coding-school and superlogical. A reply leaks the sign-in only if the server copies it into the reply, and nothing shows that any of them does. No test can rule it out | that app joins `bots` |
 | Accept that a read-only tool on Percy's list can gain a write field between two quarterly re-reads | accept. Percy's users are trusted, and removing the tool from the list stops it at once | the first read-only server joins `bots` |
 | Home Assistant: the bridge or HA's own MCP integration | the bridge, for the same tools. If the owner picks HA's own integration, the owner also accepts the tools it lacks; otherwise the Mac keeps its `ha-mcp` registration | step 6 |
-| Add DeepWiki (`https://mcp.deepwiki.com/mcp`: three read tools about public GitHub repos, no key) next to Context7 | add it, for questions about how a repo works inside, which Context7 does not cover | step 5 |
+| Add DeepWiki (`https://mcp.deepwiki.com/mcp`: three read tools about public GitHub repos, no key) next to Context7 | add it, for questions about how a public repo works inside | step 5 |
 | Home Assistant's token: reuse the Mac's `HA_MCP_TOKEN` or a new one | a new long-lived token from an HA user made for this. HA cannot limit a non-admin user to some devices, so the main gain is that the token can be revoked without touching the Mac's | step 6 |
 
 ## Left to the builder
