@@ -24,7 +24,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 | Job | Checks | Script |
 |---|---|---|
 | `yamllint` | YAML syntax and style | `yamllint .` |
-| `shellcheck` (shown as "shell lint") | shellcheck `-S warning`, actionlint and the ast-grep rules in `scripts/ci/ast-grep/`, on the shell sources in the table below | inline; `scripts/ci/check-embedded-shell.sh`, after its offline tests in `scripts/ci/tests/` |
+| `shellcheck` (shown as "shell lint") | shellcheck `-S warning`, actionlint and the ast-grep rules in `scripts/ci/ast-grep/`, on the shell sources in the table below; zizmor on `.github/`, as "zizmor" below says | inline; `scripts/ci/check-embedded-shell.sh` and `scripts/ci/check-workflow-security.sh`, each after its offline tests in `scripts/ci/tests/` |
 | `node-script-tests` | offline tests for the node-maintenance scripts, the Cloudflare route sync and the Executor scripts | the `test-*.sh` scripts under `node-maintenance/**/tests/` (the `db_switchover` tests run if that role or `validate.yaml` changes, or if Git cannot compare the commits); `python3 -m unittest` in `infrastructure/configs/cloudflare/route-sync/tests/`; `node --test apps/executor/scripts/lib.test.mjs`. The phase 2 wiring tests run if their files or `validate.yaml` change, or if Git cannot compare the commits |
 | `alert-rule-tests` | The `vmsingle`, `vmalert` and `vmagent` image tags match `VMUTILS_VERSION`. The vmalert-tool unit tests in `monitoring/tests/vmalert/` pass against every VMRule group in git | `scripts/ci/vm-version-check.sh`, `scripts/ci/vmalert-rule-tests.sh` |
 | `sops-check` | If a Secret value is neither empty nor null, it must start with the SOPS marker. If a file has a credential name, it must hold the marker | `scripts/ci/check-sops-encrypted.sh`, after its offline tests in `scripts/ci/tests/`. The job also runs the offline tests of `scripts/ci/check-tunnel-hosts.sh`, which itself runs only as a pre-commit hook |
@@ -59,11 +59,25 @@ A GitHub release asset can be replaced under the same tag, and its old digest th
 | yq, kubeconform, shellcheck | `YQ_VERSION`, `KUBECONFORM_VERSION`, `SHELLCHECK_VERSION` | version and digest, one PR per tool |
 | actionlint | `ACTIONLINT_VERSION` and the `.pre-commit-config.yaml` hook | version and digest; one PR moves both pins |
 | ast-grep | `.github/ci/ast-grep-requirements.txt`: the PyPI package `ast-grep-cli` with the hash of every file of that version, installed with `pip install --require-hashes` | the `pip_requirements` manager rewrites the version and the hashes, one PR per release; 23 releases in the 12 months to 2026-12-04 |
+| zizmor | `.github/ci/zizmor-requirements.txt`: the PyPI package with the hash of every file of that version, installed with `pip install --require-hashes` | the `pip_requirements` manager updates the version and the hashes together |
 | yamllint | the `pip install` line (no digest) and the `.pre-commit-config.yaml` hook | one PR moves both |
 | vmalert-tool | `VMUTILS_VERSION` (the `vmutils-linux-amd64` archive) | version and digest, in one PR with the VictoriaMetrics images. Docker Hub and GitHub can publish a release at different times. If any image tag differs from `VMUTILS_VERSION`, `alert-rule-tests` fails |
 | kustomize | `KUSTOMIZE_VERSION` | not tracked: it must match the kustomize API that kustomize-controller and helm-controller embed |
 
 The pre-commit shellcheck hook runs the shellcheck that shellcheck-py bundles, which can be older than `SHELLCHECK_VERSION`. The actionlint hook runs whatever shellcheck it finds on `PATH`. The embedded-shell hook runs the shellcheck and ast-grep on `PATH`. So a warning that only the newer shellcheck reports can first appear in CI.
+
+### zizmor
+
+zizmor looks for security faults in the workflows and in the composite actions under `.github/actions/`, for example text from a PR title that reaches a script, or a token with more rights than the job needs. A finding of medium severity or higher fails the `shell lint` job. A new zizmor release can add rules, so its Renovate PR can fail on a workflow that did not change.
+
+| Choice | Reason |
+|---|---|
+| `--offline` | a new advisory or a GitHub API fault would fail PRs that did not cause it. So zizmor does not report a pinned action that has a known vulnerability |
+| `--min-severity medium` | the low findings only ask for `$/` instead of `./` in front of a local action |
+| every checkout sets `persist-credentials: false`, except the homelab checkout in `claude-telegram-build.yml` | later steps then find no token in the git config. That workflow pushes a git tag, so it sets `true`, which zizmor accepts at this level |
+| `# zizmor: ignore[github-env]` in the two composite actions | they add a constant path to `GITHUB_PATH` |
+
+If a finding is a false alarm, put `# zizmor: ignore[<rule>]` on a line that it covers, with the reason in a comment above. A `#` line inside a `run: |` block belongs to the script, so zizmor does not read it: put the comment after `run: |`.
 
 ## gitleaks.yaml
 
@@ -77,7 +91,8 @@ Every Sunday it reads the `Flux Version:` line in `clusters/flux-system/gotk-com
 the version of the Flux CLI that the `fluxcd/flux2/action` step installs. If they differ, it
 regenerates the file with `flux install --export` and opens a pull request whose body links the
 release notes. It opens the pull request with the repo secret `FLUX_UPDATE_TOKEN`, a fine-grained
-PAT for this repo with Contents and Pull requests write. If the secret is absent, the run fails:
+PAT for this repo with Contents and Pull requests write. The job runs a Flux CLI that no digest
+pins, so its `GITHUB_TOKEN` can only read. If the secret is absent, the run fails:
 
 | Why not `GITHUB_TOKEN` | Effect |
 |---|---|
