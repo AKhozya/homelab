@@ -6,11 +6,7 @@
 # polls of 0.1 s without it (120 s on an idle machine, longer under load), it creates sync-failed
 # and exits 1.
 set -uo pipefail
-{
-  printf 'systemctl'
-  printf ' %s' "$@"
-  printf '\n'
-} >>"$STUB_LOG"
+printf 'systemctl %s\n' "$*" >>"$STUB_LOG"
 
 case "$*" in
 "show -p ActiveState --value node-maintenance-phase1") state=${STUB_PHASE1:-inactive} ;;

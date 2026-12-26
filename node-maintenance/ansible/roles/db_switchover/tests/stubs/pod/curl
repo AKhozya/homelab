@@ -6,11 +6,7 @@
 # only the -w text and exits 22, as real curl does with --fail. Otherwise it prints $STUB_POD_OUT,
 # then the -w text, and exits 0.
 set -uo pipefail
-{
-  printf 'pod-curl'
-  printf ' %s' "$@"
-  printf '\n'
-} >>"$STUB_K/pod-argv"
+printf 'pod-curl %s\n' "$*" >>"$STUB_K/pod-argv"
 pw=$STUB_ORC_PW
 if (($# != 7)) || [[ $1 != -s || $2 != --fail || $3 != -w || $4 != '\n%{http_code}' || $5 != -u ||
   $6 != "orchestrator:$pw" || $7 != http://127.0.0.1:3000/api/* ]]; then

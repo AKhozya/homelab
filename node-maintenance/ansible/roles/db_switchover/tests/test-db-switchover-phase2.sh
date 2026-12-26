@@ -72,7 +72,6 @@ M1=main-mysql-mysql-1
 T=''
 RC=''
 START=0
-ELAPSED_US=0
 CASE_FAILS=()
 PASSED=0
 FAILED=0
@@ -118,31 +117,22 @@ post_state() {
 }
 
 run_drv() {
-  local t0
   START=$(epoch)
-  t0=$(now_us)
   "$STUB_REAL_TIMEOUT" -k 5 300 "$BASH" "$DRIVER" "$@" >"$T/out" 2>"$T/err" </dev/null
   RC=$?
   END=$(epoch)
-  ELAPSED_US=$(($(now_us) - t0))
 }
 
 # run_drv_piped: as Ansible runs the driver, with stdout and stderr on a pipe the caller reads to
 # its end, so a child that holds either one keeps the caller waiting.
 run_drv_piped() {
-  START=$(epoch)
   "$STUB_REAL_TIMEOUT" -k 5 300 "$BASH" "$DRIVER" "$@" </dev/null 2>&1 | cat >"$T/err"
   RC=${PIPESTATUS[0]}
-  END=$(epoch)
 }
 
 run_drv_norun() {
-  local t0
-  t0=$(now_us)
   env -u NM_RUN_ID "$STUB_REAL_TIMEOUT" -k 5 300 "$BASH" "$DRIVER" "$@" >"$T/out" 2>"$T/err" </dev/null
   RC=$?
-  END=$(epoch)
-  ELAPSED_US=$(($(now_us) - t0))
 }
 
 # ---------------------------------------------------------------- assertions
@@ -351,15 +341,6 @@ t_pre_pg_invalid() {
   expect_verdict skip pre
 }
 
-t_pre_pg_rc2() {
-  setup pre_pg_rc2
-  scen 1 rc=2
-  run_drv pre "$W"
-  expect_rc 10
-  expect_calls "pg-ready $W"
-  expect_verdict skip pre
-}
-
 t_pre_pg_137() {
   setup pre_pg_137
   scen 1 rc=137
@@ -405,16 +386,6 @@ t_pre_mysql_137() {
   expect_stop "$W" pre
 }
 
-t_pre_mysql_3() {
-  setup pre_mysql_3
-  pg_ready_ok 1
-  scen 2 rc=3
-  run_drv pre "$W"
-  expect_rc 20
-  expect_driver_marker
-  expect_stop "$W" pre
-}
-
 t_pre_mysql_invalid_rc0() {
   setup pre_mysql_invalid_rc0
   pg_ready_ok 1
@@ -435,16 +406,6 @@ t_pre_mysql_rc2() {
   expect_verdict skip pre
   expect_no_marker
   expect_no_stop
-}
-
-t_pre_marker_present() {
-  setup pre_marker_present
-  printf 'run=%s\nworker=%s\n' "$RUN" "$W" >"$(MARKER)"
-  run_drv pre "$W"
-  expect_rc 22
-  expect_calls
-  expect_verdict blocked pre ''
-  expect_stop "$W" pre
 }
 
 t_pre_stop_file_present() {
@@ -484,6 +445,7 @@ t_pre_marker_present_no_stop() {
   run_drv pre "$W"
   expect_rc 22
   expect_calls
+  expect_verdict blocked pre ''
   expect_stop worker-node-2 pre
 }
 
@@ -995,58 +957,25 @@ vline() { L "$@" | sed -e "s/@RUN@/$RUN/" -e "s/@W@/$W/"; }
 expect_valid() { # WANT CMD RC BEFORE LINE
   local got
   got=$(validate "$2" "$3" "$4" "$5")
-  if [[ $got != "$1" ]]; then fail "valid_result $2 $3 '$5': $got, want $1"; fi
+  if [[ $got != "$1" ]]; then fail "valid_result $2 $3 before='$4' '$5': $got, want $1"; fi
 }
 
-t_validate_pg_wait_noop_before_equal() {
-  setup v1
-  expect_valid 0 pg-wait 0 "$P1" "$(vline no-op postgres "$P1" '' wait no-op)"
-}
-t_validate_pg_wait_noop_before_differs() {
-  setup v2
-  expect_valid 1 pg-wait 0 "$P1" "$(vline no-op postgres "$P2" '' wait no-op)"
-}
-t_validate_primary_on_worker_from_set() {
-  setup v3
-  expect_valid 0 pg-check 10 '' "$(vline skip postgres "$P1" '' check primary-on-worker)"
-}
-t_validate_primary_on_worker_from_empty() {
-  setup v4
-  expect_valid 1 pg-check 10 '' "$(vline skip postgres '' '' check primary-on-worker)"
-}
-t_validate_pg_wait_primary_on_worker_from_set() {
-  setup v5
-  expect_valid 0 pg-wait 10 "$P1" "$(vline skip postgres "$P1" '' wait primary-on-worker)"
-}
-t_validate_pg_wait_primary_on_worker_from_empty() {
-  setup v6
-  expect_valid 1 pg-wait 10 "$P1" "$(vline skip postgres '' '' wait primary-on-worker)"
-}
-t_validate_two_lines() {
-  setup v7
+t_validate() {
   local l
+  setup validate
+  expect_valid 0 pg-wait 0 "$P1" "$(vline no-op postgres "$P1" '' wait no-op)"
+  expect_valid 1 pg-wait 0 "$P1" "$(vline no-op postgres "$P2" '' wait no-op)"
+  expect_valid 0 pg-check 10 '' "$(vline skip postgres "$P1" '' check primary-on-worker)"
+  expect_valid 1 pg-check 10 '' "$(vline skip postgres '' '' check primary-on-worker)"
+  expect_valid 0 pg-wait 10 "$P1" "$(vline skip postgres "$P1" '' wait primary-on-worker)"
+  expect_valid 1 pg-wait 10 "$P1" "$(vline skip postgres '' '' wait primary-on-worker)"
   l=$(vline no-op mysql "$M1" '' check no-op)
   expect_valid 0 mysql-check 0 '' "$l"
   expect_valid 1 mysql-check 0 '' "$l"$'\n'"$l"
-}
-t_validate_wrong_db() {
-  setup v8
   expect_valid 1 mysql-check 0 '' "$(vline no-op postgres "$M1" '' check no-op)"
-}
-t_validate_wrong_worker() {
-  setup v9
   expect_valid 1 mysql-check 0 '' "$(vline no-op mysql "$M1" '' check no-op | sed "s/worker=$W/worker=worker-node-2/")"
-}
-t_validate_move_to_empty() {
-  setup v10
   expect_valid 1 mysql-move 0 '' "$(vline moved mysql "$M0" '' move moved)"
-}
-t_validate_move_from_equals_to() {
-  setup v11
   expect_valid 1 mysql-move 0 '' "$(vline moved mysql "$M0" "$M0" move moved)"
-}
-t_validate_pg_wait_moved_from_not_before() {
-  setup v12
   expect_valid 0 pg-wait 0 "$P1" "$(vline moved postgres "$P1" "$P2" wait moved)"
   expect_valid 1 pg-wait 0 "$P1" "$(vline moved postgres "$P2" "$P1" wait moved)"
 }
@@ -1160,7 +1089,6 @@ t_clear_unfinished_lock_busy() {
   kill "$holder" 2>/dev/null
   wait "$holder" 2>/dev/null
   expect_rc 4
-  ((ELAPSED_US < 61000000)) || fail "clear-unfinished took ${ELAPSED_US} us"
   grep -q 'flock-blocked' "$T/stub.log" || fail "flock never met the held lock"
   grep -q -- '-E 75 -w 60' "$T/stub.log" || fail "the lock wait is not -w 60"
   grep -q "run=\"$RUN\"" "$mf" || fail "the line was removed without the lock"

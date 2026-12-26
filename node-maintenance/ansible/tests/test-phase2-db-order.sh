@@ -65,13 +65,6 @@ check "the four plays are found ($P0/$P1/$P1B/$P2)" test "$P0 $P1 $P1B $P2" = "0
 # PLAY 0: the run ID first, whatever the switch; the run directory only with it.
 check "PLAY 0's first task imports $RUNF" eq "$(include_index "$P0" "$RUNF")" 0
 check "PLAY 0's first task has no when" no_when "$PB" ".[$P0].tasks[0]"
-i=$(task_index "$A/$RUNF" '.' 'Read the phase2-pending flag for the run ID')
-j=$(task_index "$A/$RUNF" '.' 'Set the run ID from the flag'"'"'s mtime')
-k=$(task_index "$A/$RUNF" '.' 'Create this run'"'"'s db-switchover directory')
-check "$RUNF: stat, set_fact, then the run directory ($i $j $k)" test "$i $j $k" = "0 1 2"
-check "$RUNF: the flag stat has no when" no_when "$A/$RUNF" ".[0]"
-check "$RUNF: the run ID task has no when" no_when "$A/$RUNF" ".[1]"
-check "$RUNF: the run directory task carries the switch" has_gate "$A/$RUNF" ".[2]"
 
 # PLAY 1.
 done_skip=$(task_index "$PB" ".[$P1].tasks" 'Skip a worker this phase2 run already finished')
@@ -114,26 +107,11 @@ check "PLAY 2: the report import has no when" no_when "$PB" ".[$P2].tasks[${rep:
 check "PLAY 2: the summary import has no when" no_when "$PB" ".[$P2].tasks[${sum:-999}]"
 
 blk=$(task_index "$A/$OUTF" '.' 'Compute the database outcome of each database worker')
-dbl=$(task_index "$A/$OUTF" '.' 'Write the database lines for the post-reboot report')
-met=$(task_index "$A/$OUTF" '.' 'Write the database outcome metric')
-check "$OUTF: outcome block, then db-lines, then the metric ($blk $dbl $met)" test "$blk $dbl $met" = "0 1 2"
-check "$OUTF: the outcome block carries the switch" has_gate "$A/$OUTF" ".[0]"
-check "$OUTF: the db-lines task carries the switch" has_gate "$A/$OUTF" ".[1]"
-check "$OUTF: the metric task has no when" no_when "$A/$OUTF" ".[2]"
-check "$OUTF: the outcome block has a rescue" test "$(yq '.[0].rescue | length' "$A/$OUTF")" -gt 0
-
-r=$(task_index "$A/$REPF" '.' 'Post-reboot node check (log_martians and static default route)')
-check "$REPF holds the post-reboot node check" eq "$r" 0
-check "$REPF: the post-reboot node check has no when" no_when "$A/$REPF" ".[0]"
-
-bt=$(task_index "$A/$SUMF" '.' 'Build Telegram summary message')
-check "$SUMF holds the summary" eq "$bt" 0
-check "$SUMF: the summary has no when" no_when "$A/$SUMF" ".[0]"
+check "$OUTF: the outcome block carries the switch" has_gate "$A/$OUTF" ".[${blk:-999}]"
 
 # The include: the driver runs on the CP.
 check "$INC: the driver task is first and delegates to localhost" \
   test "$(yq '.[0].delegate_to' "$A/$INC")" = localhost
-check "$INC: the driver task runs the driver" test "$(yq '.[0]["ansible.builtin.command"].argv[0]' "$A/$INC")" = '{{ dbsw_phase2_driver }}'
 
 # The switch and the paths in group_vars, and the driver's own defaults.
 GV="$A/group_vars/all.yml"

@@ -153,7 +153,6 @@
           {{ {'outcomes': dbsw_outcomes | default(None),
               'skipped': phase2_skipped_hosts | default([]),
               'stop': dbsw_stop | default(None),
-              'moves': dbsw_moves | default(None),
               'post_reboot': post_reboot_check.stdout | default(None),
               'summary': tg_summary} | to_json }}
         dest: "{{ out_dir }}/facts.json"

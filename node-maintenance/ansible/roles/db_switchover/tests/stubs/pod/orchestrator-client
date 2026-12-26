@@ -7,11 +7,7 @@
 # argv to $STUB_K/pod-argv and prints $STUB_POD_OUT. An accepted takeover sets the stub stage to
 # "taken" (stubs/kubectl).
 set -uo pipefail
-{
-  printf 'pod-orchestrator-client'
-  printf ' %s' "$@"
-  printf '\n'
-} >>"$STUB_K/pod-argv"
+printf 'pod-orchestrator-client %s\n' "$*" >>"$STUB_K/pod-argv"
 pw=$STUB_ORC_PW
 if [[ ${ORCHESTRATOR_AUTH_USER:-} != orchestrator || ${ORCHESTRATOR_AUTH_PASSWORD:-} != "$pw" ]]; then
   echo "orchestrator-client: 401 Unauthorized" >&2

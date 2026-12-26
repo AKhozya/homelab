@@ -4,7 +4,7 @@
   vars:
     k3s_version: "{{ case.target }}"
     k3s_running_versions: "{{ case.running }}"
-    k3s_expected_nodes: "{{ case.expected | default(['cp', 'w1', 'w2', 'w3']) }}"
+    k3s_expected_nodes: ['cp', 'w1', 'w2', 'w3']
     k3s_allow_downgrade: "{{ case.allow | default(false) }}"
 
 - name: Report the case

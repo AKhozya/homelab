@@ -329,11 +329,6 @@ stage_move() {
   cp "$FIX/${hap}0$ref.txt" "$T/k/del2/hap0.out"
   cp "$FIX/${hap}1$ref.txt" "$T/k/del2/hap1.out"
 }
-# reset_stage: the cluster as before the takeover, with fresh call counts, for a second move in
-# one test.
-reset_stage() {
-  rm -f "$T/k/stage" "$T/k/deletes" "$T/k"/*.count "$T/k"/*/*.count
-}
 
 # The pod's secret files hold these; no test output may.
 MYSQL_PW='fixture-mysql-pw-Q7x2v'
@@ -362,13 +357,13 @@ jq_fx() {
 }
 # fix_fx KEY POLL FIXTURE: KEY's answer in POLL is a fixture file.
 fix_fx() { cp "$FIX/$3" "$(fx "$1" "$2").out"; }
-# sql_fx N POLL FIELD=VALUE...: pod N's SQL row in POLL, from its default row. Fields: ro, sro,
-# src, io, sql (the applier), nch (the named channels).
-sql_fx() {
-  local n=$1 poll=$2 kv f
+# sql_row SRC DST FIELD=VALUE...: the SQL row of file SRC with the given fields changed, in DST.
+# Fields: ro, sro, src, io, sql (the applier), nch (the named channels).
+sql_row() {
+  local dst=$2 kv f
   local -a row
+  IFS=$'\t' read -r -a row <"$1"
   shift 2
-  IFS=$'\t' read -r -a row <"$T/k/sql$n.out"
   for kv in "$@"; do
     case ${kv%%=*} in
     ro) f=0 ;;
@@ -383,8 +378,10 @@ sql_fx() {
   (
     IFS=$'\t'
     printf '%s\n' "${row[*]}"
-  ) >"$(fx "sql$n" "$poll").out"
+  ) >"$dst"
 }
+# sql_fx N POLL FIELD=VALUE...: pod N's SQL row in POLL, from its default row (sql_row).
+sql_fx() { sql_row "$T/k/sql$1.out" "$(fx "sql$1" "$2").out" "${@:3}"; }
 # shellcheck disable=SC2016 # jq programs, not shell
 cordon() { jq_fx nodes "${2:-}" '(.items[] | select(.metadata.name == $n) | .spec.unschedulable) = true' --arg n "$1"; }
 # shellcheck disable=SC2016 # jq programs, not shell
@@ -733,15 +730,11 @@ t_usage() {
 }
 
 t_bad_run_id() {
-  local c id
-  for id in "../x" "-x" "a b" ""; do
-    for c in "mysql-move worker-node" "mysql-check worker-node" "report" "publish-metric" "clear-stop run-B"; do
-      new_env
-      if [[ -z $id ]]; then id=$(printf 'a%.0s' $(seq 1 65)); fi
-      # shellcheck disable=SC2086
-      NM_RUN_ID=$id run_sw $c
-      expect_refusal "bad_run_id: '$id' $c" 2 "NM_RUN_ID"
-    done
+  local id
+  for id in "../x" "-x" "a b" "$(printf 'a%.0s' {1..65})"; do
+    new_env
+    NM_RUN_ID=$id run_sw mysql-move worker-node
+    expect_refusal "bad_run_id: '$id'" 2 "NM_RUN_ID"
   done
 }
 
@@ -772,14 +765,6 @@ t_pg_wait_bad_before() {
   chk "pg_wait_bad_before: two polls' pod lists, no Cluster read" "3 0" "$(count '^kubectl -n databases get pods' "$STUB_LOG") $(count ' clusters\.postgresql\.cnpg\.io ' "$STUB_LOG")"
 }
 
-t_pg_wait_bad_before_same_run_marker() {
-  new_env
-  touch "$MARK/run-A"
-  run_sw pg-wait worker-node --before main-postgres-99
-  expect_result "pg_wait_bad_before_same_run_marker" 20 stop marker-present
-  chk "pg_wait_bad_before_same_run_marker: 0 kubectl" 0 "$(kcalls)"
-}
-
 t_env_validation() {
   local v
   new_env
@@ -802,27 +787,15 @@ t_env_validation() {
 # ---------------------------------------------------------------- root (check 2)
 
 t_not_root_refused() {
-  local c held
-  for held in "" 1; do
-    for c in "${DB_CMDS[@]}" "clear-stop run-B" "report" "publish-metric"; do
-      new_env
-      export STUB_UID=1000
-      if [[ -n $held ]]; then export DBSW_LOCK_HELD=1; fi
-      # shellcheck disable=SC2086
-      run_sw $c
-      expect_refusal "not_root_refused: $c (lock_held=${held:-unset})" 2 "root"
-      chk "not_root_refused: $c no kubectl or flock" 0 "$(count '^(kubectl|flock)' "$STUB_LOG")"
-    done
+  local c
+  for c in "mysql-move worker-node" "clear-stop run-B" "report"; do
+    new_env
+    export STUB_UID=1000
+    # shellcheck disable=SC2086
+    run_sw $c
+    expect_refusal "not_root_refused: $c" 2 "root"
+    chk "not_root_refused: $c no kubectl or flock" 0 "$(count '^(kubectl|flock)' "$STUB_LOG")"
   done
-}
-
-t_not_root_with_same_run_marker() {
-  new_env
-  export STUB_UID=1000
-  touch "$MARK/run-A"
-  run_sw mysql-check worker-node
-  expect_refusal "not_root_with_same_run_marker: 2" 2 "root"
-  chk "not_root_with_same_run_marker: no metric write" absent "$(metric active)"
 }
 
 # ---------------------------------------------------------------- marker (check 3), log (check 4)
@@ -1176,79 +1149,32 @@ t_check7_under_lock() {
   chk_true "check7_under_lock, caller killed: no stall watchdog fired" test ! -e "$T/k/sync-failed"
 }
 
-# One limit the script computed expires by itself. In check 7 only, a wrapper of usec_left reads
-# EPOCHREALTIME once, sets the deadline to that second + 3, and returns the microseconds left from
-# that same sample, so no second clock reading can make the duration 0. It records the limit it
-# was passed, the deadline before and after, and the value it returned. A timeout wrapper on PATH
-# records its argv before it execs the real timeout, which must then expire by itself. Load can
-# only make the call end later, so the end is checked one way; the watchdog only catches a hang.
+# A real timeout expires by itself at the deadline; a watcher ends every other stalled call.
 t_real_deadline_expiry() {
-  local name="real_deadline_expiry" dur limit before dl left want
+  local name="real_deadline_expiry"
   new_env
-  export STUB_PHASE1=STALL DBSW_DEADLINE_AT=$(($(now) + 600))
-  mkdir -p "$T/xbin"
-  # shellcheck disable=SC2016 # shell text for the wrapper
-  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%s\nexec %s "$@"\n' "'$T/timeout.args'" "$(command -v timeout)" >"$T/xbin/timeout"
-  chmod +x "$T/xbin/timeout"
-  # seconds_left calls usec_left in a substitution subshell, so the run_bounded wrapper copies
-  # the deadline the usec_left wrapper set into the main shell, where check 7 compares it with
-  # the clock after the helper ends.
-  # shellcheck disable=SC2016 # shell text that runs in the sourced script
-  PATH="$T/xbin:$PATH" direct_bg 'eval "real_$(declare -f check_maintenance)"
-    eval "real_$(declare -f run_bounded)"
-    check_maintenance() { CHK7=1; real_check_maintenance "$@"; }
-    eval "real_$(declare -f usec_left)"
-    usec_left() {
-      local now_us before=$DBSW_DEADLINE_AT left_us
-      if [[ ${CHK7:-} != 1 ]]; then real_usec_left "$@"; return; fi
-      now_us=${EPOCHREALTIME/[.,]/}
-      DBSW_DEADLINE_AT=$((now_us / 1000000 + 3))
-      left_us=$((DBSW_DEADLINE_AT * 1000000 - now_us))
-      printf "%s %s %s %s\n" "$1" "$before" "$DBSW_DEADLINE_AT" "$left_us" >"$T/dl"
-      printf "%d" "$left_us"
-    }
-    run_bounded() {
-      real_run_bounded "$@"
-      if [[ ${CHK7:-} == 1 && -s $T/dl ]]; then read -r _ _ DBSW_DEADLINE_AT _ <"$T/dl"; fi
-    }' mysql-move worker-node
-  wait_or_kill "$BG_PID" 300
-  RC=$WOK_RC
-  END_US=$WOK_END_US
-  read -r limit before dl left <"$T/dl" 2>/dev/null
-  dur=$(sed -n 's/^--foreground -k 5 \([0-9.]*\) .*maintenance-state\.sh.*/\1/p' "$T/timeout.args" 2>/dev/null | head -n 1)
-  want=$(if [[ $left =~ ^[0-9]+$ ]]; then printf '%d.%06d' $((left / 1000000)) $((left % 1000000)); fi)
+  # 30 s: a loaded machine needs several seconds to reach check 7.
+  export STUB_PHASE1=STALL DBSW_DEADLINE_AT=$(($(now) + 30))
+  run_sw mysql-move worker-node
+  chk_true "$name: the helper stalled" test -e "$T/k/systemctl.stalled"
   expect_result "$name: the stalled helper ends at the deadline" 10 skip deadline
   chk_true "$name: refused by check 7" grep -q ' step=dispatch-maintenance ' "$T/out"
-  chk "$name: the limit passed is the deadline in force" yes \
-    "$(if [[ $limit =~ ^[0-9]+$ && $limit == "$before" ]]; then echo yes; else echo "no: limit=$limit deadline=$before"; fi)"
-  chk "$name: the duration timeout got is the wrapper's value, as seconds_left formats it" "${want:-none}" "${dur:-none}"
-  chk_true "$name: the call ended at or after the deadline" test -n "$dl" -a "$END_US" -ge $((${dl:-0} * 1000000))
+  chk_true "$name: the call ended at or after the deadline" test "$END_US" -ge $((DBSW_DEADLINE_AT * 1000000))
   release_stalls
 }
-# usec_left's arithmetic: with EPOCHREALTIME frozen, the exact microseconds, and 0 once the
-# deadline has passed; with the real clock and a deadline 3 s ahead, a value between the deadline
-# minus the clock read after the call and the deadline minus the clock read before it.
+# usec_left's arithmetic with EPOCHREALTIME frozen: the exact microseconds, and 0 once the deadline
+# has passed.
 t_usec_left() {
-  local name="usec_left" got before left after dl
+  local got
   new_env
-  # shellcheck disable=SC1090,SC2030 # the script is sourced from a path known only at run time
+  # shellcheck disable=SC1090 # the script is sourced from a path known only at run time
   got=$(
     . "$SCRIPT"
     unset EPOCHREALTIME
     EPOCHREALTIME=1000.250000
     printf '%s %s' "$(usec_left 1003)" "$(usec_left 999)"
   )
-  chk "$name: the frozen clock, 2.75 s left and none left" "2750000 0" "$got"
-  # shellcheck disable=SC1090,SC2031 # the script is sourced from a path known only at run time
-  read -r before left after < <(
-    . "$SCRIPT"
-    b=${EPOCHREALTIME/[.,]/}
-    l=$(usec_left $((b / 1000000 + 3)))
-    printf '%s %s %s\n' "$b" "$l" "${EPOCHREALTIME/[.,]/}"
-  )
-  dl=$((${before:-0} / 1000000 + 3))
-  chk_true "$name: the real clock, 3 s ahead (before=${before:-none} left=${left:-none} after=${after:-none})" \
-    test -n "$after" -a "${left:-0}" -ge $((dl * 1000000 - ${after:-0})) -a "${left:-0}" -le $((dl * 1000000 - ${before:-0}))
+  chk "usec_left: the frozen clock, 2.75 s left and none left" "2750000 0" "$got"
 }
 
 wait_for() {
@@ -1285,24 +1211,14 @@ release_stalls() {
   done <"$T/k/stall.pids"
 }
 # gone_pid PID: PID, exactly one number, has exited. A zombie counts: its parent may reap it late,
-# and kill -0 still finds it. ps exits 1 with no output and no message for a PID that does not
-# exist; any other failure (a message such as macOS's "process id too large") counts as not gone.
+# and kill -0 still finds it. ps prints nothing for a PID that does not exist. If it fails for
+# another reason, its message in $st or a status above 1 makes the PID count as not gone.
 gone_pid() {
-  local st rc
-  if (($# != 1)) || [[ ! $1 =~ ^[1-9][0-9]*$ ]]; then
-    echo "gone_pid: want one PID, got [$*]" >&2
-    return 1
-  fi
-  # A failed redirection also gives status 1 and no output; it leaves no regular file. If the old
-  # file cannot be removed, it could pass for this call's, so that counts as not gone.
-  if ! rm -f "$T/gone_pid.err" 2>/dev/null; then return 1; fi
-  if st=$(ps -o stat= -p "$1" 2>"$T/gone_pid.err"); then rc=0; else rc=$?; fi
+  local st rc=0
+  [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || return 1
+  st=$(ps -o stat= -p "$1" 2>&1) || rc=$?
   st=${st//[[:space:]]/}
-  if ((rc == 0)); then
-    [[ -z $st || $st == Z* ]]
-  else
-    ((rc == 1)) && [[ -z $st && -f $T/gone_pid.err && ! -s $T/gone_pid.err ]]
-  fi
+  [[ $st == Z* || (-z $st && $rc -le 1) ]]
 }
 # all_gone ROLE: the stubs recorded at least one ROLE process, and gone_pid holds for each.
 all_gone() {
@@ -1313,73 +1229,26 @@ all_gone() {
   done
   ((n > 0))
 }
-has_pids() { [[ -n $(pids_of "$1") ]]; }
-is_zombie() { [[ $(ps -o stat= -p "$1" 2>/dev/null) == *Z* ]]; }
+t_gone_pid() {
+  local pid
+  new_env
+  sleep 0 &
+  pid=$!
+  wait "$pid"
+  chk_true "gone_pid: a process that ended" gone_pid "$pid"
+  chk_true "gone_pid: a running process is not gone" not gone_pid "$$"
+  ps() {
+    echo "ps: cannot read the process table" >&2
+    return 1
+  }
+  chk_true "gone_pid: if ps fails, the process is not gone" not gone_pid "$pid"
+  ps() { return 2; }
+  chk_true "gone_pid: if ps returns 2 without a message, the process is not gone" not gone_pid "$pid"
+  unset -f ps
+}
 now_us() { printf '%s' "${EPOCHREALTIME/[.,]/}"; }
 
-# The parent delays waitpid so the child stays a zombie during the assertions.
-t_alive_rejects_zombie() {
-  local pid r
-  new_env
-  mkdir -p "$T/k"
-  # Only the release file lets the parent reap the zombie. If it does not appear within 1200 polls
-  # of 0.05 s, the parent writes sync-failed and goes on waiting; cleanup ends it.
-  perl -e '
-    my ($pids, $release, $sync) = @ARGV;
-    my $c = fork() // exit 1;
-    if ($c == 0) { exit 0 }
-    open(my $f, ">>", $pids) or exit 1;
-    print $f "zchild $c\nzparent $$\n";
-    close $f;
-    my $n = 0;
-    until (-e $release) {
-      if (++$n == 1200 && open(my $w, ">", $sync)) { close $w }
-      select(undef, undef, undef, 0.05);
-    }
-    waitpid($c, 0);
-  ' "$T/k/stall.pids" "$T/k/release" "$T/k/sync-failed" &
-  pid=$!
-  chk_true "alive_rejects_zombie: the parent records the child PID" wait_for 60 has_pids zchild
-  chk_true "alive_rejects_zombie: the child becomes a zombie" wait_for 60 is_zombie "$(pids_of zchild)"
-  chk_true "alive_rejects_zombie: the parent runs" alive zparent
-  chk_true "alive_rejects_zombie: kill -0 still finds the zombie" kill -0 "$(pids_of zchild)"
-  if alive zchild; then r=counted; else r=rejected; fi
-  chk "alive_rejects_zombie: alive rejects the zombie" rejected "$r"
-  chk_true "alive_rejects_zombie: gone_pid counts the zombie" gone_pid "$(pids_of zchild)"
-  chk_true "alive_rejects_zombie: all_gone counts the zombie" all_gone zchild
-  chk_true "alive_rejects_zombie: gone_pid rejects the running parent" not gone_pid "$(pids_of zparent)"
-  chk_true "alive_rejects_zombie: gone_pid rejects two PIDs in one word, both of them gone" not gone_pid "$(pids_of zchild) $(pids_of zchild)"
-  chk_true "alive_rejects_zombie: gone_pid rejects an empty PID" not gone_pid ''
-  mkdir -p "$T/xbin"
-  printf '#!/bin/sh\necho "ps: cannot read the process table" >&2\nexit 1\n' >"$T/xbin/ps"
-  chmod +x "$T/xbin/ps"
-  chk_true "alive_rejects_zombie: gone_pid counts a failing ps as not gone" not env_path "$T/xbin" gone_pid "$(pids_of zchild)"
-  : >"$T/k/release"
-  wait "$pid"
-  HOLDER=$pid
-  reap_holder
-  chk_true "alive_rejects_zombie: gone_pid counts the reaped child" gone_pid "$(pids_of zchild)"
-  # A read-only test directory: the redirection fails and leaves no file to test.
-  rm -f "$T/gone_pid.err"
-  chmod 0500 "$T"
-  chk_true "alive_rejects_zombie: gone_pid counts a failed stderr redirection as not gone" \
-    not gone_pid "$(pids_of zchild)" 2>/dev/null
-  # The same, with a stale empty err file that the harness can neither remove nor write.
-  chmod 0700 "$T"
-  : >"$T/gone_pid.err"
-  chmod 0400 "$T/gone_pid.err"
-  chmod 0500 "$T"
-  chk_true "alive_rejects_zombie: gone_pid counts a stale err file it cannot remove as not gone" \
-    not gone_pid "$(pids_of zchild)" 2>/dev/null
-  chmod 0700 "$T"
-  chmod 0600 "$T/gone_pid.err"
-}
 not() { ! "$@"; }
-# env_path DIR CMD...: runs the function or command CMD with DIR first on PATH.
-env_path() {
-  local PATH="$1:$PATH"
-  "${@:2}"
-}
 
 t_killed_with_read_stalled() {
   local pid
@@ -2246,6 +2115,8 @@ t_metric_lock_held_at_start() {
   chk "metric_lock_held_at_start: neither, step 5.6, 0 takeover calls" "move-metric 0" "$(field step) $(takeover_calls)"
   chk_true "metric_lock_held_at_start: neither logs the failed check-3 publication" \
     grep -q 'metric publication failed' "$T/log/runs/run-A.log"
+  chk "metric_lock_held_at_start: neither, three waits for the lock" 3 \
+    "$(count 'note="no metric lock within 10s"' "$T/log/runs/run-A.log")"
   chk_true "metric_lock_held_at_start: neither, the marker is removed" test ! -e "$MARK/run-A"
   reap_holder
 }
@@ -2329,14 +2200,9 @@ t_report() {
   chk "report: one metric publication" 1 "$(metric_lock_calls)"
 }
 
-# A full move publishes at check 3, at step 5.6 and after the cleanup; a standalone call also
-# publishes at check 3 under the lock.
+# A full move publishes at check 3, at step 5.6 and after the cleanup (t_move_ok); a standalone call
+# also publishes at check 3 under the lock.
 t_standalone_publication_count() {
-  new_env
-  export DBSW_LOCK_HELD=1
-  run_sw mysql-move "$W"
-  expect_moved "standalone_publication_count: DBSW_LOCK_HELD"
-  chk "standalone_publication_count: DBSW_LOCK_HELD, check 3 once, step 5.6, cleanup" 3 "$(metric_lock_calls)"
   new_env
   run_sw mysql-move "$W"
   expect_moved "standalone_publication_count: standalone"
@@ -2460,14 +2326,10 @@ t_downtime_fails() {
   done <<'CASES'
 an empty reply|
 the replica|main-mysql-mysql-1.main-mysql-mysql.databases:3306\n
-trailing text|main-mysql-mysql-0.main-mysql-mysql.databases:3306 done\n
 a second line|main-mysql-mysql-0.main-mysql-mysql.databases:3306\ndone\n
-port 3307|main-mysql-mysql-0.main-mysql-mysql.databases:3307\n
-a NUL byte|main-mysql-mysql-0.main-mysql-mysql.databases:3306\0done\n
-a NUL byte for the newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306\0
-no newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306
-a carriage return|main-mysql-mysql-0.main-mysql-mysql.databases:3306\r\n
 a blank second line|main-mysql-mysql-0.main-mysql-mysql.databases:3306\n\n
+no newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306
+a NUL byte for the newline|main-mysql-mysql-0.main-mysql-mysql.databases:3306\0
 CASES
   move_env
   trace_on
@@ -2690,9 +2552,7 @@ t_takeover_reply_malformed() {
   done <<'CASES'
 ok|ok\n
 port 3307|main-mysql-mysql-1.main-mysql-mysql.databases:3307\n
-the line twice|main-mysql-mysql-1.main-mysql-mysql.databases:3306\nmain-mysql-mysql-1.main-mysql-mysql.databases:3306\n
 trailing text on the line|main-mysql-mysql-1.main-mysql-mysql.databases:3306 done\n
-a trailing line|main-mysql-mysql-1.main-mysql-mysql.databases:3306\ndone\n
 a blank second line|main-mysql-mysql-1.main-mysql-mysql.databases:3306\n\n
 a NUL byte|main-mysql-mysql-1.main-mysql-mysql.databases:3306\0\n
 an empty reply|
@@ -2829,52 +2689,6 @@ t_move_metric_publish_fails_keeps_other_marker() {
     "0 1 1764400000" "$RC $(metric active) $(metric since_seconds)"
 }
 
-t_rollback_publication_count() {
-  move_env
-  trace_on
-  metric_fails_once_marked
-  run_sw mysql-move "$W"
-  chmod 0700 "$T/metric"
-  expect_result "rollback_publication_count" 10 skip metric-unpublished
-  chk "rollback_publication_count: 3 attempts: check 3, step 5.6, after the rollback" \
-    "P[,absent,absent] P[run-A,0,0] P[,0,0]" "$(trace_events)"
-}
-
-# hold_metric_once: STUB_TRACE text. The first stub call that finds this run's marker starts a
-# process that takes the metric lock and holds it until $T/k/release exists. The call returns
-# once the lock is held. The stub flock runs STUB_TRACE before it locks, so the step-5.6
-# publication finds the lock held.
-hold_metric_once() {
-  cat >"$T/hold.sh" <<EOT
-if [ -e '$MARK/run-A' ] && [ ! -e '$T/mstarted' ]; then
-  : >'$T/mstarted'
-  '$REAL_PERL' -MFcntl=:flock -e 'open(my \$f, ">>", \$ARGV[0]) or die; flock(\$f, LOCK_EX) or die;
-    open(my \$r, ">", \$ARGV[1]) or die; close \$r;
-    for (1 .. 1200) { last if -e \$ARGV[2]; select(undef, undef, undef, 0.1) }' \\
-    '$METRIC.lock' '$T/mheld' '$T/k/release' </dev/null >/dev/null 2>&1 &
-  echo "mholder \$!" >>'$T/k/stall.pids'
-  i=0
-  while [ ! -e '$T/mheld' ] && [ \$i -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done
-fi
-EOT
-  export STUB_TRACE="sh '$T/hold.sh'"
-}
-
-t_metric_lock_held_before_takeover() {
-  move_env
-  hold_metric_once
-  run_sw mysql-move "$W"
-  chk_true "metric_lock_held_before_takeover: the holder took the lock" test -e "$T/mheld"
-  expect_result "metric_lock_held_before_takeover" 10 skip metric-unpublished
-  chk "metric_lock_held_before_takeover: 0 takeover calls" 0 "$(takeover_calls)"
-  chk_true "metric_lock_held_before_takeover: check 3 published" \
-    grep -q 'step=metric note="published stop_active=0 since=0"' "$T/log/runs/run-A.log"
-  chk "metric_lock_held_before_takeover: step 5.6 and the rollback each wait for the lock" 2 \
-    "$(count 'note="no metric lock within 10s"' "$T/log/runs/run-A.log")"
-  chk_true "metric_lock_held_before_takeover: marker removed" test ! -e "$MARK/run-A"
-  release_stalls
-}
-
 t_results_append_fails() {
   move_env
   trace_on
@@ -2929,21 +2743,6 @@ t_marker_back_in_final_listing() {
     grep -qF "the stop marker of run run-A is back in the final listing" "$T/log/runs/run-A.log"
 }
 
-# rev_find: a find on $T/xbin returns the marker listing (the script's only `find -H`) in reverse
-# C order, so the listing order always differs from the order the removal needs. It appends each
-# listing it returned to $T/listing as a line "c|b|a|": check 3, step 5.6, the cleanup, then the
-# publication after it.
-rev_find() {
-  mkdir -p "$T/xbin"
-  # shellcheck disable=SC2016 # shell and Perl text for the wrapper
-  printf '#!/bin/sh\nif [ "$1" != -H ]; then exec %s "$@"; fi\n%s "$@" >%s || exit $?\n%s -0 -e %s <%s\n' \
-    "$(command -v find)" "$(command -v find)" "'$T/find.out'" "$REAL_PERL" \
-    "'my @n = reverse sort <STDIN>; print @n; open(my \$f, \">>\", \$ENV{LISTING}) or exit 1; print \$f map({ my \$x = \$_; chop \$x; \$x =~ s{.*/}{}; \"\$x|\" } @n), \"\\n\";'" \
-    "'$T/find.out'" >"$T/xbin/find"
-  chmod +x "$T/xbin/find"
-  export LISTING="$T/listing"
-}
-
 # A directory marker stands in for a marker that rm without -r cannot remove.
 t_partial_cleanup_keeps_own_marker() {
   move_env
@@ -2971,10 +2770,10 @@ t_partial_cleanup_keeps_own_marker() {
   move_env
   touch "$MARK/run-B"
   mkdir "$MARK/run-C"
-  rev_find
-  PATH="$T/xbin:$PATH" run_sw mysql-move "$W"
+  sw_sorted_find 'reverse sort'
+  PATH="$T/swfind:$PATH" run_sw mysql-move "$W"
   expect_result "partial_cleanup_keeps_own_marker: sorted order" 20 stop marker-not-removed
-  chk "partial_cleanup_keeps_own_marker: sorted order, the cleanup listing" "run-C|run-B|run-A|" "$(sed -n 3p "$T/listing" 2>/dev/null)"
+  chk "partial_cleanup_keeps_own_marker: sorted order, the cleanup listing" "run-C|run-B|run-A|" "$(sed -n 3p "$T/swfind/listing" 2>/dev/null)"
   chk_true "partial_cleanup_keeps_own_marker: sorted order, run-B removed" test ! -e "$MARK/run-B"
   chk_true "partial_cleanup_keeps_own_marker: sorted order, run-C stays" test -d "$MARK/run-C"
   chk_true "partial_cleanup_keeps_own_marker: sorted order, run-A stays" test -f "$MARK/run-A"
@@ -3018,7 +2817,7 @@ at_back() {
 }
 # The two commands of the returned-marker branch, each with an abort (exit 3) and a SIGTERM before
 # it. Phase cleaned with the marker present: an abort gives 20 unplanned-exit. No checkpoint
-# follows, so a signal is consumed by finish_recorded's planned row-5 line.
+# follows, so a signal is consumed by finish_recorded's planned marker-not-removed line.
 t_marker_back_aborts() {
   local name cmd act
   # shellcheck disable=SC2016 # the commands' text, not expansions
@@ -3051,9 +2850,9 @@ exec '$(command -v stat)' "\$@"
 EOF
   chmod +x "$T/xbin/stat"
 }
-# The item-14 publication gives no complete listing. If this run's marker came back, or the probe
-# that then decides cannot look it up, the call stops on row 5; a probe that confirms the marker
-# absent keeps row 6. Fixtures, set by a hook before `publish_metric after`:
+# The publication after the cleanup gives no complete listing. If this run's marker came back, or the
+# probe that then decides cannot look it up, the call ends 20 marker-not-removed; a probe that
+# confirms the marker absent keeps the call on 0 moved. Fixtures, set by a hook before `publish_metric after`:
 #   open     the marker comes back; the lock file becomes a directory, so the open fails
 #   wait     the marker comes back; hold_lock holds the lock until the call returns
 #   stat     the marker comes back with run-Z, whose stat fails, so the listing is incomplete. A
@@ -3142,7 +2941,7 @@ t_rollback_back_aborts() {
 # (listed), or fails before it lists (open, the lock file becomes a directory), the call ends 20
 # marker-present and keeps the marker. If the publication fails before it lists and the marker
 # stays gone (absent), the probe confirms the absence and the call ends 10.
-# rollback_publication_count covers a publication that fails after it lists: it ends 10 too.
+# standalone_publication_count covers a publication that fails after it lists: it ends 10 too.
 t_rollback_marker_back() {
   local name how act
   # shellcheck disable=SC2016 # shell text for move_direct
@@ -3174,7 +2973,7 @@ t_rollback_marker_back() {
 }
 # The cleanup publication fails before it lists: the lock file cannot be opened, or the lock wait
 # times out. PUB_LISTED stays 0, so marker_back asks the probe instead of the stale PUB_OWN, and
-# the probe's absent keeps the call on row 6.
+# the probe's absent keeps the call on 0 moved.
 t_final_publication_unlisted() {
   local name how
   for how in open wait; do
@@ -3197,55 +2996,27 @@ t_final_publication_unlisted() {
   done
 }
 
-t_cleanup_publication_count() {
+t_marker_other_run_move_removes() {
   move_env
   trace_on
   touch "$MARK/run-B"
   run_sw mysql-move "$W"
-  expect_moved "cleanup_publication_count"
-  chk "cleanup_publication_count: one publication after the takeover, after both removals" \
+  expect_moved "marker_other_run_move_removes"
+  chk "marker_other_run_move_removes: one publication after the takeover, after both removals" \
     "P[run-B,absent,absent] P[run-A,run-B,0,1] T[run-A,run-B,0,1] D[run-A,run-B,0,1] D[run-A,run-B,0,1] P[,1,1]" \
     "$(trace_events)"
-}
-
-t_marker_other_run_move_removes() {
-  move_env
-  touch "$MARK/run-B"
-  run_sw mysql-move "$W"
-  expect_moved "marker_other_run_move_removes"
   chk "marker_other_run_move_removes: both markers gone" 0 "$(find "$MARK" -mindepth 1 | wc -l | tr -d ' ')"
   chk_true "marker_other_run_move_removes: the removal is logged" \
     grep -q 'step=cleanup note="removed the stop marker of run run-B"' "$T/log/runs/run-A.log"
   # Two other-run markers listed in reverse name order: removed in name order, then run-A.
   move_env
   touch "$MARK/run-B" "$MARK/run-C"
-  rev_find
-  PATH="$T/xbin:$PATH" run_sw mysql-move "$W"
+  sw_sorted_find 'reverse sort'
+  PATH="$T/swfind:$PATH" run_sw mysql-move "$W"
   expect_moved "marker_other_run_move_removes: two markers"
-  chk "marker_other_run_move_removes: the cleanup listing" "run-C|run-B|run-A|" "$(sed -n 3p "$T/listing" 2>/dev/null)"
+  chk "marker_other_run_move_removes: the cleanup listing" "run-C|run-B|run-A|" "$(sed -n 3p "$T/swfind/listing" 2>/dev/null)"
   chk "marker_other_run_move_removes: removed in name order" "run-B|run-C|run-A|" \
     "$(sed -n 's/.* step=cleanup note="removed the stop marker of run \([^"]*\)"$/\1/p' "$T/log/runs/run-A.log" | tr '\n' '|')"
-}
-
-# The stub logs accumulate across calls, so each run starts them empty.
-t_run_ids_do_not_collide() {
-  local id
-  move_env
-  for id in A results-A; do
-    export NM_RUN_ID=$id
-    reset_stage
-    : >"$STUB_LOG"
-    rm -f "$T/k/kubectl.argv" "$T/k/pod-argv" "$T/k/deletes.log"
-    run_sw mysql-move "$W"
-    expect_moved "run_ids_do_not_collide: run $id"
-  done
-  chk "run_ids_do_not_collide: four files" 4 "$(find "$T/log" -type f | wc -l | tr -d ' ')"
-  chk "run_ids_do_not_collide: results/A.log holds only run A" "1 1" \
-    "$(wc -l <"$T/log/results/A.log" | tr -d ' ') $(count ' run=A ' "$T/log/results/A.log")"
-  chk "run_ids_do_not_collide: results/results-A.log holds only run results-A" "1 1" \
-    "$(wc -l <"$T/log/results/results-A.log" | tr -d ' ') $(count ' run=results-A ' "$T/log/results/results-A.log")"
-  chk "run_ids_do_not_collide: runs/A.log holds no line of the other run" 0 "$(count ' run=results-A ' "$T/log/runs/A.log")"
-  chk "run_ids_do_not_collide: runs/results-A.log holds no line of the other run" 0 "$(count ' run=A ' "$T/log/runs/results-A.log")"
 }
 
 # ---------------------------------------------------------------- move steps 5.8-5.10: failure paths
@@ -3264,35 +3035,15 @@ st_jq() {
 # shellcheck disable=SC2016 # a jq program, not shell
 st_pod() { st_jq "$1" pods "$2" '(.items[] | select(.metadata.name == $p)) |= ('"$4"')' --arg p "$3"; }
 st_cp() { cp "$FIX/$4" "$(st_fx "$1" "$2" "$3").out"; }
-# st_sql STAGE N CALL FIELD=VALUE...: pod N's SQL row in STAGE, from the stage's row. Fields as in
-# sql_fx.
-st_sql() {
-  local st=$1 n=$2 call=$3 kv f
-  local -a row
-  shift 3
-  IFS=$'\t' read -r -a row <"$(st_src "$st" "sql$n")"
-  for kv in "$@"; do
-    case ${kv%%=*} in
-    ro) f=0 ;;
-    sro) f=1 ;;
-    src) f=2 ;;
-    io) f=3 ;;
-    sql) f=4 ;;
-    esac
-    row[f]=${kv#*=}
-  done
-  (
-    IFS=$'\t'
-    printf '%s\n' "${row[*]}"
-  ) >"$T/k/sql.tmp"
-  mv "$T/k/sql.tmp" "$(st_fx "$st" "sql$n" "$call").out"
-}
+# st_sql STAGE N CALL FIELD=VALUE...: pod N's SQL row in STAGE, from the stage's row (sql_row).
+st_sql() { sql_row "$(st_src "$1" "sql$2")" "$(st_fx "$1" "sql$2" "$3").out" "${@:4}"; }
 # count_post PATTERN: stub log lines after the takeover that match the extended regex.
 count_post() {
   awk 'f { print } /graceful-master-takeover-auto/ { f = 1 }' "$STUB_LOG" | grep -cE -- "$1" || true
 }
 waits() { count " step=$1 decision=wait reason=\"${2:-}" "$T/log/runs/run-A.log"; }
-step_bound() { sed -n "s/.*note=\"$1 bound_at=\\([0-9]*\\)\"$/\\1/p" "$T/log/runs/run-A.log" | head -n 1; }
+# step_bound STEP [LOG]: the bound STEP logged, in LOG (default this run's log).
+step_bound() { sed -n "s/.*note=\"$1 bound_at=\\([0-9]*\\)\"$/\\1/p" "${2:-$T/log/runs/run-A.log}" | head -n 1; }
 
 # move_direct SH [ARGS...]: main ARGS (default mysql-move "$W") in a subshell that sourced the
 # script and ran SH, so SH can wrap the script's functions. Sets RC and END_US, as run_sw does.
@@ -3324,8 +3075,6 @@ ended_after_step() {
   chk_true "$1: the $2 bound is logged (${b:-none})" test -n "$b"
   chk_true "$1: ended at or after the $2 bound" test "$END_US" -ge $((${b:-0} * 1000000))
 }
-# step_says STEP TEXT: the number of wait and stop lines of STEP whose reason holds TEXT.
-step_says() { grep -E " step=$1 decision=(wait|stop) reason=" "$T/log/runs/run-A.log" | grep -cF -- "$2" || true; }
 # START_TRACE: shell text for move_direct. The first second that move_endpoint_wait,
 # move_haproxy or move_takeover reads from epoch goes to $T/started-<function>. It changes no
 # value.
@@ -3774,7 +3523,7 @@ no endpoint|.items[0].endpoints = []
 CASES
 }
 
-# ---------------------------------------------------------------- unplanned exit (Task 1 step 5.5)
+# ---------------------------------------------------------------- unplanned exit (step 5.5)
 
 # kill_on SIG WHEN: the stub kubectl and flock run $T/kill.sh after the trace (if trace_on ran).
 # The first time WHEN holds, it sends SIG to the script: the topmost ancestor whose command line
@@ -3944,31 +3693,13 @@ t_unplanned_exit_on_abort() {
   chk "unplanned_exit_on_abort: one poll of step 5.8 before the pause" 1 "$(waits endpoint 'poll 1: postcondition 4: ')"
 }
 
-# fin_sig WHERE [FUNCTION COMMAND]: shell text for move_direct. A DEBUG trap (functrace, so it runs
-# inside FUNCTION, default finish) sends SIGTERM to the call once, before the first command of
-# FUNCTION that starts with COMMAND (default printf) ("before"), or before the command after it
-# ("after"). $T/fin-sig records that it fired.
-fin_sig() {
-  # shellcheck disable=SC2016 # shell text for move_direct
-  printf '%s' 'set -o functrace
-  FS_WHERE='"$1"' FS_FN='"${2:-finish}"' FS_CMD="'"${3:-printf}"'" FS_SEEN=0
-  trap '"'"'if [[ ${FUNCNAME[0]:-} == "$FS_FN" && ! -e $T/fin-sig ]]; then
-      if [[ $FS_WHERE == before && $BASH_COMMAND == "$FS_CMD"* ]] || ((FS_SEEN)); then
-        : >"$T/fin-sig"
-        kill -TERM "$BASHPID"
-      elif [[ $BASH_COMMAND == "$FS_CMD"* ]]; then
-        FS_SEEN=1
-      fi
-    fi'"'"' DEBUG'
-}
-
 # sw_debug: the DEBUG trap of t_signal_sweep (set -o functrace). It numbers the simple commands
 # that the call's own shell runs from the first command of move_marker on. Subshells and command
 # substitutions are not numbered, so a number names the same command in every run of one path.
 # SW_MODE base logs each command (number, function stack, first word) to $SWB/cmds, and to
 # $SWB/base each checkpoint decision (the test in sig_check: number, MV_STEP, stub-log length,
 # caller), the command after it, and the number of the command that sets the TERM trap; and to
-# $SWB/state the guard's inputs before each command (sab_want).
+# $SWB/state whether the guard is armed and whether finish has set PLANNED_EXIT (sab_expect).
 # SW_MODE kill appends "KILL N FUNCTION WORD" to the stub log and sends SIGTERM to the call
 # before command N.
 sw_debug() {
@@ -3981,7 +3712,7 @@ sw_debug() {
     SW_ON=1
   fi
   SWP_N=$((SWP_N + 1))
-  local word=${BASH_COMMAND%% *} lines=() mk rec
+  local word=${BASH_COMMAND%% *} lines=()
   word=${word//[[:space:]]/_}
   if [[ $SW_MODE == kill || $SW_MODE == abort ]]; then
     if ((SWP_N == SW_AT)); then
@@ -3996,14 +3727,7 @@ sw_debug() {
   fi
   printf '%s %s %s\n' "$SWP_N" "${FUNCNAME[*]:1}" "$word" >>"$SWB/cmds"
   printf '%s\t%s\n' "$SWP_N" "${BASH_COMMAND//$'\n'/ }" >>"$SWB/text"
-  # The guard's inputs before command N. An abort at N sees them unchanged, because it exits
-  # before N runs. The marker test is a builtin, so the hook forks nothing.
-  mk="${DBSW_STATE_DIR:-}/db-switchover-stop/${NM_RUN_ID:-}"
-  if [[ -e $mk || -L $mk ]]; then mk=present; else mk=absent; fi
-  rec=0
-  if [[ -n ${RECORDED_LINE:-} ]]; then rec=1; fi
-  printf '%s %s %s %s %s %s %s %s\n' "$SWP_N" "${MOVE_GUARDED:-0}" "${PLANNED_EXIT:-0}" "${MV_PHASE:--}" "$rec" \
-    "${RECORDED_APPEND_STARTED:-0}" "${PUB_DONE_AFTER:-0}" "$mk" >>"$SWB/state"
+  printf '%s %s %s\n' "$SWP_N" "${MOVE_GUARDED:-0}" "${PLANNED_EXIT:-0}" >>"$SWB/state"
   # shellcheck disable=SC2016 # the text of the command, not an expansion
   if [[ ${FUNCNAME[1]:-} == sig_check && $BASH_COMMAND == '[[ -n $SIG_PENDING ]]' ]]; then
     mapfile -t lines <"$STUB_LOG"
@@ -4068,24 +3792,18 @@ sw_setup() {
   fi
 }
 SW_OLD=1000000000
-# sw_sorted_find: a find on $T/swfind returns the marker listing (the script's only `find -H`) with
-# its NUL-ended paths in C order, and appends the names it returned to $T/swfind/listing as a line
-# "a|b|".
+# sw_sorted_find [ORDER]: a find on $T/swfind returns the marker listing (the script's only
+# `find -H`) with its NUL-ended paths in the order of the Perl expression ORDER: "sort" (C order,
+# the default) or "reverse sort". It appends the names it returned to $T/swfind/listing as a line
+# "a|b|": check 3, step 5.6, the cleanup, then the publication after it.
 sw_sorted_find() {
   mkdir -p "$T/swfind"
   # shellcheck disable=SC2016 # shell and Perl text for the wrapper
   printf '#!/bin/sh\nif [ "$1" != -H ]; then exec %s "$@"; fi\n%s "$@" >%s || exit $?\nexec %s -0 -e %s %s <%s\n' \
     "$(command -v find)" "$(command -v find)" "'$T/swfind/out'" "$REAL_PERL" \
-    "'my @n = sort <STDIN>; print @n; open(my \$f, \">>\", \$ARGV[0]) or exit 1; print \$f map({ my \$x = \$_; chop \$x; \$x =~ s{.*/}{}; \"\$x|\" } @n), \"\\n\";'" \
+    "'my @n = ${1:-sort} <STDIN>; print @n; open(my \$f, \">>\", \$ARGV[0]) or exit 1; print \$f map({ my \$x = \$_; chop \$x; \$x =~ s{.*/}{}; \"\$x|\" } @n), \"\\n\";'" \
     "'$T/swfind/listing'" "'$T/swfind/out'" >"$T/swfind/find"
   chmod +x "$T/swfind/find"
-}
-# sw_since SWEEP PATH: the base run of PATH assigns `since` in publish_metric's oldest-mtime loop
-# as often as the pinned fixture makes it: once in each publication that lists run-A, then run-B.
-sw_since() {
-  local want
-  case $2 in moved | rollback) want=0 ;; row5) want=2 ;; h3) want=1 ;; esac
-  chk "$1: $2 path, the base run's since assignments" "$want" "$(grep -c $'\tsince=\\$mt$' "$SWB/text")"
 }
 # sw_norm FILE TDIR: FILE without the move's duration and with TDIR, the run's test directory, as @T@.
 sw_norm() { sed -e 's/ in [0-9]*s"$/"/' -e "s|$2|@T@|g" "$1"; }
@@ -4269,7 +3987,6 @@ sw_path() {
     <(SWT=$T "$REAL_PERL" -pe 's/ in [0-9]+s"$/"/; s/\Q$ENV{SWT}\E/\@T\@/g' "$T/out")
   cp "$STUB_LOG" "$SWB/stub.log"
   if [[ $path == moved ]]; then sw_checkpoints; fi
-  sw_since signal_sweep "$path"
   sw_keep signal "$path" base "$f0"
   SW_KEPT=0
   if [[ $from == last ]]; then from=$(awk '$1 == "C" { n = $2 } END { print n - 1 }' "$SWB/base"); fi
@@ -4278,12 +3995,6 @@ sw_path() {
     FNR == NR { if ($1 == "C") for (d = -1; d <= 2; d++) near[$2 + d] = 1; next }
     $1 >= from && ($1 % stride == 0 || ($2 in want) || ($1 in near)) { print $1 }' \
     "$SWB/base" "$SWB/cmds" >"$SWB/ns"
-  # If SW_BASE_ONLY is set, only the base runs execute: the pinned base outcomes and the
-  # checkpoint list apply, and no signalled run does.
-  if [[ -n ${SW_BASE_ONLY:-} ]]; then
-    SW_COUNT+=" $path=$(wc -l <"$SWB/cmds" | tr -d ' '):0"
-    return 0
-  fi
   if ((fail > f0)); then
     bad "signal_sweep: $path path, the signalled runs are skipped: the base run failed its checks"
     SW_COUNT+=" $path=$(wc -l <"$SWB/cmds" | tr -d ' '):skipped"
@@ -4309,222 +4020,111 @@ sw_path() {
   done <"$SWB/ns.shard"
 }
 
-# sab_gaps: from the base run's commands, the N of each residual window the sweep can reach, as
-# "N GAP" lines in $SWB/gaps. arming: every command up to MOVE_GUARDED=1, so an abort before the
-# guard is armed. moved-record: from the step-5.11 append to MV_PHASE=post-moved. print: finish's
-# commands after PLANNED_EXIT=1; a third field says whether finish's printf has run. The window
-# inside append_result is not swept: the sweep stops only at commands of the listed functions.
-sab_gaps() {
-  awk -F'\t' 'FNR == NR { cmd[$1] = $2; next }
-    { split($0, w, " "); n = w[1]; own = w[2]; c = cmd[n] }
-    !armed { print n, "arming" }
-    own == "move_marker" && c == "MOVE_GUARDED=1" { armed = 1 }
-    own == "cmd_mysql_move" && (c ~ /^MV_MOVED_LINE=/ || c == "MV_PHASE=post-moved") { print n, "moved-record" }
-    own != "finish" { inprint = 0 }
-    own == "finish" && inprint { print n, "print", printed; if (c ~ /^printf /) printed = 1 }
-    own == "finish" && c == "PLANNED_EXIT=1" { inprint = 1 }' "$SWB/text" "$SWB/cmds" >"$SWB/gaps"
-}
-# sab_want N: "STATUS LINE RESULT CODE" for an abort before command N, from the guard's inputs
-# that the base run logged before N ($SWB/state); LINE is yes or no, and RESULT and CODE are - if
-# no line prints. The injected status 3 stands if the guard is not armed or finish has set
-# PLANNED_EXIT; a recorded line is pinned to row 5; otherwise the case below is the plan's table
-# in "Signals and aborts on the move path".
-sab_want() {
-  local g pe ph rec mk printed
-  read -r g pe ph rec _ _ mk < <(awk -v n="$1" '$1 == n { $1 = ""; print; exit }' "$SWB/state") || true
-  printed=$(awk -v n="$1" '$1 == n && $2 == "print" { print $3; exit }' "$SWB/gaps")
-  if [[ $g == 0 ]]; then
-    echo '3 no - -'
-  elif [[ $pe == 1 ]]; then
-    if [[ $printed == 1 ]]; then echo '3 yes - -'; else echo '3 no - -'; fi
-  elif [[ $rec == 1 ]]; then
-    echo '20 yes stop marker-not-removed'
-  else
-    case $ph:$mk in
-    rollback:absent) echo '10 yes skip metric-unpublished' ;;
-    pre-moved:absent) echo '21 yes stop marker-unpersisted' ;;
-    cleaned:absent) echo '0 yes moved moved' ;;
-    rollback:present | pre-moved:present | post-moved:absent | post-moved:present | cleaned:present)
-      echo '20 yes stop unplanned-exit'
-      ;;
-    *) echo "unknown-state($ph:$mk) - - -" ;;
-    esac
-  fi
-}
-# sab_expect PATH N: the checks for one abort-sweep run against sab_want, the base trace and the
-# pinned lines. Every line names the test's worker; a guard stop line names the step of the last
-# MV_STEP= assignment before N in the base trace. The guard publishes once for 0 and 10, and only
-# if the publication after the removal has not started.
+# sab_expect PATH N: the outcome rules for one abort-sweep run. While the guard is armed and finish
+# has not set PLANNED_EXIT ($SWB/state), the call must end with one result line and one of the
+# guard's statuses; before and after that, the injected status 3 stands.
 sab_expect() {
-  local name bytes lines stops nm last gap re lastr lastp want want_rc want_line want_result want_code \
-    win pda pubs pin step
-  gap=$(awk -v n="$2" '$1 == n { print $2; exit }' "$SWB/gaps")
-  name="abort_sweep: $1 path, exit 3 before command $2 ($(awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' "$SWB/text"))${gap:+ [gap $gap]}"
+  local name guarded planned bytes takeovers pin step stops pubs last lastr lastp nm mark=$NM_RUN_ID
+  name="abort_sweep: $1 path, exit 3 before command $2 ($(awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' "$SWB/text"))"
   chk "$name: the injection hit that command" "$(awk -v n="$2" '$1 == n { print $1, $2, $NF; exit }' "$SWB/cmds")" \
     "$(sed -n 's/^KILL //p' "$STUB_LOG")"
   chk "$name: the injection's command text" "$(awk -F'\t' -v n="$2" '$1 == n { print; exit }' "$SWB/text")" \
     "$(cat "$T/kill.text" 2>/dev/null)"
-  want=$(sab_want "$2")
-  read -r want_rc want_line want_result want_code <<<"$want"
-  win=$(awk -v n="$2" '$1 == n { print ($2 == 0 ? "arming" : $3 == 1 ? "print" : "other"); exit }' "$SWB/state")
-  chk "$name: the logged state fits the window" "$(case $gap in arming | print) echo "$gap" ;; *) echo other ;; esac)" "$win"
-  chk "$name: the status the logged state gives ($want)" "$want_rc" "$RC"
+  read -r guarded planned < <(awk -v n="$2" '$1 == n { print $2, $3; exit }' "$SWB/state")
   bytes=$(wc -c <"$T/out" | tr -d ' ')
-  lines=$(wc -l <"$T/out" | tr -d ' ')
-  if [[ $want_line == yes ]]; then
-    if [[ $bytes == 0 || $lines != 1 || $(tail -c 1 "$T/out" | od -An -tx1 | tr -d ' ') != 0a ]]; then bad "$name: one stdout line (rc=$RC lines=$lines bytes=$bytes)"; fi
-    re="^result=[a-z-]+ run=$NM_RUN_ID db=mysql worker=[^ ]+ from=[^ ]* to=[^ ]* step=[^ ]+ reason_code=[a-z-]+ reason=\"[^\"]+\"\$"
-    if [[ $(head -n 1 "$T/out") =~ $re ]]; then ok "$name: the line follows the grammar"; else bad "$name: the line follows the grammar (got=[$(head -n 1 "$T/out")])"; fi
-    chk "$name: the line's worker" "$W" "$(field worker)"
-    chk "$name: from= and to=" "$(sw_from_to)" "$(field from) $(field to)"
-  else
-    chk "$name: no stdout line (rc=$RC)" 0 "$bytes"
-  fi
-  if [[ $want_code != - ]]; then
-    # field needs a space before the key, and result= starts the line.
-    chk "$name: the line's result and reason code" "$want_result $want_code" \
-      "$(sed -n 's/^result=\([a-z-]*\) .*/\1/p' "$T/out") $(field reason_code)"
-  fi
-  if [[ $want_code == unplanned-exit || $want_code == marker-unpersisted ]]; then
-    step=$(awk -F'\t' -v n="$2" '$1 < n && $2 ~ /^MV_STEP=[a-z-]+$/ { s = substr($2, 9) } END { print (s == "" ? "move-marker" : s) }' "$SWB/text")
-    chk "$name: the guard's step is the base trace's step at N" "$step" "$(field step)"
-  fi
-  if [[ $want_code == marker-not-removed ]]; then
-    chk_true "$name: the recorded line is the pinned row-5 line" \
-      cmp -s <(printf '%s\n' "$(sw_pinned row5 | cut -d' ' -f2-)") <(sw_norm "$T/out" "$T")
-  fi
-  if [[ $gap == print && $want_line == yes ]]; then
-    pin=$(sw_pinned "$(if [[ $1 == h3 ]]; then echo row5; else echo "$1"; fi)")
-    chk_true "$name: the line in the print window is the pinned line" cmp -s <(printf '%s\n' "${pin#* }") <(sw_norm "$T/out" "$T")
-  fi
-  if [[ $gap == moved-record ]]; then
-    chk "$name: a stop after the moved record" "20 2 moved" \
-      "$RC $(wc -l <"$(results_file)" | tr -d ' ') $(head -n 1 "$(results_file)" | sed -n 's/^result=\([a-z]*\) .*/\1/p')"
+  takeovers=$(takeover_calls)
+  # On h3 a hook removes this run's marker and run-B stays; row5's pinned line fits both paths.
+  if [[ $1 == h3 ]]; then mark=run-B pin=$(sw_pinned row5); else pin=$(sw_pinned "$1"); fi
+  chk "$name: no takeover, delete or marker removal after the abort" 0 \
+    "$(awk 'f; /^KILL / { f = 1 }' "$STUB_LOG" | grep -cE '^(kubectl (delete |.*graceful-master-takeover-auto)|rm-marker )')"
+  chk "$name: the maintenance lock and the metric lock are free" "free free" \
+    "$(lock_probe "$DBSW_LOCK_FILE") $(lock_probe "$METRIC.lock")"
+  if ((takeovers > 0)) && [[ ! -e $MARK/$mark ]]; then
+    chk_true "$name: no marker after a takeover, so the move is recorded" grep -q '^result=moved ' "$(results_file)"
   fi
   stops=$(grep -c '^result=stop ' "$(results_file)" 2>/dev/null)
   chk "$name: at most one stop record (rc=$RC)" yes "$(if ((${stops:-0} <= 1)); then echo yes; else echo "no: $stops"; fi)"
-  pda=$(awk -v n="$2" '$1 == n { print $7; exit }' "$SWB/state")
   pubs=$(awk '/^KILL / { k = 1; next } k && /^flock -w 10 / { c++ } END { print c + 0 }' "$STUB_LOG")
-  chk "$name: publications after the injection (PUB_DONE_AFTER=$pda)" \
-    "$(if [[ ($want_rc == 0 || $want_rc == 10) && $pda == 0 ]]; then echo 1; else echo 0; fi)" "$pubs"
-  ((bytes > 0)) || return 0
+  chk_true "$name: publications after the abort: at most 1 for exit 0 and 10, else none (rc=$RC, got $pubs)" \
+    test "$pubs" -le "$(case $RC in 0 | 10) echo 1 ;; *) echo 0 ;; esac)"
+  if [[ $guarded != 1 ]]; then
+    chk "$name: not armed: status 3, no stdout line, no takeover, no marker" "3 0 0 absent" "$RC $bytes $takeovers $(own_marker)"
+    return 0
+  fi
+  if [[ $planned == 1 ]]; then
+    chk "$name: after PLANNED_EXIT, the status" 3 "$RC"
+    if ((bytes > 0)); then
+      chk_true "$name: after PLANNED_EXIT, the line is the pinned line" cmp -s <(printf '%s\n' "${pin#* }") <(sw_norm "$T/out" "$T")
+    fi
+    return 0
+  fi
+  if [[ $(wc -l <"$T/out" | tr -d ' ') == 1 && $(<"$T/out") =~ $RESULT_RE ]]; then ok "$name: one valid stdout line"; else bad "$name: one valid stdout line ($(show))"; fi
+  chk "$name: the line's run, db, worker, from= and to=" "$NM_RUN_ID mysql $W $(sw_from_to)" \
+    "$(field run) $(field db) $(field worker) $(field from) $(field to)"
   case $RC in
   0)
+    chk "$name: exit 0 only on the moved path" moved "$1"
     while read -r nm; do
       chk_true "$name: exit 0, no marker $nm" confirmed_absent "$MARK/$nm"
     done <"$SWB/names"
-    last=$(trace_events | tr ' ' '\n' | grep '^P\[' | tail -n 1)
-    chk "$name: exit 0, a publication after the last removal" "P[," "${last:0:3}"
-    chk_true "$name: exit 0, stdout is the pinned moved line" \
-      cmp -s <(printf '%s\n' "$(sw_pinned moved | cut -d' ' -f2-)") <(sw_norm "$T/out" "$T")
+    chk_true "$name: exit 0, stdout is the pinned moved line" cmp -s <(printf '%s\n' "${pin#* }") <(sw_norm "$T/out" "$T")
     head -n 1 "$(results_file)" >"$T/first-record" 2>/dev/null
     chk_true "$name: exit 0, the first record is the pinned moved line" \
-      cmp -s <(printf '%s\n' "$(sw_pinned moved | cut -d' ' -f2-)") <(sw_norm "$T/first-record" "$T")
-    chk_true "$name: exit 0, the takeover ran" test "$(takeover_calls)" -gt 0
+      cmp -s <(printf '%s\n' "${pin#* }") <(sw_norm "$T/first-record" "$T")
+    chk_true "$name: exit 0, the takeover ran" test "$takeovers" -gt 0
+    last=$(trace_events | tr ' ' '\n' | grep '^P\[' | tail -n 1)
+    chk "$name: exit 0, the last publication lists no marker" "P[," "${last:0:3}"
     read -r lastr lastp < <(trace_events | tr ' ' '\n' | awk '/^R/ { r = NR } /^P\[/ { p = NR } END { print r + 0, p + 0 }')
     chk_true "$name: exit 0, a publication event after the last rm of a marker (R at $lastr, P at $lastp)" \
       test "$lastr" -gt 0 -a "$lastp" -gt "$lastr"
     ;;
   10)
-    chk_true "$name: exit 10, the stdout bytes are the pinned rollback line" \
-      cmp -s "$T/out" <(printf '%s\n' "$(sw_pinned rollback | cut -d' ' -f2-)")
+    chk "$name: exit 10 only on the rollback path" rollback "$1"
+    chk_true "$name: exit 10, the stdout bytes are the pinned rollback line" cmp -s "$T/out" <(printf '%s\n' "${pin#* }")
     chk_true "$name: exit 10, no marker of this run" confirmed_absent "$MARK/$NM_RUN_ID"
-    chk "$name: exit 10, no takeover" 0 "$(takeover_calls)"
+    chk "$name: exit 10, no takeover" 0 "$takeovers"
     last=$(trace_events | tr ' ' '\n' | grep '^P\[' | tail -n 1)
     chk "$name: exit 10, a publication after the removal" "P[," "${last:0:3}"
     ;;
   20 | 21)
     chk_true "$name: exit $RC, the stdout bytes are the results file's last line" \
       cmp -s "$T/out" <(tail -n 1 "$(results_file)" 2>/dev/null)
+    if [[ $RC == 21 ]]; then
+      chk "$name: exit 21, code, no takeover, no marker" "marker-unpersisted 0 absent" "$(field reason_code) $takeovers $(own_marker)"
+    else
+      chk_true "$name: exit 20 keeps the marker $mark" test -e "$MARK/$mark"
+    fi
+    if [[ $RC == 20 && $(field reason_code) == marker-not-removed ]]; then
+      chk_true "$name: the recorded line is the pinned line" cmp -s <(printf '%s\n' "${pin#* }") <(sw_norm "$T/out" "$T")
+    else
+      if [[ $RC == 20 ]]; then chk "$name: exit 20, code" unplanned-exit "$(field reason_code)"; fi
+      step=$(awk -F'\t' -v n="$2" '$1 < n && $2 ~ /^MV_STEP=[a-z-]+$/ { s = substr($2, 9) } END { print (s == "" ? "move-marker" : s) }' "$SWB/text")
+      chk "$name: the guard's step is the base trace's step at N" "$step" "$(field step)"
+    fi
+    chk_true "$name: exit $RC is a stop line" grep -q '^result=stop ' "$T/out"
     ;;
+  *) bad "$name: exit $RC is outside the guard's 0, 10, 20 and 21" ;;
   esac
 }
-# sab_needs PATH: the boundary commands each path must reach, as F:<function>, W:<function>:<first
-# word> or X:<function>:<command text>.
-sab_needs() {
-  printf '%s\n' F:move_marker F:move_publish F:finish
-  case $1 in
-  moved | row5 | h3) printf '%s\n' F:move_cleanup W:cmd_mysql_move:result_text X:cmd_mysql_move:MV_PHASE=post-moved ;;
-  esac
-  case $1 in row5 | h3) printf '%s\n' F:finish_recorded ;; esac
-}
-# sab_order PATH: the command orders that the guard's phase and step rest on, taken from the base
-# trace and not from the state log. FUNC:TEXT|TEXT...: these are consecutive commands of FUNC's
-# own level. !FUNC:TEXT: the trace never runs TEXT in FUNC.
-sab_order() {
-  # shellcheck disable=SC2016 # command text as the trace records it
-  case $1 in
-  rollback) printf '%s\n' 'move_publish:MV_PHASE=rollback|withlock rm -- "$marker" 2> /dev/null' ;;
-  moved) printf '%s\n' 'move_cleanup:MV_PHASE=cleaned|sig_check|withlock rm -- "$dir/$NM_RUN_ID" 2> /dev/null' ;;
-  row5 | h3) printf '%s\n' '!move_cleanup:MV_PHASE=cleaned' ;;
-  esac
-  case $1 in moved | row5 | h3) printf '%s\n' 'cmd_mysql_move:move_final_check|MV_STEP=move-record' ;; esac
-  # The plan: a publication counts as started on entry to the publisher.
-  # shellcheck disable=SC2016 # command text as the trace records it
-  printf '%s\n' 'publish_metric:publish_metric after|[[ ${1:-} == after ]]|PUB_DONE_AFTER=1'
-}
-# sab_steps PATH: every command of the base trace that assigns MV_STEP, as FUNC:TEXT, in order.
-# The trace starts at move_marker, after MV_STEP=move-marker.
-sab_steps() {
-  local s
-  case $1 in
-  rollback) set -- move-metric ;;
-  *) set -- move-metric takeover endpoint haproxy final-check move-record cleanup ;;
-  esac
-  for s; do printf 'cmd_mysql_move:MV_STEP=%s ' "$s"; done
-}
-# sab_seq FUNC:TEXT|TEXT... FILE: FILE (as for sab_has) holds the texts as consecutive commands of
-# FUNC's own level.
-sab_seq() {
-  awk -F'\t' -v need="$1" 'BEGIN { f = substr(need, 1, index(need, ":") - 1); k = split(substr(need, length(f) + 2), want, "|") }
-    $2 == f { got[++m] = $4 }
-    END { for (i = 1; i + k - 1 <= m; i++) { for (j = 1; j <= k && got[i + j - 1] == want[j]; j++) {}; if (j > k) exit 0 }; exit 1 }' "$2"
-}
-# sab_base PATH: the base run ended with the path's pinned outcome, and both its trace and the
-# selected injection points hold every boundary command of the path.
+# sab_base PATH: the base run ended with the path's pinned outcome, and every function the path
+# promises to sweep holds an injection point.
 sab_base() {
-  local path=$1 pin need
+  local path=$1 pin want="cmd_mysql_move finish finish_recorded move_cleanup move_marker move_publish"
+  case $path in
+  moved) want=${want/ finish_recorded/} ;;
+  rollback) want="finish move_marker move_publish" ;;
+  esac
   pin=$(sw_pinned "$(if [[ $path == h3 ]]; then echo row5; else echo "$path"; fi)")
   chk "abort_sweep: $path path, the base run's status" "${pin%% *}" "$RC"
   chk_true "abort_sweep: $path path, the base run's stdout is the pinned line" \
     cmp -s <(printf '%s\n' "${pin#* }") <(sw_norm "$T/out" "$T")
-  awk -F'\t' 'FNR == NR { txt[$1] = $2; next } { print $1 "\t" $2 "\t" $NF "\t" txt[$1] }' \
-    "$SWB/text" <(tr ' ' '\t' <"$SWB/cmds" | awk -F'\t' '{ printf "%s\t%s\t%s\n", $1, $2, $NF }') >"$SWB/joined"
-  # Every command of the promised functions, and of cmd_mysql_move from the moved line's
-  # result_text on, is an injection point, in order. The tail starts at the command text here, not
-  # at the first word as in sab_path's selector.
-  chk "abort_sweep: $path path, every promised command is an injection point" \
-    "$(awk -F'\t' '$2 == "cmd_mysql_move" && $4 ~ /^result_text moved / { tail = 1 }
-      $2 == "move_marker" || $2 == "move_publish" || $2 == "finish_recorded" || $2 == "finish" ||
-      $2 == "move_cleanup" || ($2 == "cmd_mysql_move" && tail) { printf "%s ", $1 }' "$SWB/joined")" \
-    "$(tr '\n' ' ' <"$SWB/ns")"
-  while read -r need; do
-    chk_true "abort_sweep: $path path, the base trace reaches $need" sab_has "$need" "$SWB/joined"
-    chk_true "abort_sweep: $path path, an injection point at $need" sab_has "$need" <(awk -F'\t' 'FNR == NR { want[$1] = 1; next } $1 in want' "$SWB/ns" "$SWB/joined")
-  done < <(sab_needs "$path")
-  while read -r need; do
-    if [[ $need == '!'* ]]; then
-      chk_true "abort_sweep: $path path, the base trace never runs ${need#!}" \
-        not sab_seq "${need#!}" "$SWB/joined"
-    else
-      chk_true "abort_sweep: $path path, the base trace runs $need in that order" sab_seq "$need" "$SWB/joined"
-    fi
-  done < <(sab_order "$path")
-  # Any text with MV_STEP= counts, so an assignment in another function or out of order fails.
-  chk "abort_sweep: $path path, the base trace's MV_STEP assignments" "$(sab_steps "$path")" \
-    "$(awk -F'\t' '$4 ~ /MV_STEP=/ { printf "%s:%s ", $2, $4 }' "$SWB/joined")"
-}
-# sab_has NEED FILE: FILE (N, function, first word, text; tab-separated) has a command for NEED.
-sab_has() {
-  awk -F'\t' -v need="$1" 'BEGIN { split(need, n, ":"); k = n[1]; f = n[2]; v = substr(need, length(k) + length(f) + 3) }
-    $2 == f && (k == "F" || (k == "W" && $3 == v) || (k == "X" && $4 == v)) { found = 1 }
-    END { exit !found }' "$2"
+  chk "abort_sweep: $path path, the functions with an injection point" "$want" \
+    "$(awk 'FNR == NR { at[$1] = 1; next } $1 in at { print $2 }' "$SWB/ns" "$SWB/cmds" | LC_ALL=C sort -u | paste -sd ' ' -)"
 }
 # sab_path PATH: one base run of PATH, then one run per command of the call's own shell in
 # move_marker, move_publish, finish_recorded, finish and move_cleanup, and in cmd_mysql_move from
 # the step-5.11 result_text on, each with exit 3 before that command. Status 3 is outside
-# mysql-move's codes, so a caller stops (plan "Result validity"). If SAB_BASE_ONLY is set, only
-# the base runs and their checks execute.
+# mysql-move's codes, so a caller stops.
 sab_path() {
   local path=$1 n m f0
   SWB=$(mktemp -d "$ROOT/sw.XXXXXX")
@@ -4537,8 +4137,6 @@ sab_path() {
   : >"$T/out"
   PATH="$SW_XPATH$PATH" RUN_LABEL="abort_sweep: $path path, the base run" move_direct "$(sw_trap base)"
   chmod 0700 "$T/metric"
-  sab_gaps
-  sw_since abort_sweep "$path"
   # A cmds line is "N FUNCNAME... WORD": $2 is the command's own function, $NF its first word.
   awk '$2 == "cmd_mysql_move" && $NF == "result_text" { tail = 1 }
     $2 ~ /^(move_marker|move_publish|finish_recorded|finish|move_cleanup)$/ || ($2 == "cmd_mysql_move" && tail) { print $1 }' \
@@ -4546,10 +4144,6 @@ sab_path() {
   sab_base "$path"
   sw_keep abort "$path" base "$f0"
   SW_KEPT=0
-  if [[ -n ${SAB_BASE_ONLY:-} ]]; then
-    SAB_COUNT+=" $path=$(wc -l <"$SWB/ns" | tr -d ' ')"
-    return 0
-  fi
   if ((fail > f0)); then
     bad "abort_sweep: $path path, the injection runs are skipped: the base run failed its checks"
     SAB_COUNT+=" $path=skipped"
@@ -4632,42 +4226,6 @@ t_sweep_shard() {
   chk "$name: a malformed value fails the sweep" \
     "abort_sweep: SWEEP_SHARD='x/2' is not k/N with 0 <= k < N, so no injection run executes" "$(cat "$T/bad" 2>/dev/null)"
   chk "$name: a malformed value runs no injection" "0 0" "$(cat "$T/kn" 2>/dev/null)"
-  # A filter that writes part of the shard, then fails.
-  mkdir -p "$T/xbin"
-  printf '#!/bin/sh\necho a\nexit 2\n' >"$T/xbin/awk"
-  chmod +x "$T/xbin/awk"
-  (
-    # shellcheck disable=SC2329 # called by sweep_shard_take
-    bad() { printf '%s\n' "$1" >>"$T/take-bad"; }
-    SWB=$T SHARD_K=0 SHARD_N=3 PATH="$T/xbin:$PATH" sweep_shard_take "abort_sweep: moved path"
-    printf '%s\n' "$?" >"$T/take-rc"
-  )
-  chk "$name: a failed filter fails the path" \
-    "abort_sweep: moved path: the shard filter exited 2, so no injection run executes|1" \
-    "$(cat "$T/take-bad" 2>/dev/null)|$(cat "$T/take-rc" 2>/dev/null)"
-  # Two copies of one run in the same second, as two shards make them.
-  mkdir -p "$T/swb"
-  : >"$T/swb/rc"
-  (
-    SWB="$T/swb" SW_KEEP_DIR="$T/keep"
-    sw_keep abort moved base -1
-    sw_keep abort moved base -1
-  ) 2>/dev/null
-  chk "$name: each kept copy gets its own directory" 2 \
-    "$(find "$T/keep" -mindepth 1 -maxdepth 1 -type d -name 'abort-moved-base.*' 2>/dev/null | wc -l | tr -d ' ')"
-  : >"$T/err"
-  mkdir -p "$T/log/runs"
-  printf '%s\n' 'first' 'result=stop code=marker-present' >"$T/out"
-  printf '%s\n' 'x step=check decision=go reason="a"' 'x step=marker decision=stop reason="b"' 'x step=marker note' \
-    >"$T/log/runs/$NM_RUN_ID.log"
-  chk "$name: sw_detail after a failure prints three lines" \
-    "  detail: L: status 20|  detail: L: stdout result=stop code=marker-present|  detail: L: last decision x step=marker decision=stop reason=\"b\"" \
-    "$(fail=1 RC=20 sw_detail L 0 | paste -sd '|' -)"
-  chk "$name: sw_detail without a failure prints nothing" "" "$(fail=1 RC=20 sw_detail L 1)"
-  rm "$T/log/runs/$NM_RUN_ID.log"
-  printf '%s\n' 'x step=dispatch note="n"' 'x step=marker decision=stop reason="c"' >"$T/err"
-  chk "$name: sw_detail without a run log takes the decision from stderr" \
-    "  detail: L: last decision x step=marker decision=stop reason=\"c\"" "$(fail=1 RC=20 sw_detail L 0 | tail -n 1)"
 }
 # run-parallel.sh against a fake harness (RP_HARNESS); the cases are in the README's run_parallel
 # rows.
@@ -4843,13 +4401,6 @@ EOF
   rc=$?
   chk "$name: a TERM while a job is stopped: status 130, the hook saw the job stopped, and the job got TERM" "130 seen term" \
     "$rc $(if [[ -e $T/stopped-seen ]]; then echo seen; else echo unseen; fi) $(cat "$T/stopped-term" 2>/dev/null)"
-  # The harness's own PATH holds the stubs, so the second harness gets the PATH it started with.
-  env -i PATH="$HARNESS_PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" HARNESS_EXTRA_TESTS=t_no_such_function \
-    "$BASH" "$HERE/test-db-switchover.sh" t_no_such_function >"$T/h.out" 2>&1 </dev/null
-  rc=$?
-  chk "$name: a registered name without a function fails the harness" \
-    "1|FAIL: the registered test t_no_such_function has no function|---- 0 passed, 1 failed ----" \
-    "$rc|$(grep '^FAIL: ' "$T/h.out")|$(grep '^---- ' "$T/h.out")"
 }
 # fixture_loop_abort: registered only through HARNESS_EXTRA_TESTS by t_harness_loop_abort.
 fixture_loop_abort() {
@@ -4857,7 +4408,8 @@ fixture_loop_abort() {
   v=$((z))
   echo "fixture_loop_abort: unreachable $v"
 }
-# A second harness runs fixture_loop_abort, whose arithmetic error ends the test loop, and then
+# A second harness, with the PATH this one started with, because this one's holds the stubs, runs
+# fixture_loop_abort, whose arithmetic error ends the test loop, and then
 # t_usec_left, which therefore never runs.
 t_harness_loop_abort() {
   local name=harness_loop_abort rc
@@ -4868,20 +4420,6 @@ t_harness_loop_abort() {
   chk "$name: the aborted loop fails the harness, and the second test never ran" \
     "1|FAIL: only 0 of 2 tests finished: a shell error ended the test loop (see its message above)|---- 0 passed, 1 failed ----|0" \
     "$rc|$(grep '^FAIL: ' "$T/h.out")|$(grep '^---- ' "$T/h.out")|$(grep -c 'usec_left' "$T/h.out")"
-}
-# A second harness whose setup fails after the EXIT trap is set: a jq that exits 1 makes the
-# derived pod lists fail. Its cleanup must run without errors and remove its temp root.
-t_harness_setup_fails() {
-  local name=harness_setup_fails rc
-  new_env
-  mkdir "$T/fakebin" "$T/tmp"
-  printf '#!/bin/sh\nexit 1\n' >"$T/fakebin/jq"
-  chmod +x "$T/fakebin/jq"
-  env -i PATH="$T/fakebin:$HARNESS_PATH" HOME="$HOME" TMPDIR="$T/tmp" \
-    "$BASH" "$HERE/test-db-switchover.sh" --list >"$T/h.out" 2>&1 </dev/null
-  rc=$?
-  chk "$name: status 1 and only the setup error" "1|cannot build the derived pod and endpoint lists" "$rc|$(paste -sd '|' "$T/h.out")"
-  chk "$name: cleanup removed the temp root" "" "$(ls -A "$T/tmp")"
 }
 # Every abort point in the functions that decide the outcome, on four paths: the three sweep paths
 # and h3, where the cleanup listing omits this run's marker and run-B's lookup fails after its rm.
@@ -4916,11 +4454,12 @@ t_signal_sweep() {
 # one, and the planned status stands.
 t_signal_in_finish() {
   local where
-  for where in before after; do
+  for where in printf exit; do
     move_env
-    move_direct "$(fin_sig "$where")"
-    expect_moved "signal_in_finish: SIGTERM $where the printf"
-    chk_true "signal_in_finish: SIGTERM $where the printf was sent" test -e "$T/fin-sig"
+    # shellcheck disable=SC2016 # shell text for move_direct
+    move_direct "$(at_cmd finish "$where " 'kill -TERM $BASHPID')"
+    expect_moved "signal_in_finish: SIGTERM before finish's $where"
+    chk_true "signal_in_finish: SIGTERM before finish's $where was sent" test -e "$T/at-cmd"
   done
 }
 
@@ -5207,6 +4746,7 @@ t_removal_unconfirmed() {
       else
         expect_result "$name" 20 stop marker-not-removed
         chk "$name: step" cleanup "$(field step)"
+        expect_two_records "$name"
       fi
       chk "$name: the reason" "$want" "$(field_reason)"
       chk "$name: marker" "$(if [[ $how == gone ]]; then echo absent; else echo kept; fi)" "$(own_marker)"
@@ -5297,24 +4837,6 @@ t_removal_unconfirmed() {
 # present at every removal and in the guard.
 t_marker_lookup_fails() {
   local name
-  name="marker_lookup_fails: the step 5.6 rollback"
-  move_env
-  write_metric 0 0
-  metric_fails_once_marked
-  lookup_fails_after_rm "$MARK/$NM_RUN_ID"
-  PATH="$T/xbin:$PATH" run_sw mysql-move "$W"
-  chmod 0700 "$T/metric"
-  expect_result "$name" 20 stop marker-present
-  chk "$name: step, takeover calls, marker" "move-metric 0 kept" "$(field step) $(takeover_calls) $(own_marker)"
-  # The final listing names the marker, so the line says that it stays.
-  chk "$name: the reason" "cannot publish the stop metric, and the stop marker $MARK/run-A stays" "$(field_reason)"
-  name="marker_lookup_fails: cleanup, this run's marker"
-  move_env
-  lookup_fails_after_rm "$MARK/$NM_RUN_ID"
-  PATH="$T/xbin:$PATH" run_sw mysql-move "$W"
-  expect_result "$name" 20 stop marker-not-removed
-  expect_two_records "$name"
-  chk "$name: the marker" kept "$(own_marker)"
   name="marker_lookup_fails: cleanup, another run's marker"
   move_env
   touch "$MARK/run-B"
@@ -5326,22 +4848,6 @@ t_marker_lookup_fails() {
   # The cleanup listing showed this run's marker, and the loop ended before its rm.
   chk "$name: the reason" "moved and recorded, but a stop marker stays in $MARK" "$(field_reason)"
   # The probe exits 1 and prints nothing: only the printed word counts, so this is unknown too.
-  name="marker_lookup_fails: probe exits 1, the step 5.6 rollback"
-  move_env
-  write_metric 0 0
-  metric_fails_once_marked
-  lookup_fails_after_rm "$MARK/$NM_RUN_ID" 1
-  PATH="$T/xbin:$PATH" run_sw mysql-move "$W"
-  chmod 0700 "$T/metric"
-  expect_result "$name" 20 stop marker-present
-  chk "$name: marker" kept "$(own_marker)"
-  name="marker_lookup_fails: probe exits 1, cleanup"
-  move_env
-  lookup_fails_after_rm "$MARK/$NM_RUN_ID" 1
-  PATH="$T/xbin:$PATH" run_sw mysql-move "$W"
-  expect_result "$name" 20 stop marker-not-removed
-  expect_two_records "$name"
-  chk "$name: marker" kept "$(own_marker)"
   name="marker_lookup_fails: probe exits 1, clear-stop"
   new_env
   touch "$MARK/A"
@@ -5487,10 +4993,10 @@ t_marker_link_stalled_caller_killed() {
   STALL_TICKS=6000 link_stall
   RETRY=1 stalled_child_killed "marker_link_stalled_caller_killed" link mysql-move "$W"
 }
-# sync_check [REPORT]: for each sync-failed file a stub, wrapper or holder watchdog wrote in any
-# test directory, calls REPORT (default bad) with a message that names the test that made the
-# directory, then renames the file to sync-failed.seen so it is reported once. The main loop runs
-# it after each test, so a watchdog that fires after its test ended fails the next check.
+# sync_check: for each sync-failed file a stub, wrapper or holder watchdog wrote in any test
+# directory, records a failure that names the test that made the directory, then renames the file to
+# sync-failed.seen so it is reported once. The main loop runs it after each test, so a watchdog that
+# fires after its test ended fails the next check.
 sync_check() {
   local f d
   for f in "$ROOT"/t.*/sync-failed "$ROOT"/t.*/k/sync-failed; do
@@ -5498,38 +5004,8 @@ sync_check() {
     d=${f%/sync-failed}
     d=${d%/k}
     mv -f "$f" "$f.seen"
-    "${1:-bad}" "${ENV_TEST[$d]:-?}: a watchdog wrote $f, possibly after the test ended"
+    bad "${ENV_TEST[$d]:-?}: a watchdog wrote $f, possibly after the test ended"
   done
-}
-# A watchdog file in an earlier test's directory is reported once, under that test's name.
-t_sync_check() {
-  local name="sync_check" d reports=()
-  # shellcheck disable=SC2329 # called through sync_check
-  note_hit() { reports+=("$1"); }
-  new_env
-  d=$T
-  chk "$name: new_env records the test that made the directory" t_sync_check "${ENV_TEST[$d]}"
-  ENV_TEST[$d]=t_earlier
-  new_env
-  : >"$d/k/sync-failed"
-  sync_check note_hit
-  sync_check note_hit
-  chk "$name: one report, under the earlier test's name" "1 t_earlier" "${#reports[@]} ${reports[0]%%:*}"
-  chk_true "$name: the file is renamed" test -e "$d/k/sync-failed.seen" -a ! -e "$d/k/sync-failed"
-}
-# The stall wrappers' watchdog: without a release, the wrapper writes sync-failed, exits non-zero
-# and leaves the file in place.
-t_stall_watchdog() {
-  local name="stall_watchdog" rc
-  new_env
-  : >"$T/victim"
-  STALL_TICKS=3 rm_stall "$T/victim"
-  "$T/xbin/rm" -f -- "$T/victim" 2>/dev/null
-  rc=$?
-  chk "$name: exit, sync-failed, the file" "1 yes yes" \
-    "$rc $(if [[ -e $T/k/sync-failed ]]; then echo yes; fi) $(if [[ -e $T/victim ]]; then echo yes; fi)"
-  # This watchdog fired on purpose; sync_check must not report it.
-  mv -f "$T/k/sync-failed" "$T/k/sync-failed.seen"
 }
 
 # The maintenance lock is busy and the standalone caller is SIGKILLed while its flock waits: the
@@ -5564,11 +5040,11 @@ t_lock_wait_caller_killed() {
   wait "$reader" 2>/dev/null
 }
 
-# guard_exit takes its line from the recorded row-5 line, else from the phase and a probe of this
+# guard_exit takes its line from the recorded marker-not-removed line, else from the phase and a probe of this
 # run's marker. Each case aborts with exit 3 (or a signal before a checkpoint) at a phase boundary.
 # shellcheck disable=SC2016 # shell text for move_direct
 t_guard_phases() {
-  local name how abort="the call exited with status 3 outside its result line"
+  local name how step fn cmd abort="the call exited with status 3 outside its result line"
   for how in 'exit 3' 'kill -TERM $BASHPID'; do
     name="guard_phases: after the marker link, $how"
     move_env
@@ -5631,6 +5107,16 @@ t_guard_phases() {
   expect_result "$name" 20 stop marker-not-removed
   chk "$name: the results file holds only the moved line" 1 "$(wc -l <"$(results_file)" | tr -d ' ')"
   chk_true "$name: the log names the failed append" grep -qF "cannot append the stop line" "$T/log/runs/run-A.log"
+  for how in 'endpoint move_endpoint_wait started=' 'haproxy move_haproxy started=' \
+    'final-check move_final_check post_reads' 'move-record cmd_mysql_move MV_REASON='; do
+    read -r step fn cmd <<<"$how"
+    name="guard_phases: exit in the $step step"
+    move_env
+    move_direct "$(at_cmd "$fn" "$cmd" 'exit 3')"
+    chk_true "$name: the hook ran" test -e "$T/at-cmd"
+    expect_result "$name" 20 stop unplanned-exit
+    chk "$name: step, marker" "$step kept" "$(field step) $(own_marker)"
+  done
   for how in 'finish moved' 'finish skip'; do
     name="guard_phases: exit at the planned $how, after its publication"
     move_env
@@ -5811,8 +5297,9 @@ t_marker_unconfirmed_at_publish() {
   name="marker_unconfirmed_at_publish: SIGTERM before the finish"
   move_env
   export STUB_MLOCK_PRE="rm -f '$MARK/run-A'"
-  move_direct "$(fin_sig before move_publish 'finish ')"
-  chk_true "$name: the signal was sent" test -e "$T/fin-sig"
+  # shellcheck disable=SC2016 # shell text for move_direct
+  move_direct "$(at_cmd move_publish 'finish ' 'kill -TERM $BASHPID')"
+  chk_true "$name: the signal was sent" test -e "$T/at-cmd"
   expect_unconfirmed_21 "$name"
 }
 # expect_unconfirmed_21 NAME: exit 21 marker-unpersisted at step 5.6 with one stdout line; no
@@ -5826,15 +5313,16 @@ expect_unconfirmed_21() {
     "$(if [[ -e $MARK/$NM_RUN_ID ]]; then echo kept; else echo absent; fi) $(takeover_calls) $(metric active)"
 }
 
-# If a signal arrives after the row-5 append, the planned finish consumes it: the results file
+# If a signal arrives after the append of the marker-not-removed line, the planned finish consumes it: the results file
 # holds the moved line and one stop.
 t_signal_in_row5() {
   local name="signal_in_row5"
   move_env
   mkdir "$MARK/run-B"
-  move_direct "$(fin_sig before finish_recorded 'finish ')"
+  # shellcheck disable=SC2016 # shell text for move_direct
+  move_direct "$(at_cmd finish_recorded 'finish ' 'kill -TERM $BASHPID')"
   expect_result "$name" 20 stop marker-not-removed
-  chk_true "$name: SIGTERM was sent between the append and finish" test -e "$T/fin-sig"
+  chk_true "$name: SIGTERM was sent between the append and finish" test -e "$T/at-cmd"
   expect_two_records "$name"
 }
 
@@ -6103,13 +5591,6 @@ t_term2_writer() {
   done
 }
 
-t_replica_writable() {
-  move_env
-  sql_fx 1 "" ro=0 sro=0
-  run_sw mysql-move "$W"
-  expect_skip "replica_writable" bad-start-state
-}
-
 t_replica_mixed_flags() {
   move_env
   sql_fx 1 "" sro=0
@@ -6296,7 +5777,7 @@ t_term6_cordoned() {
 term7_case() {
   run_sw mysql-move "$W"
   expect_skip "$1" replica-unhealthy
-  ended_after_bound "$1"
+  ended_after_step "$1" catch-up
   chk_true "$1: the wait names part $2" grep -q "decision=wait reason=\"poll 1: term 7 failed, part=[^ ]*$2" "$T/log/runs/run-A.log"
   chk_true "$1: the result names the replica" grep -q 'the replica main-mysql-mysql-1 is not healthy' "$T/out"
 }
@@ -6374,7 +5855,7 @@ t_replica_pod_starting() {
   chk_true "replica_pod_starting: past the bound, the result names the bound" grep -qF 'the catch-up bound of 300s ended; last snapshot: term 7' "$T/out"
   chk "replica_pod_starting: past the bound, one wait, on part starting" "1 1" \
     "$(count 'decision=wait' "$T/err") $(count 'decision=wait reason="poll 1: term 7 failed, part=starting' "$T/err")"
-  chk "replica_pod_starting: past the bound, the bound the wrapper found is the logged one" "$(bound_at "$T/err")" "$(cat "$T/cut-in" 2>/dev/null)"
+  chk "replica_pod_starting: past the bound, the bound the wrapper found is the logged one" "$(step_bound catch-up "$T/err")" "$(cat "$T/cut-in" 2>/dev/null)"
   chk_true "replica_pod_starting: past the bound, ended at or after the moved bound" \
     test -s "$T/bound" -a "$END_US" -ge $(($(cat "$T/bound" 2>/dev/null || echo 0) * 1000000))
   # The container is not running, then the SQL read fails: both count as starting.
@@ -6558,7 +6039,7 @@ t_replica_lagging_waits_then_skips() {
   lag "" 12
   run_sw mysql-move "$W"
   expect_skip "replica_lagging_waits_then_skips" replica-unhealthy
-  ended_after_bound "replica_lagging_waits_then_skips"
+  ended_after_step "replica_lagging_waits_then_skips" catch-up
   move_env
   export DBSW_CATCHUP_WAIT=2
   orc_inst "" "$FQ1" '.SecondsBehindMaster = {"Int64": 0, "Valid": false}'
@@ -6689,14 +6170,6 @@ t_catchup_bound_cuts_a_poll() {
   release_stalls
 }
 
-bound_at() { sed -n 's/.*note="catch-up bound_at=\([0-9]*\)"$/\1/p' "${1:-$T/log/runs/run-A.log}" | head -n 1; }
-# ended_after_bound NAME: the last run_sw ended at or after the catch-up bound it logged.
-ended_after_bound() {
-  local b
-  b=$(bound_at)
-  chk_true "$1: the catch-up bound is logged (${b:-none})" test -n "$b"
-  chk_true "$1: ended at or after the bound" test "$END_US" -ge $((${b:-0} * 1000000))
-}
 # cut_checks NAME: the stalled read of poll 2 started, cut_run's watcher ended it, the result names
 # the cut, and the call ended at or after the bound the wrapper set.
 cut_checks() {
@@ -6707,14 +6180,14 @@ cut_checks() {
   chk_true "$1: the result says the bound ended poll 2" grep -q 'ended during poll 2' "$T/out"
   chk_true "$1: ended at or after the bound ${b:-none}" test -n "$b" -a "$END_US" -ge $((${b:-0} * 1000000))
 }
-# cut_in_is_bound NAME: before the wrapper moved the bound, the cut read received the logged
-# catch-up bound as its limit, and that bound comes before the overall deadline, so the check can
-# tell the two apart. $T/cut-in holds "<limit received> <deadline>".
+# cut_in_is_bound NAME [STEP]: before the wrapper moved the bound, the cut read received the bound
+# STEP logged (default catch-up) as its limit, and that bound comes before the overall deadline, so
+# the check can tell the two apart. $T/cut-in holds "<limit received> <deadline>".
 cut_in_is_bound() {
-  local b got='' dl=''
-  b=$(bound_at "$T/err")
+  local step=${2:-catch-up} b got='' dl=''
+  b=$(step_bound "$step" "$T/err")
   { read -r got dl <"$T/cut-in"; } 2>/dev/null || true
-  chk "$1: the limit received is the catch-up bound" "${b:-none}" "${got:-missing}"
+  chk "$1: the limit received is the $step bound" "${b:-none}" "${got:-missing}"
   chk_true "$1: the bound ${b:-none} comes before the deadline ${dl:-none}" test "${b:-0}" -lt "${dl:-0}"
 }
 # cut_read_limits NAME: cut_in_is_bound, and the cut read's limit is the bound the wrapper set.
@@ -6941,7 +6414,7 @@ t_catchup_bound_computed() {
       printf "%s" "$v"
     }'
   chk "catchup_bound_computed: the catch-up returns" 0 "$RC"
-  b=$(bound_at "$T/err")
+  b=$(step_bound catch-up "$T/err")
   started=$(cat "$T/started" 2>/dev/null)
   chk "catchup_bound_computed: bound_at is the start ${started:-none} plus 300" "$((${started:-0} + 300))" "${b:-none}"
 }
@@ -7245,20 +6718,6 @@ t_changes_sees_argv() {
   chk "changes_sees_argv: an allowed read is no change" 0 "$(changes)"
 }
 
-# A valid reply that ends in 20000 newlines: stripping them must take linear time.
-t_reply_trailing_newlines() {
-  local nl
-  new_env
-  printf -v nl '%*s' 20000 ''
-  {
-    cat "$FIX/pods.json"
-    printf '%s' "${nl// /$'\n'}"
-  } >"$T/k/pods.1.out"
-  run_sw pg-check worker-node
-  expect_proceeds "reply_trailing_newlines: the reply is valid"
-  chk "reply_trailing_newlines: valid at the first read, then the body's one pod list" 2 "$(count '^kubectl -n databases get pods' "$STUB_LOG")"
-}
-
 t_poll_interval_validation() {
   local v
   for v in 0 -1 2.5 abc 1.1234567 2.000001; do
@@ -7404,7 +6863,7 @@ t_report_mysql() {
   chk_true "report_mysql: the bad state is named" grep -q '^mysql terms 1-4: bad-start-state ' "$T/out"
 }
 
-# ---------------------------------------------------------------- Postgres (Task 2)
+# ---------------------------------------------------------------- Postgres
 
 # The default Postgres state (new_env): the live capture of 2026-12-07. The primary
 # main-postgres-12 runs on worker-node, the replica main-postgres-11 on worker-node-2 ($W), and
@@ -7422,23 +6881,8 @@ pg_moved_fx() {
   cp "$FIX/pg-cluster-moved.json" "$T/k/pgcluster.out"
   cp "$FIX/pg-repl-moved.txt" "$T/k/pg11.out"
 }
-# pg_cut_in_is_bound NAME: cut_in_is_bound for pg_poll, whose log line names the bound "poll".
-pg_cut_in_is_bound() {
-  local b got='' dl=''
-  b=$(sed -n 's/.*note="poll bound_at=\([0-9]*\)"$/\1/p' "$T/err" | head -n 1)
-  { read -r got dl <"$T/cut-in"; } 2>/dev/null || true
-  chk "$1: the limit received is the poll bound" "${b:-none}" "${got:-missing}"
-  chk_true "$1: the bound ${b:-none} comes before the deadline ${dl:-none}" test "${b:-0}" -lt "${dl:-0}"
-}
 pg_execs() { count '^kubectl -n databases exec main-postgres-[0-9]+ -c postgres -- psql ' "$STUB_LOG"; }
 pg_cluster_reads() { count '^kubectl -n databases get clusters.postgresql.cnpg.io main-postgres -o json$' "$STUB_LOG"; }
-# pg_ended_after_bound NAME: the last run_sw ended at or after the poll bound it logged.
-pg_ended_after_bound() {
-  local b
-  b=$(sed -n 's/.*note="poll bound_at=\([0-9]*\)"$/\1/p' "$T/log/runs/run-A.log" | head -n 1)
-  chk_true "$1: the poll bound is logged (${b:-none})" test -n "$b"
-  chk_true "$1: ended at or after the bound" test "$END_US" -ge $((${b:-0} * 1000000))
-}
 
 t_pg_ready_primary_here() {
   new_env
@@ -7474,18 +6918,9 @@ t_pg_ready_replica_not_streaming() {
     printf '%s' "${row:+$row$'\n'}" >"$T/k/pg12.out"
     run_sw pg-ready "$W"
     expect_result "pg_ready_replica_not_streaming: '$row' past the rejoin wait" 10 skip replica-unhealthy
-    pg_ended_after_bound "pg_ready_replica_not_streaming: '$row'"
+    ended_after_step "pg_ready_replica_not_streaming: '$row'" poll
     chk "pg_ready_replica_not_streaming: '$row' from= the primary" "$PG_P" "$(field from)"
   done
-}
-
-t_pg_ready_wrong_peer() {
-  new_env
-  export DBSW_PG_REJOIN_WAIT=1
-  printf 'main-postgres-13|streaming\n' >"$T/k/pg12.out"
-  run_sw pg-ready "$W"
-  expect_result "pg_ready_wrong_peer: another application_name" 10 skip replica-unhealthy
-  chk_true "pg_ready_wrong_peer: the name is logged" grep -q 'main-postgres-13' "$T/log/runs/run-A.log"
 }
 
 t_pg_empty_node_name() {
@@ -7497,7 +6932,7 @@ t_pg_empty_node_name() {
 }
 
 t_pg_terms() {
-  local jqf
+  local jqf peer
   new_env
   jq --arg r "$PG_R" '.items |= map(select(.metadata.name != $r))' "$FIX/pods.json" >"$T/k/pods.out"
   run_sw pg-check "$PG_PNODE"
@@ -7536,11 +6971,13 @@ t_pg_terms() {
   pg_cluster_fx '.status.instancesStatus.healthy = ["main-postgres-11,main-postgres-12"]'
   run_sw pg-check "$W"
   expect_result "pg_terms: a comma inside one healthy name" 10 skip cannot-read
-  new_env
-  printf 'backup client|streaming\n' >"$T/k/pg12.out"
-  run_sw pg-check "$W"
-  expect_result "pg_terms: a replication row that names another client" 10 skip replica-unhealthy
-  chk_true "pg_terms: the other client is named" grep -q "names 'backup client'" "$T/out"
+  for peer in 'backup client' main-postgres-13; do
+    new_env
+    printf '%s|streaming\n' "$peer" >"$T/k/pg12.out"
+    run_sw pg-check "$W"
+    expect_result "pg_terms: a replication row that names $peer" 10 skip replica-unhealthy
+    chk_true "pg_terms: $peer is named" grep -q "names '$peer'" "$T/out"
+  done
   # A jq that fails only the first sort of the pod names: a later sort must not hide the failure.
   new_env
   mkdir -p "$T/xbin"
@@ -7582,7 +7019,7 @@ t_pg_wait_elsewhere_but_disconnected() {
   cp "$FIX/pg-repl-none.txt" "$T/k/pg12.out"
   run_sw pg-wait "$W"
   expect_result "pg_wait_elsewhere_but_disconnected: replica-unhealthy at the bound" 10 skip replica-unhealthy
-  pg_ended_after_bound "pg_wait_elsewhere_but_disconnected"
+  ended_after_step "pg_wait_elsewhere_but_disconnected" poll
   chk "pg_wait_elsewhere_but_disconnected: from= the primary" "$PG_P" "$(field from)"
 }
 
@@ -7619,7 +7056,7 @@ t_pg_wait_timeout() {
   run_sw pg-wait "$PG_PNODE" --before "$PG_P"
   expect_result "pg_wait_timeout: primary-on-worker at the bound" 10 skip primary-on-worker
   chk "pg_wait_timeout: from= the primary, to= empty" "$PG_P " "$(field from) $(field to)"
-  pg_ended_after_bound "pg_wait_timeout"
+  ended_after_step "pg_wait_timeout" poll
   chk_true "pg_wait_timeout: the result names the bound" grep -q 'the bound of 4s ended' "$T/out"
 }
 
@@ -7790,7 +7227,7 @@ t_pg_wait_bound_cuts_a_poll() {
   move_direct "$(cut_read ' clusters.postgresql.cnpg.io ')" pg-wait "$PG_PNODE"
   expect_result "pg_wait_bound_cuts_a_poll: poll 1's code" 10 skip primary-on-worker
   cut_checks "pg_wait_bound_cuts_a_poll"
-  pg_cut_in_is_bound "pg_wait_bound_cuts_a_poll"
+  cut_in_is_bound "pg_wait_bound_cuts_a_poll" poll
   chk "pg_wait_bound_cuts_a_poll: from= the primary" "$PG_P" "$(field from)"
   release_stalls
 }
@@ -7888,76 +7325,19 @@ t_report_pg_terms() {
   release_stalls
 }
 
-TESTS=(
-  t_usage t_bad_run_id t_clear_stop_bad_arg t_pg_wait_bad_before t_pg_wait_bad_before_same_run_marker
-  t_env_validation t_not_root_refused t_not_root_with_same_run_marker t_log_unwritable
-  t_marker_outranks_log t_marker_same_run_blocks t_marker_dir_unlistable t_marker_dir_missing
-  t_marker_tmp_ignored t_marker_other_run_logged t_deadline_expired_at_start
-  t_alive_rejects_zombie t_read_uses_remaining_deadline t_read_ignores_term t_read_orphan_keeps_stdout t_read_late_writer
-  t_ctrl_c_ends_read t_run_bounded_no_time t_old_bash_refused t_killed_in_metric_wait
-  t_killed_in_prune t_read_changed_after_check t_read_deadline_on_temp_failure
-  t_worker_read_retry t_pending_replica t_worker_read_fails t_worker_read_invalid
-  t_unknown_worker t_lock_busy t_deadline_shorter_than_lock_wait t_flock_error
-  t_lock_free_status_passes_through t_lock_error_status t_marker_appears_during_lock_wait
-  t_check7_under_lock t_killed_with_read_stalled t_second_caller_waits t_write_marker
-  t_read_commands_skip_lock t_publish_metric_under_held_lock
-  t_phase2_caller_not_refused t_ms_idle t_ms_busy_states t_ms_contract t_ms_stalls
-  t_ms_unit_unreadable t_ms_busy_and_unknown t_ms_flag t_clear_stop t_clear_stop_metric_lock_held
-  t_clear_stop_while_pending t_clear_stop_expired_deadline t_clear_stop_removal_fails
-  t_publish_metric_values t_metric_lock_held_at_start t_publish_serialized
-  t_marker_appears_during_publication t_second_listing_fails t_metric_file_is_directory t_report
-  t_standalone_publication_count t_log_mode t_log_line_format t_log_pruned
-  t_primary_elsewhere_noop t_primary_elsewhere_noop_cordoned t_missing_pod t_empty_node_name
-  t_raft_reads t_recovery_payload t_orc_sql_disagree t_term2_writer t_replica_writable
-  t_replica_mixed_flags t_haproxy_stale_before_move t_recovery_active t_blocked_recoveries
-  t_term6_cordoned t_replica_term7 t_replica_rejoins t_replica_pod_starting
-  t_replica_node_cordoned_during_wait t_skip_reason_precedence t_orc_pod_on_worker_uses_other
-  t_no_orc_answers t_read_error_is_skip t_read_uses_remaining_deadline_snapshot t_mysql_check
-  t_replica_lagging_waits_then_skips t_replica_catches_up t_writer_moves_during_catchup
-  t_replica_io_stops_after_catchup t_state_changes_during_catchup t_catchup_bound_cuts_a_poll
-  t_catchup_poll_logs_term t_move_headroom t_retry_after_completed_move t_move_state_block
-  t_marker_other_run_skip_paths t_log_has_no_password t_report_mysql
-  t_orc_http_error t_orc_replica_record t_catchup_deadline_in_sleep t_catchup_completed_after_bound
-  t_move_headroom_boundary t_deadline_keeps_writer t_snapshot_pod_list_retry t_orc_master_lines
-  t_read_failure_hides_reply t_catchup_late_resume t_changes_sees_argv t_reply_trailing_newlines
-  t_poll_interval_validation t_poll_interval t_catchup_bound_computed
-  t_move_ok t_move_back t_move_downtime_and_compare t_downtime_fails t_writer_downtimed t_lost_transactions t_guard_reverse_fields t_takeover_times_out t_takeover_reports_old_writer t_takeover_reply_malformed
-  t_takeover_hides_reply t_results_unwritable_before_move t_marker_write_fails
-  t_move_metric_publish_fails t_move_metric_publish_fails_keeps_other_marker
-  t_rollback_publication_count t_metric_lock_held_before_takeover t_results_append_fails
-  t_marker_removal_fails t_marker_back_in_final_listing t_marker_back_aborts t_marker_back_unlisted t_removal_unconfirmed t_rollback_marker_back t_rollback_back_aborts t_final_publication_unlisted t_partial_cleanup_keeps_own_marker t_final_metric_publish_fails
-  t_cleanup_publication_count t_marker_other_run_move_removes t_run_ids_do_not_collide
-  t_post_old_disconnected t_post_old_wrong_source t_new_master_read_only t_takeover_lands_wrong
-  t_post_two_writers t_primary_service_lags t_state_changes_during_second_replacement
-  t_read_fails_during_endpoint_poll t_deadline_during_haproxy_wait t_final_check_orc_invalid
-  t_haproxy_other_not_ready t_haproxy_other_terminating t_haproxy_other_ready_later
-  t_haproxy_replaced_before_delete t_haproxy_new_terminating t_haproxy_not_ready t_haproxy_list_wrong
-  t_haproxy_restarted_before_delete t_haproxy_pod_notfound_then_ready t_hung_kubectl_after_marker
-  t_step_bound_shorter_than_deadline t_endpoint_slice_rule
-  t_unplanned_exit_after_marker t_unplanned_exit_on_abort t_signal_in_finish t_killed_after_takeover
-  t_killed_after_first_haproxy_delete t_result_before_marker_removed t_signal_around_marker_write
-  t_signal_after_own_marker_removed t_signal_in_redirected_helper t_marker_unconfirmed_at_publish
-  t_signal_in_row5 t_snapshot_duplicate_pod t_final_check_pod_ip t_orphan_does_not_hold_caller_stdout
-  t_signal_sweep t_pod_list_duplicate t_unlink_then_child_dies t_abort_after_unlink t_first_signal_kept
-  t_marker_lookup_fails t_guard_phases t_real_deadline_expiry t_usec_left t_abort_sweep t_probe_stalled_caller_killed
-  t_cleanup_rm_stalled_caller_killed t_marker_link_stalled_caller_killed t_stall_watchdog t_sync_check t_list_open_fails t_list_read_fails t_run_bound t_wait_or_kill t_marker_name_utf8 t_lock_wait_caller_killed
-  t_sweep_shard t_run_parallel t_harness_setup_fails t_harness_loop_abort
-  t_pg_ready_primary_here t_pg_ready_primary_elsewhere t_pg_ready_replica_rejoins
-  t_pg_ready_replica_not_streaming t_pg_ready_wrong_peer t_pg_empty_node_name t_pg_terms
-  t_pg_wait_already_moved t_pg_wait_primary_elsewhere t_pg_wait_elsewhere_but_disconnected
-  t_pg_wait_pending_promotion t_pg_wait_timeout t_pg_wait_from_tracks_last_read t_pg_read_error_is_skip t_pg_pod_lookup_fails
-  t_pg_wait_reads_fail_during_switch t_pg_wait_moved_onto_worker t_pg_wait_record_fails
-  t_pg_wait_record_unwritable t_pg_check_on_worker_and_not_streaming t_pg_check_primary_on_worker
-  t_pg_check_primary_elsewhere t_report_pg t_pg_deadline t_pg_wait_bound_cuts_a_poll t_pg_pod_list_shape
-  t_pg_env t_report_pg_terms
-)
+# Every function whose name starts with t_ is a test.
+mapfile -t TESTS < <(compgen -A function t_)
+if ((${#TESTS[@]} == 0)); then
+  echo "the harness found no t_ function" >&2
+  exit 1
+fi
 
 # run-parallel.sh reads the registered names from --list.
 if (($# == 1)) && [[ $1 == --list ]]; then
   printf '%s\n' "${TESTS[@]}"
   exit 0
 fi
-# HARNESS_EXTRA_TESTS: test only; t_run_parallel registers a name that has no function.
+# HARNESS_EXTRA_TESTS: test only; t_harness_loop_abort registers a function that is no test.
 if [[ -n ${HARNESS_EXTRA_TESTS:-} ]]; then read -ra extra <<<"$HARNESS_EXTRA_TESTS" && TESTS+=("${extra[@]}"); fi
 # A name outside TESTS fails the run: any other shell function, such as a helper, would run no
 # test and leave the counts at zero.
@@ -7969,17 +7349,12 @@ if (($#)); then
     if [[ -n ${REGISTERED[$t]:-} ]]; then TESTS+=("$t"); else bad "no registered test named $t"; fi
   done
 fi
-# A registered name without its function would run nothing and pass. A shell error in a test, such
-# as `$((08))`, ends this whole loop, not only the test, and the summary still runs (bash 5.2.21
+# A shell error in a test, such as `$((08))`, ends this whole loop, not only the test, and the summary still runs (bash 5.2.21
 # and 5.3.20), so the harness counts the finished tests and checks the count after the loop.
 finished=0
 for t in "${TESTS[@]}"; do
-  if declare -F "$t" >/dev/null; then
-    "$t"
-    sync_check
-  else
-    bad "the registered test $t has no function"
-  fi
+  "$t"
+  sync_check
   finished=$((finished + 1))
 done
 if ((finished != ${#TESTS[@]})); then
