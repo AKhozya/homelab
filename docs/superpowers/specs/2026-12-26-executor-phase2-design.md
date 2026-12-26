@@ -30,7 +30,7 @@ rather than connecting directly". The owner accepted these differences from toda
 | The owner accepts the risk in the README's 1 MiB rule for Voiceflow, agentic-coding-school, superlogical and Context7, as for Exa. Each app still joins `bots` only after the owner approves Percy's tool list for it (section "Servers") | owner, 2026-12-26 |
 | The owner accepts that a read-only tool on Percy's list can gain a field that writes between two quarterly re-reads | owner, 2026-12-26 |
 | Home Assistant stays out of phase 2: the owner does not use an MCP server for it | owner, 2026-12-26 |
-| DeepWiki is not added. Exa already searches and fetches GitHub pages, and agents read repos with `gh` | owner left it to the author, 2026-12-26 |
+| The author leaves DeepWiki out of phase 2. Exa already searches and fetches GitHub pages, and agents read repos with `gh` | owner left it to the author, 2026-12-26 |
 
 ## Goals, non-goals, anti-goals
 
@@ -41,7 +41,7 @@ rather than connecting directly". The owner accepted these differences from toda
 | Goal | Percy's connection lists exactly the tools the owner approved |
 | Non-goal | New limits on the Mac clients. The apps set no Executor approval rule (`always()`): with the Mac's `browser` mode, each would add a browser prompt that the owner does not have today |
 | Non-goal | mirroir, Codex `node_repl` and the claude.ai connectors (phase 1 design, section 8) |
-| Non-goal | Home Assistant (Decisions). The Mac's local `homeassistant` registration in the homelab project is left as it is |
+| Non-goal | Home Assistant (Decisions). The Mac keeps its local `homeassistant` registration in the homelab project |
 | Non-goal | A nightly backup of Executor's volume (the phase 1 decision stands) |
 | Anti-goal | A server's sign-in or API key reaching Percy's users in a tool reply |
 | Anti-goal | A tool that changes something reaching Percy on a server the owner kept read-only |
@@ -87,7 +87,7 @@ counts as change.
 
 **What a named list does not catch.** A server can keep a tool's name and later give it a
 field that writes. Percy would keep that tool. The author re-reads the tools on Percy's lists
-for those two servers and Context7 at each quarterly rebuild drill. Between drills the risk stays open; the owner accepted it (Decisions).
+for those two servers and Context7 at each quarterly rebuild drill. The owner accepts the risk between quarterly re-reads (Decisions).
 
 On Voiceflow, Percy's connection also uses a named list, of every tool at the move. On Context7 it names `resolve-library-id` and `query-docs`. The reason is the same: a new tool reaches Percy only through a PR.
 
