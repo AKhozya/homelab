@@ -34,8 +34,8 @@
 # Never exits non-zero from Phase A timeout — boot must proceed.
 # Exits non-zero if UFW is not active (Phase F), if every reload failed (Phase E), if a canary
 # chain is missing (Phase D), if phase G or H did not complete, if phase C cannot write the due
-# marker, or if a boot run cannot open or lock the repair lock → systemd marks service failed →
-# alerts fire.
+# marker, or if a boot run cannot open the repair lock → systemd marks service failed → alerts
+# fire. If another repair still holds the lock, a boot run exits 0.
 
 set -uo pipefail
 
