@@ -18,6 +18,11 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-26 — A check of the tunnel routes, faster node tests
+
+- **Tunnel routes:** a pre-commit hook refuses a commit if the two route lists in `cloudflared-config-secret.yaml` differ.
+- **Node test harness:** `run-all.sh` runs two scenarios at once.
+
 ### 2026-12-26 — Validate fetches its schemas with git and retries refused downloads
 
 From 2026-12-24 to 2026-12-26, 31 of 98 Validate runs had a failed job. One failure was real.

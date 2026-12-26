@@ -53,7 +53,7 @@ The `monitoring` namespace has its own set (`csp`, `rate-limit-standard`, `redir
   | `cloudflared-route-sync-egress` | `app.kubernetes.io/name: cloudflared-route-sync` |
 
 ## Cloudflare Tunnel
-- Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = the hostname in both keys of that Secret, NOT a 2nd Ingress**: cloudflared sends `config.yaml` to Cloudflare, and the hourly route check compares `tunnel-config.json`.
+- Central config: `infrastructure/configs/cloudflare/cloudflared.yaml` + SOPS Secret `cloudflared-config-secret.yaml` (source of truth for external hostnames). **New external app = the hostname in both keys of that Secret, NOT a 2nd Ingress**: cloudflared sends `config.yaml` to Cloudflare, and the hourly route check compares `tunnel-config.json`. If the two lists differ, the pre-commit hook `tunnel-hosts` refuses the commit. It needs the SOPS key, so it checks nothing in CI or on a machine without the key.
 - Externally exposed (verified 2026-12-24 from SOPS; re-derive: `sops -d infrastructure/configs/cloudflare/cloudflared-config-secret.yaml | grep hostname`): authentik, couchdb, audiobooks, linkwarden, stirling, mealie, paperless, immich
 - Config sync via `PUT /accounts/{acct}/cfd_tunnel/{tunnel}/configurations` from the SOPS Secret. The account and tunnel IDs are in Secret `cloudflare-tunnel-mgmt-token`.
 
