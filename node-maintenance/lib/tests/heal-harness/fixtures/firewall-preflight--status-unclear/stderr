@@ -1,0 +1,8 @@
+[firewall-preflight] starting (pid=N)
+[firewall-preflight] settle: max=90s window=5s stable=3 (signal=xtables-lock+ufw-hash)
+[firewall-preflight] settle: ok (lock=free ufw_hash=e3b0c44298fc stable=3 elapsed=25s lock_busy=0)
+[firewall-preflight] modprobe: ensuring 10 modules loaded
+[firewall-preflight] modprobe: loaded=10 failed=0
+[firewall-preflight] ufw-state: ufw status is unclear — no flush-all, left to the firewall role: ERROR: problem running ip6tables
+[firewall-preflight] probe: ufw status verbose=fail (total=1 fails=1)
+[firewall-preflight] complete

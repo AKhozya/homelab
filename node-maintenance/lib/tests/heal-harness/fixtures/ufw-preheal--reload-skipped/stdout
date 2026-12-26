@@ -1,0 +1,1 @@
+REPAIR_FAILED: ufw reload, was missing: /usr/sbin/iptables ufw-logging-deny — Firewall not enabled (skipping reload)

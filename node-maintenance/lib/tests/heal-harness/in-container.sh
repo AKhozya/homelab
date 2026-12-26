@@ -35,6 +35,9 @@ EOF
 # If a CP heal scenario uses the default ip stub, it expects a LAN default route.
 echo 'echo "default via 192.0.2.1 dev enp3s0 proto static"' >/harness/behavior/ip
 echo 'echo harness-node' >/harness/behavior/hostname
+# If a clusterip-heal scenario uses the default curl stub, the control plane's API server answers.
+# A live node's API server answers this request, which carries no credentials, with 401.
+echo 'case "$*" in *"https://192.168.1.127:6443/healthz") printf 401 ;; esac' >/harness/behavior/curl
 echo harness-node >/etc/hostname
 
 # stub_at PATH: a logging stub at an absolute path the script calls directly (a probe script).
@@ -91,6 +94,64 @@ EOF
 k3s_running() {
 	behave systemctl <<'EOF'
 case "$*" in *"show -p MainPID --value k3s-agent.service"*) echo 1 ;; esac
+EOF
+}
+
+# ufw_model: UFW enabled, and a small kernel for the watchdog, pre-heal and preflight scenarios. The
+# rules files declare 3 chains per family. State in /harness/ufw/, which a scenario sets:
+#   absent-<chain>    the chain is missing: -L exits 1, and -N creates it empty
+#   unread-<chain>    -L exits 4 (lock busy)
+#   blip-<chain>      the first -L of the chain exits 1, later ones find it
+#   status            what ufw status prints, "active" by default. An "ERROR..." text exits 1.
+#   reload            fail: exits 1. skip: exits 0 and says so. Else it fills the empty chains and
+#                     sets status to active, or to the text in after-reload
+#   enable            fail: exits 1. Else it sets status to active
+# As in UFW, a missing ufw6 chain makes ufw status fail, unless the status file says inactive.
+ufw_model() {
+	mkdir -p /harness/ufw /etc/ufw
+	echo 'ENABLED=yes' >/etc/ufw/ufw.conf
+	printf '%s\n' '*filter' ':ufw-before-input - [0:0]' ':ufw-logging-deny - [0:0]' 'COMMIT' >/etc/ufw/before.rules
+	printf '%s\n' '*filter' ':ufw-user-input - [0:0]' 'COMMIT' >/etc/ufw/user.rules
+	printf '%s\n' '*filter' ':ufw6-before-input - [0:0]' ':ufw6-logging-deny - [0:0]' 'COMMIT' >/etc/ufw/before6.rules
+	printf '%s\n' '*filter' ':ufw6-user-input - [0:0]' 'COMMIT' >/etc/ufw/user6.rules
+	stub_at /lib/ufw/ufw-init
+	for c in iptables ip6tables; do
+		behave "$c" <<'EOF'
+s=/harness/ufw
+case "$1" in
+-L)
+	if [ -f "$s/unread-$2" ]; then rc=4
+	elif [ -f "$s/absent-$2" ]; then rc=1
+	elif [ -f "$s/blip-$2" ]; then rm "$s/blip-$2"; rc=1; fi
+	;;
+-N) rm "$s/absent-$2"; touch "$s/empty-$2" ;;
+-X) if [ -f "$s/empty-$2" ]; then rm "$s/empty-$2"; touch "$s/absent-$2"; else rc=4; fi ;;
+esac
+EOF
+	done
+	behave ufw <<'EOF'
+s=/harness/ufw
+case "$*" in
+status*)
+	st=$(cat "$s/status" 2>/dev/null || echo active)
+	if [ "$st" != inactive ] && ls "$s"/absent-ufw6-* >/dev/null 2>&1; then st='ERROR: problem running ip6tables'; fi
+	case $st in
+	ERROR*) echo "$st"; rc=1 ;;
+	*) echo "Status: $st" ;;
+	esac
+	;;
+reload)
+	case $(cat "$s/reload" 2>/dev/null) in
+	fail) echo 'ERROR: problem running iptables'; sed -i 's/yes/no/' /etc/ufw/ufw.conf; rc=1 ;;
+	skip) echo 'Firewall not enabled (skipping reload)' ;;
+	*) rm -f "$s"/empty-* "$s/status"; [ ! -f "$s/after-reload" ] || cp "$s/after-reload" "$s/status" ;;
+	esac
+	;;
+'--force enable')
+	if [ "$(cat "$s/enable" 2>/dev/null)" = fail ]; then echo 'ERROR: problem running iptables'; rc=1
+	else rm -f "$s/status"; echo 'Firewall is active and enabled on system startup'; fi
+	;;
+esac
 EOF
 }
 
@@ -332,7 +393,9 @@ sed -i 's/pid=[0-9]*/pid=N/g' /out/calls /out/stdout /out/stderr
 sed -i -E 's/: line [0-9]+: /: line N: /' /out/stderr
 find /var/lib/node_exporter/textfile -maxdepth 1 -type f -exec cp -p {} /out/textfile/ \;
 for f in "${OUT_FILES[@]}"; do
-	if [ -f "$f" ]; then cp "$f" "/out/state/$(echo "$f" | tr '/' '_')"; fi
+	# The repo's .gitignore drops *.log, so a log is saved without its extension.
+	name="${f//\//_}"
+	if [ -f "$f" ]; then cp "$f" "/out/state/${name%.log}"; fi
 done
 # Leftover temp files show up here: every directory the scripts write into, by name and mode.
 {
@@ -346,4 +409,4 @@ done
 	fi
 } | sort >/out/listing
 # mktemp's random suffix would change the fixture on every run.
-sed -i -E 's/(ufw-heal-kube-proxy-resync)\.[A-Za-z0-9]{6}/\1.TMP/g' /out/calls /out/stdout /out/stderr /out/listing
+sed -i -E 's/(ufw-heal-kube-proxy-resync|rkhunter-scan)\.[A-Za-z0-9]{6}/\1.TMP/g' /out/calls /out/stdout /out/stderr /out/listing

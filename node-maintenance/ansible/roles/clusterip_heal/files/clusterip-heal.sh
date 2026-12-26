@@ -17,7 +17,8 @@
 # :10256). It does NOT see the CNI portmap masquerade wedge (2026-05-30, host-netns reads healthy) —
 # that is handled by ufw-heal + the phase2 nat-jump gate.
 #
-# Safety: acts only when k3s-agent is active AND clusterip-probe.sh confirms WEDGED. A cooldown
+# Safety: acts only when k3s-agent is active AND clusterip-probe.sh confirms WEDGED AND the API server
+# answers this node on the control plane's own address (else the ClusterIP rules are not the fault). A cooldown
 # between restarts and a max-restarts-per-window cap stop a restart that does NOT fix the wedge from
 # repeating; past the cap it backs off and emits a give-up metric so an alert fires — a persistent
 # wedge is a deeper fault, and masking it with endless restarts is worse than surfacing it.
@@ -25,6 +26,7 @@
 set -euo pipefail
 
 PROBE="/etc/node-maintenance/bin/clusterip-probe.sh"
+CP_HEALTHZ="https://192.168.1.127:6443/healthz"         # the API server, without the ClusterIP
 STATE="/var/lib/node-maintenance/clusterip-heal.state" # "window_start count total last_restart"
 METRIC_DIR="/var/lib/node_exporter/textfile"
 METRIC="${METRIC_DIR}/clusterip_heal.prom"
@@ -69,6 +71,19 @@ write_state() { # $1 win  $2 count  $3 total  $4 last
 	state_write "$STATE" "$@"
 }
 
+# 10.43.0.1 leads to the API server on the control plane, so the probe also fails if that server is
+# down, starting or overloaded. This asks it directly, with the codes and the sample count of
+# clusterip-probe.sh. A TCP connect would prove too little: K3s can accept connections on this port
+# before the API server answers.
+cp_api_answers() {
+	local code _
+	for _ in 1 2 3; do
+		code="$(curl -sS -m5 -k -o /dev/null -w '%{http_code}' "$CP_HEALTHZ" 2>/dev/null)" || return 1
+		[ "$code" = 401 ] || [ "$code" = 200 ] || return 1
+		sleep 1
+	done
+}
+
 # k3s-agent must exist + be active. This also makes the script a safe no-op on the CP (no k3s-agent).
 if ! systemctl is-active --quiet k3s-agent.service; then
 	log "k3s-agent not active here — nothing to heal (no-op on CP / agent down)."
@@ -90,6 +105,16 @@ now="$(date +%s)"
 # Healthy → clear wedge metric and exit.
 if "$PROBE" >/dev/null 2>&1; then
 	emit_metric 0 "$total" 0
+	exit 0
+fi
+
+# A k3s-agent restart fixes neither the control plane nor the network to it, and an agent that starts
+# while the API server is down has no server to join. This run writes no state, so it does not count
+# toward the cap, and keeps the metric values, so an earlier wedged or give-up value stays. The touch
+# keeps NodeHealWatchdogStale quiet, because this watchdog still runs.
+if ! cp_api_answers; then
+	log "ClusterIP probe failed, but the API server does not answer this node at $CP_HEALTHZ either — the control plane or the network to it is down, NOT restarting k3s-agent."
+	touch -c "$METRIC" 2>/dev/null || true
 	exit 0
 fi
 

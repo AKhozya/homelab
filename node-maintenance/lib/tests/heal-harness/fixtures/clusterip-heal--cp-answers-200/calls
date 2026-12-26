@@ -1,0 +1,18 @@
+systemctl is-active --quiet k3s-agent.service
+date +%s
+clusterip-probe.sh
+curl -sS -m5 -k -o /dev/null -w %\{http_code\} https://192.168.1.127:6443/healthz
+sleep 1
+curl -sS -m5 -k -o /dev/null -w %\{http_code\} https://192.168.1.127:6443/healthz
+sleep 1
+curl -sS -m5 -k -o /dev/null -w %\{http_code\} https://192.168.1.127:6443/healthz
+sleep 1
+hostname
+logger -t clusterip-heal -- ClusterIP\ DNAT\ WEDGED\ on\ harness-node.
+date +%s
+logger -t clusterip-heal -- restarting\ k3s-agent\ to\ rebuild\ kube-proxy\ chains.
+systemctl restart k3s-agent.service
+date +%s
+sleep 15
+clusterip-probe.sh
+logger -t clusterip-heal -- still\ wedged\ after\ restart\ #2\ —\ will\ re-evaluate\ next\ cycle.

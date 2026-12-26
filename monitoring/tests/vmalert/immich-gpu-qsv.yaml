@@ -1,0 +1,55 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # The gauge holds 0 from minute 10, so after `for: 90m` the alert fires at minute 100.
+  - name: failed probes fire at minute 100
+    interval: 1m
+    input_series:
+      - series: 'immich_gpu_qsv_ok{instance="immich-vm"}'
+        values: '1x9 0x120'
+    alert_rule_test:
+      - eval_time: 99m
+        alertname: ImmichGPUQSVFailed
+        exp_alerts: []
+        groupname: immich-gpu-node-alerts
+      - eval_time: 100m
+        alertname: ImmichGPUQSVFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: immich-vm
+            exp_annotations:
+              summary: "Intel QSV encoding not available on immich-vm"
+              description: >-
+                immich_gpu_qsv_ok=0 for 90 minutes on immich-vm: the hourly vainfo probe of renderD129
+                fails or lists no QSV encoder, so Immich hardware transcoding probably fails. On the node, run
+                LIBVA_DRIVER_NAME=iHD vainfo --display drm --device /dev/dri/renderD129, and check the intel-media-driver
+                package and the kernel log for i915 errors. If NodeHealWatchdogStale fires for immich-gpu-heal too, the value
+                is old: fix the watchdog first.
+        groupname: immich-gpu-node-alerts
+  # One failed probe: the gauge holds 0 for 66 minutes, until the next probe.
+  - name: one failed probe stays silent
+    interval: 1m
+    input_series:
+      - series: 'immich_gpu_qsv_ok{instance="immich-vm"}'
+        values: '1x9 0x65 1x100'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: ImmichGPUQSVFailed
+        exp_alerts: []
+        groupname: immich-gpu-node-alerts
+      - eval_time: 170m
+        alertname: ImmichGPUQSVFailed
+        exp_alerts: []
+        groupname: immich-gpu-node-alerts
+  - name: an unverified probe stays silent
+    interval: 1m
+    input_series:
+      - series: 'immich_gpu_qsv_ok{instance="immich-vm"}'
+        values: '-1x200'
+    alert_rule_test:
+      - eval_time: 200m
+        alertname: ImmichGPUQSVFailed
+        exp_alerts: []
+        groupname: immich-gpu-node-alerts

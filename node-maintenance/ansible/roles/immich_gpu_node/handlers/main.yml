@@ -15,10 +15,11 @@
   ansible.builtin.command: sysctl -p /etc/sysctl.d/99-zz-immich-vm-nopanic.conf
   changed_when: false
 
-# Applies the reset-bug watchdog override (zz-immich-vm-nowatchdog.conf). systemd Manager config
-# (RuntimeWatchdogSec/RebootWatchdogSec) is ONLY re-read on daemon-reexec, never daemon-reload — so a
-# reexec is required to guarantee the watchdog stays disarmed. Safe: PID-1 re-exec preserves state and
-# does not disrupt k3s-agent/containerd (they are not children of the re-exec).
+# Applies the reset-bug watchdog override (zz-immich-vm-nowatchdog.conf). A daemon-reload
+# also re-reads the Manager config (RuntimeWatchdogSec/RebootWatchdogSec) and applies it at once, so
+# before this override is on disk, the hardening role's `Reload systemd` can arm the watchdog.
+# Safe: PID-1 re-exec preserves state and does not disrupt k3s-agent/containerd (they are not
+# children of the re-exec).
 - name: Disarm systemd watchdog
   ansible.builtin.systemd_service:
     daemon_reexec: true

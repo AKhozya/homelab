@@ -58,7 +58,7 @@ readonly ORC_MASTER_RE='^main-mysql-mysql-[0-9]+\.main-mysql-mysql\.databases:33
 readonly IPV4_RE='^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$'
 readonly HAP_ADDR_SUFFIX=.main-mysql-mysql-proxy.databases.svc.cluster.local:3306
 readonly MYSQL_PW_FILE=/etc/mysql/mysql-users-secret/root
-# which-cluster-master needs an instance of the cluster; spike S2 asked through this one.
+# which-cluster-master needs an instance of the cluster, primary or not.
 readonly ORC_ANY_INSTANCE=main-mysql-mysql-0.main-mysql-mysql.databases:3306
 # The three wrappers expand inside the pod, so no password reaches this host's argv or logs.
 # shellcheck disable=SC2016
@@ -96,7 +96,7 @@ PLANNED_EXIT=0
 RESULT_FD=1
 # The first TERM, INT or HUP after the traps are set; sig_check acts on it at the next checkpoint.
 SIG_PENDING=''
-# The row-5 line, status and step-log text, set before finish_recorded's append, so the guard
+# The result line, status and step-log text, set before finish_recorded's append, so the guard
 # logs and prints that line. RECORDED_APPEND_STARTED is 1 once append_result recorded has started;
 # until then the guard appends the line itself.
 RECORDED_LINE=''
@@ -942,9 +942,8 @@ snap_orc() {
 }
 
 # parse_hap_list: the server lines of the mysql-replicas list in READ_OUT. HL_N counts them,
-# HL_NAME1 and HL_ADDR1 hold the first one's name and address, HL_LIST every name. pin.sh
-# replica_servers reads field 2, the server name: the pod IP with dashes. Field 3 is the address
-# HAProxy connects to.
+# HL_NAME1 and HL_ADDR1 hold the first one's name and address, HL_LIST every name. Field 2
+# is the server name: the pod IP with dashes. Field 3 is the address HAProxy connects to.
 parse_hap_list() {
   local list line
   local -a srv
@@ -1272,7 +1271,7 @@ log_state() { # STEP
   log_note "$1" "state: postgres not read here: pg-ready, pg-check and pg-wait log its state"
 }
 
-# mysql_catchup: snapshot, terms, and the catch-up loop (Task 1 step 5.2). Returns only if every
+# mysql_catchup: snapshot, terms, and the catch-up loop (step 5.2). Returns only if every
 # term holds and the writer runs on <worker>; every other outcome ends the call.
 mysql_catchup() {
   local started bound limit poll=1 left left_us last_code='' last_detail='' last_from='' from
@@ -1321,7 +1320,7 @@ mysql_catchup() {
   done
 }
 
-# ---------------------------------------------------------------- the move (Task 1 steps 5.4-5.14)
+# ---------------------------------------------------------------- the move (from step 5.4; the tests use these numbers)
 
 # The Percona operator downtimes the old primary with this reason during its own switchovers, and
 # reports no missing primary while it is set.
@@ -1369,8 +1368,8 @@ marker_state() {
 }
 
 # guard_exit REASON: every exit after the guard is armed other than finish. The line comes from
-# the recorded row-5 line, else from the phase and a probe of this run's marker; only the stop rows
-# append. Only cleaned with this run's marker absent gives moved: in post-moved another run's
+# RECORDED_LINE if it is set, else from the phase and a probe of this run's marker; only the stop
+# cases append. Only cleaned with this run's marker absent gives moved: in post-moved another run's
 # marker may stay. The line goes to the caller before the missing publication, so a failure in
 # the publication cannot leave the caller without it; a SIGPIPE at the print ends the call there.
 guard_exit() {
@@ -1642,7 +1641,7 @@ move_marker() {
 
 readonly MV_ROLLBACK_REASON="cannot publish the stop metric; nothing changed and the marker is removed"
 
-# Step 5.6, with row 3 of "Local write failures": without a published metric the move does not
+# Step 5.6: without a published metric the move does not
 # start, and the script removes only the marker this call wrote. If the marker may stay and the
 # final publication's listing is complete, that listing decides the line. If that listing does
 # not show the marker, the line says so and still stops (absent). If no complete listing decides,
@@ -2093,7 +2092,7 @@ cmd_mysql_move() {
   move_cleanup
 }
 
-# ---------------------------------------------------------------- Postgres (Task 2)
+# ---------------------------------------------------------------- Postgres
 
 # The test harness keeps its own copy of this query; the fake psql answers only that text.
 readonly PG_REPL_SQL='select application_name, state from pg_stat_replication'

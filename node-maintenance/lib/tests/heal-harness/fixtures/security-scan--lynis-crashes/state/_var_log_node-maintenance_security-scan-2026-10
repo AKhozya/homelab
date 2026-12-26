@@ -1,0 +1,25 @@
+=====================================================
+Host:      harness-node
+Started:   2026-10-01 04:00:00 UTC
+Month tag: 2026-10
+=====================================================
+
+── LYNIS ──
+# Version:
+3.1.7
+
+lynis did not finish (exit 1): no complete /var/log/lynis-report.dat from this run — FAIL
+
+── RKHUNTER ──
+# Version:
+Rootkit Hunter 1.4.6
+
+# Warnings:
+(none — clean scan)
+
+# Summary from /var/log/rkhunter.log:
+[19:55:57] Possible rootkits: 0
+
+=====================================================
+Finished:  2026-10-01 04:00:00 UTC
+=====================================================

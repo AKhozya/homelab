@@ -38,12 +38,8 @@ logger -t firewall-preflight -- ufw-state:\ ENABLED=yes\ but\ inactive\ —\ flu
 logger -t firewall-preflight -- ufw-state:\ flush-all\ errored\ \(continuing\)
 ufw --force enable
 logger -t firewall-preflight -- ufw-state:\ ufw\ re-enabled
+ufw status
 logger -t firewall-preflight -- ufw-state:\ /usr/local/sbin/ufw-heal-post-k3s.sh\ missing\ or\ without\ --cni-heal\ —\ cannot\ verify\ the\ portmap\ CNI\ entry\ rules
-logger -t firewall-preflight -- chain-repair:\ starting
-iptables -L ufw-before-input -n
-iptables -L ufw-user-input -n
-ip6tables -L ufw6-user-input -n
-logger -t firewall-preflight -- chain-repair:\ repaired=0
 ufw status verbose
 date +%s
 hostname

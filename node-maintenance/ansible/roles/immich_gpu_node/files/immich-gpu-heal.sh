@@ -22,7 +22,7 @@
 
 set -euo pipefail
 
-STATE="/var/lib/node-maintenance/immich-gpu-heal.state" # "win count total last_restart last_qsv"
+STATE="/var/lib/node-maintenance/immich-gpu-heal.state" # "win count total last_restart last_qsv qsv_result"
 METRIC_DIR="/var/lib/node_exporter/textfile"
 METRIC="${METRIC_DIR}/immich_gpu_heal.prom"
 RENDER_NODE="/dev/dri/renderD129"       # Intel iGPU render node (virtio-gpu is renderD128)
@@ -87,11 +87,17 @@ virtiofs_state() {
 # that leftover.
 qsv_probe() {
 	command -v vainfo >/dev/null 2>&1 || return 2
-	local out
+	local out rc=0
 	# If grep exits after its first match, pipefail can report vainfo's SIGPIPE as a probe
 	# failure. Capture stdout before searching it.
 	out="$(timeout -k 5 "$QSV_TIMEOUT" env LIBVA_DRIVER_NAME=iHD \
-		vainfo --display drm --device "$RENDER_NODE" 2>/dev/null)" || return 1
+		vainfo --display drm --device "$RENDER_NODE" 2>/dev/null)" || rc=$?
+	# 126 and 127: vainfo or one of its libraries does not load, which says nothing about the GPU.
+	case $rc in
+	0) ;;
+	126 | 127) return 2 ;;
+	*) return 1 ;;
+	esac
 	grep -q 'VAEntrypointEncSlice' <<<"$out"
 }
 
@@ -127,7 +133,7 @@ emit_metric() { # $1 render_ok  $2 qsv(1/0/-1)  $3 virtiofs_ok  $4 restarts_tota
 		printf '# HELP immich_gpu_render_ok Intel i915 render node (renderD129) present + i915 loaded (1=ok).\n'
 		printf '# TYPE immich_gpu_render_ok gauge\n'
 		printf 'immich_gpu_render_ok %s\n' "$1"
-		printf '# HELP immich_gpu_qsv_ok vainfo lists a QSV encode entrypoint (1=ok 0=no-encode -1=unverified; hourly).\n'
+		printf '# HELP immich_gpu_qsv_ok vainfo lists a QSV encode entrypoint (1=ok 0=no-encode -1=unverified; last hourly probe).\n'
 		printf '# TYPE immich_gpu_qsv_ok gauge\n'
 		printf 'immich_gpu_qsv_ok %s\n' "$2"
 		printf '# HELP immich_gpu_virtiofs_ok Immich library virtiofs mount present (1=ok/not-yet-configured 0=down).\n'
@@ -145,7 +151,7 @@ emit_metric() { # $1 render_ok  $2 qsv(1/0/-1)  $3 virtiofs_ok  $4 restarts_tota
 	} | textfile_write "$METRIC" || true
 }
 
-write_state() { # $1 win  $2 count  $3 total  $4 last  $5 last_qsv
+write_state() { # $1 win  $2 count  $3 total  $4 last  $5 last_qsv  $6 qsv_result
 	state_write "$STATE" "$@"
 }
 
@@ -166,13 +172,14 @@ selfcheck() {
 	local sd
 	sd="$(mktemp -d)"
 	STATE="$sd/s"
-	write_state 10 2 5 99 111
-	read -r a b c d e <"$STATE"
+	write_state 10 2 5 99 111 0
+	read -r a b c d e f <"$STATE"
 	_a "state win" "$a" 10
 	_a "state count" "$b" 2
 	_a "state total" "$c" 5
 	_a "state last" "$d" 99
 	_a "state qsv" "$e" 111
+	_a "state qsv result" "$f" 0
 
 	METRIC_DIR="$sd"
 	METRIC="$sd/m.prom"
@@ -200,10 +207,11 @@ if [ "${1:-}" = "--selfcheck" ]; then
 fi
 
 # ---- read state (needed by every branch, incl. the inert exit) ----
-win=0 count=0 total=0 last=0 last_qsv=0
+win=0 count=0 total=0 last=0 last_qsv=0 qsv_result=-1
 if [ -r "$STATE" ]; then
-	read -r win count total last last_qsv <"$STATE" 2>/dev/null || true
+	read -r win count total last last_qsv qsv_result <"$STATE" 2>/dev/null || true
 	win="${win:-0}" count="${count:-0}" total="${total:-0}" last="${last:-0}" last_qsv="${last_qsv:-0}"
+	qsv_result="${qsv_result:--1}"
 fi
 now="$(date +%s)"
 
@@ -227,22 +235,23 @@ fi
 # Hourly QSV probe (only when the render node exists; do not contend with a live transcode each cycle).
 # If a prior probe is still stuck in D-state (the fbdev wedge signature), surface it via
 # immich_gpu_qsv_stuck instead of launching another probe that would stick in D-state too.
-qsv_metric=-1
+# Between probes, the metric repeats the last result.
 qsv_stuck=0
 if qsv_probe_stuck; then
 	qsv_stuck=1
+	qsv_result=-1
 	log "prior vainfo QSV probe still stuck (D-state) — NOT launching another; immich_gpu_qsv_stuck=1 (needs a host cold-restart)."
 elif render_present && [ "$((now - last_qsv))" -ge "$QSV_INTERVAL" ]; then
-	if qsv_probe; then qsv_metric=1; else
+	if qsv_probe; then qsv_result=1; else
 		rc=$?
-		[ "$rc" = 2 ] && qsv_metric=-1 || qsv_metric=0
+		[ "$rc" = 2 ] && qsv_result=-1 || qsv_result=0
 	fi
 	last_qsv="$now"
 fi
 
 if i915_loaded && render_present; then
-	emit_metric 1 "$qsv_metric" "$vfs_ok" "$total" 0 "$qsv_stuck"
-	write_state "$win" "$count" "$total" "$last" "$last_qsv" || true
+	emit_metric 1 "$qsv_result" "$vfs_ok" "$total" 0 "$qsv_stuck"
+	write_state "$win" "$count" "$total" "$last" "$last_qsv" "$qsv_result" || true
 	exit 0
 fi
 
@@ -253,13 +262,13 @@ read -r action win count < <(decide "$now" "$win" "$count" "$last")
 case "$action" in
 giveup)
 	log "render still down after ${count} load-i915 restart(s) in $((WINDOW / 60))min — giving up. Likely a reset-bug/vfio wedge needing a cold restart of the VM from the NAS host. NOT restarting again."
-	write_state "$win" "$count" "$total" "$last" "$last_qsv" || true
+	write_state "$win" "$count" "$total" "$last" "$last_qsv" "$qsv_result" || true
 	emit_metric 0 -1 "$vfs_ok" "$total" 1 "$qsv_stuck"
 	exit 1
 	;;
 cooldown)
 	log "within ${COOLDOWN}s cooldown ($((now - last))s since last restart) — waiting a cycle."
-	write_state "$win" "$count" "$total" "$last" "$last_qsv" || true
+	write_state "$win" "$count" "$total" "$last" "$last_qsv" "$qsv_result" || true
 	emit_metric 0 -1 "$vfs_ok" "$total" 0 "$qsv_stuck"
 	exit 1
 	;;
@@ -267,7 +276,7 @@ esac
 
 # Save the incremented count before the restart, so a failed restart still counts toward the cap.
 # If the save fails, skip the restart: the next run can enforce the cap only from the state file.
-if ! write_state "$win" "$((count + 1))" "$((total + 1))" "$(date +%s)" "$last_qsv"; then
+if ! write_state "$win" "$((count + 1))" "$((total + 1))" "$(date +%s)" "$last_qsv" "$qsv_result"; then
 	log "cannot save state to $STATE — skipping the load-i915 restart, so the restart cap still holds."
 	emit_metric 0 -1 "$vfs_ok" "$total" 0 "$qsv_stuck"
 	exit 1
@@ -280,7 +289,7 @@ rc=0
 systemctl restart load-i915.service || rc=$?
 # If this save succeeds, the next run measures the cooldown from the end of the restart.
 last="$(date +%s)"
-write_state "$win" "$count" "$total" "$last" "$last_qsv" || true
+write_state "$win" "$count" "$total" "$last" "$last_qsv" "$qsv_result" || true
 
 if [ "$rc" -eq 0 ]; then
 	sleep "$REPROBE_WAIT"

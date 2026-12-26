@@ -7,7 +7,5 @@
 [firewall-preflight] ufw-state: flush-all errored (continuing)
 [firewall-preflight] ufw-state: ufw re-enabled
 [firewall-preflight] ufw-state: /usr/local/sbin/ufw-heal-post-k3s.sh missing or without --cni-heal — cannot verify the portmap CNI entry rules
-[firewall-preflight] chain-repair: starting
-[firewall-preflight] chain-repair: repaired=0
 [firewall-preflight] probe: ufw status verbose=ok (total=1 fails=0)
 [firewall-preflight] complete

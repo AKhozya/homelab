@@ -9,7 +9,7 @@ k3s_disable_helm_controller: true
 k3s_disable:
   - traefik
   # coredns disabled: Flux manages CoreDNS (infrastructure/coredns/ — coredns-ha DaemonSet, one pod per
-  # node, plus the kube-dns Service/CM/SA/RBAC). Those objects carry no objectset.rio.cattle.io/owner
+  # node except immich-vm, whose taint it does not tolerate, plus the kube-dns Service/CM/SA/RBAC). Those objects carry no objectset.rio.cattle.io/owner
   # label, so k3s --disable cannot delete them.
   # DNS deadlock (2026-05-31 cutover): the first CP restart with --disable deleted the still-addon-owned
   # objects. Flux could not recreate them, because kustomize-controller reaches source-controller through

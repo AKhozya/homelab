@@ -88,11 +88,6 @@ modprobe nf_conntrack
 logger -t firewall-preflight -- modprobe:\ loaded=10\ failed=0
 ufw status
 logger -t firewall-preflight -- ufw-state:\ ENABLED=yes\ +\ active\ —\ ok
-logger -t firewall-preflight -- chain-repair:\ starting
-iptables -L ufw-before-input -n
-iptables -L ufw-user-input -n
-ip6tables -L ufw6-user-input -n
-logger -t firewall-preflight -- chain-repair:\ repaired=0
 ufw status verbose
 date +%s
 hostname

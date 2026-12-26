@@ -1,5 +1,5 @@
 ---
-# firewall_preflight — settle barrier + modprobe + per-chain repair, run BEFORE
+# firewall_preflight — settle barrier + modprobe + recovery of an inactive UFW, run BEFORE
 # any firewall/ufw work in node-config.yml.
 #
 # This role exists separately from `firewall` so any task (in any role) that
@@ -20,7 +20,7 @@
     mode: "0755"
   tags: [firewall, preflight]
 
-- name: Run firewall preflight (settle + modprobe + chain repair)
+- name: Run firewall preflight (settle + modprobe + inactive-UFW recovery)
   ansible.builtin.command:
     cmd: /usr/local/sbin/firewall-preflight.sh
   register: preflight

@@ -1,0 +1,12 @@
+date -u +%Y-%m
+hostname
+date -u +%Y-%m-%d\ %H:%M:%S\ %Z
+rm -f /var/log/lynis-report.dat
+lynis audit system --quick --quiet --no-colors
+lynis --version
+rkhunter --version
+rkhunter --update --quiet
+rm -f /var/log/rkhunter.log
+rkhunter --check --sk --rwo --nocolors
+date -u +%Y-%m-%d\ %H:%M:%S\ %Z
+rm -f /tmp/rkhunter-scan.TMP

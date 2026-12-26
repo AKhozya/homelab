@@ -165,11 +165,19 @@ for lib in empty-lib partial-lib; do
 	chk "7 guard, $lib: names that library" 1 "$(echo "$out" | grep -c "cannot load $T/$lib.sh")"
 	chk "7 guard, $lib: stops before any systemctl call" 0 "$(if [ -f "$T/systemctl-calls" ]; then wc -l <"$T/systemctl-calls" | tr -d ' '; else echo 0; fi)"
 done
-# Every caller's guard, with an empty library. The seven guards list three different function sets.
+# The guards of the two scripts that create chains, with a library that lacks ufw_drop_created_chains.
+awk '/^ufw_drop_created_chains\(\)/{skip=1} skip&&/^}/{skip=0; next} !skip' "$LIB" >"$T/no-drop-lib.sh"
+chk "7 no-drop lib really lacks ufw_drop_created_chains" 0 "$(grep -c '^ufw_drop_created_chains()' "$T/no-drop-lib.sh")"
+for s in ufw-preheal.sh ufw-heal-post-k3s.sh; do
+	out="$(NODE_SCRIPT_LIB="$T/no-drop-lib.sh" with_stub bash "$ROLES/firewall/files/$s" 2>&1)"
+	chk "7 guard, $s, no-drop lib: exits 1" 1 "$?"
+	chk "7 guard, $s, no-drop lib: names the library" 1 "$(echo "$out" | grep -c "cannot load $T/no-drop-lib.sh")"
+done
+# Every caller's guard, with an empty library.
 for s in clusterip_heal/files/clusterip-heal.sh clusterip_heal_cp/files/clusterip-heal-cp.sh \
 	node_isolation_heal/files/node-isolation-heal.sh immich_gpu_node/files/immich-gpu-heal.sh \
 	firewall_preflight/files/firewall-preflight.sh k3s_config/files/k3s-wait-ready.sh \
-	firewall/files/ufw-heal-post-k3s.sh; do
+	firewall/files/ufw-heal-post-k3s.sh firewall/files/ufw-preheal.sh; do
 	rm -f "$T/systemctl-calls"
 	out="$(NODE_SCRIPT_LIB="$T/empty-lib.sh" with_stub bash "$ROLES/$s" 2>&1)"
 	chk "7 guard, ${s##*/}: exits 1 on an empty library" 1 "$?"
@@ -177,11 +185,135 @@ for s in clusterip_heal/files/clusterip-heal.sh clusterip_heal_cp/files/clusteri
 	chk "7 guard, ${s##*/}: stops before any systemctl call" 0 "$(if [ -f "$T/systemctl-calls" ]; then wc -l <"$T/systemctl-calls" | tr -d ' '; else echo 0; fi)"
 done
 
-# 8. the library holds function definitions only: sourcing it under xtrace runs no command.
+# 8. the library holds function definitions and two path settings: sourcing it runs no command.
 chk "8 lib: bash -n" 0 "$(bash -n "$LIB" >/dev/null 2>&1; echo $?)"
 # The trace shows the `.` itself; any other traced line is a command the library runs.
 # shellcheck source=../../ansible/roles/base_config/files/node-script-lib.sh
-chk "8 lib: no top-level command" 0 "$( (PS4='+'; set -x; . "$LIB") 2>&1 | grep -v '^+*\. ' | grep -c '^+')"
+chk "8 lib: no top-level command" 0 "$( (PS4='+'; set -x; . "$LIB") 2>&1 | grep -v '^+*\. ' | grep -vE '^\++ ?UFW_[A-Z_]+=/run/' | grep -c '^+')"
+
+# 9. ufw_create_missing_chains and ufw_drop_created_chains, against stub iptables binaries. `have`
+# lists the chains that exist, `busy` the ones whose -L exits 4.
+reset
+cat >"$STUBS/ipt4" <<'EOF'
+#!/usr/bin/env bash
+echo "${0##*/} $*" >>"$T/ipt-calls"
+case $1 in
+-L)
+	grep -qx -- "$2" "$T/busy" && exit 4
+	grep -qx -- "$2" "$T/have" || exit 1
+	;;
+-N) echo "$2" >>"$T/have" ;;
+-X) exit 4 ;;
+esac
+EOF
+chmod +x "$STUBS/ipt4" && cp "$STUBS/ipt4" "$STUBS/ipt6"
+export T
+IPTABLES="$STUBS/ipt4" IP6TABLES="$STUBS/ipt6"
+mkdir -p "$T/rules"
+export UFW_RULES_DIR="$T/rules"
+UFW_RELOAD_DUE="$T/reload-due" UFW_REPAIR_LOCK="$T/repair.lock"
+printf '%s\n' '*filter' ':ufw-before-input - [0:0]' ':ufw-not-local - [0:0]' ':INPUT ACCEPT [0:0]' '-A ufw-before-input -j RETURN' >"$T/rules/before.rules"
+printf '%s\n' '*filter' ':ufw-user-input - [0:0]' ':ufw-busy - [0:0]' >"$T/rules/user.rules"
+printf '%s\n' '*filter' ':ufw6-user-input - [0:0]' >"$T/rules/user6.rules"
+echo ufw-before-input >"$T/have"
+echo ufw-busy >"$T/busy"
+: >"$T/ipt-calls"
+created="$(ufw_create_missing_chains)"
+chk "9 create: prints each missing chain, and no present, busy or built-in one" \
+	"$(printf '%s\n' "$IPTABLES ufw-not-local" "$IPTABLES ufw-user-input" "$IP6TABLES ufw6-user-input")" "$created"
+chk "9 create: creates exactly those" "$(printf '%s\n' 'ipt4 -N ufw-not-local' 'ipt4 -N ufw-user-input' 'ipt6 -N ufw6-user-input')" \
+	"$(grep -- ' -N ' "$T/ipt-calls")"
+chk "9 create: a second run finds nothing" "" "$(ufw_create_missing_chains)"
+: >"$T/ipt-calls"
+ufw_drop_created_chains <<<"$created"
+chk "9 drop: returns 0 although -X refuses" 0 "$?"
+chk "9 drop: -X with the binary of each family" "$(printf '%s\n' 'ipt4 -X ufw-not-local' 'ipt4 -X ufw-user-input' 'ipt6 -X ufw6-user-input')" \
+	"$(cat "$T/ipt-calls")"
+: >"$T/ipt-calls"
+printf '\n' | ufw_drop_created_chains
+chk "9 drop: an empty list deletes nothing" "" "$(cat "$T/ipt-calls")"
+
+# 10. ufw_reload, ufw_pin_enabled and ufw_repair_lock.
+cat >"$STUBS/ufw" <<'EOF'
+#!/usr/bin/env bash
+cat "$T/ufw-out"
+exit "$(cat "$T/ufw-rc")"
+EOF
+chmod +x "$STUBS/ufw"
+# shellcheck disable=SC2034 # the library reads it
+UFW_BIN="$STUBS/ufw"
+UFW_CONF="$T/ufw.conf"
+reload_case() { # NAME RC OUTPUT WANT_RC WANT_CONF WANT_DUE
+	echo 'ENABLED=no' >"$UFW_CONF"
+	echo "$2" >"$T/ufw-rc"
+	echo "$3" >"$T/ufw-out"
+	ufw_reload
+	chk "10 reload, $1: exit" "$4" "$?"
+	chk "10 reload, $1: config" "$5" "$(cat "$UFW_CONF")"
+	chk "10 reload, $1: due file" "$6" "$(if [ -e "$UFW_RELOAD_DUE" ]; then echo due; else echo none; fi)"
+}
+if [ -r /proc/uptime ]; then
+	reload_case "fails" 1 'ERROR: problem running iptables' 1 ENABLED=yes due
+	reload_case "skips" 0 'Firewall not enabled (skipping reload)' 1 ENABLED=yes due
+	reload_case "works" 0 'Firewall reloaded' 0 ENABLED=no none
+fi
+chk "10 create leaves a reload due" due "$(: >"$T/have"; ufw_create_missing_chains >/dev/null; if [ -e "$UFW_RELOAD_DUE" ]; then echo due; fi)"
+# If /run is full, the marker cannot be written, and the chain must stay visibly missing.
+: >"$T/have"
+: >"$T/ipt-calls"
+chk "10 create without the marker: prints no chain" "" "$(UFW_RELOAD_DUE="$T/no-dir/due" ufw_create_missing_chains 2>/dev/null)"
+chk "10 create without the marker: fails" 1 "$(UFW_RELOAD_DUE="$T/no-dir/due" ufw_create_missing_chains >/dev/null 2>&1; echo $?)"
+chk "10 create without the marker: creates none" 0 "$(grep -c -- ' -N ' "$T/ipt-calls")"
+if command -v flock >/dev/null; then
+	chk "10 lock: a second holder waits in vain" busy "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0) && echo got || echo busy) )"
+	chk "10 lock: free again after the holder exits" got "$( (ufw_repair_lock 0) && echo got)"
+	chk "10 lock: busy is 1" 1 "$( (ufw_repair_lock 1; (exec 8>&-; ufw_repair_lock 0; echo $?)) )"
+	chk "10 lock: a file that cannot be opened is 2" 2 "$(UFW_REPAIR_LOCK="$T" ufw_repair_lock 0 2>/dev/null; echo $?)"
+	chk "10 lock: a flock error is 2" 2 "$(flock() { return 71; }; ufw_repair_lock 0; echo $?)"
+	chk "10 lock: only its owner can open it" 600 "$(stat -c %a "$UFW_REPAIR_LOCK" 2>/dev/null || stat -f %Lp "$UFW_REPAIR_LOCK")"
+fi
+
+# 11. the firewall role installs the healer before the rules block, whose rescue runs it.
+FW="$ROLES/firewall/tasks/main.yml"
+line() { grep -n -- "$1" "$FW" | head -1 | cut -d: -f1; }
+chk "11 role: the healer arrives before its first use" yes \
+	"$([ "$(line '^- name: Deploy ufw-heal-post-k3s.sh')" -lt "$(line '^  rescue:')" ] && echo yes)"
+
+# 12. What Ansible does with the output of ufw-preheal.sh, with the two real tasks. The cached
+# fingerprint differs from the current one, except in the case "no drift". A failed pre-heal deletes it.
+yq '[.[] | select(.name == "Set ufw_drift_detected fact")]' "$FW" >"$T/drift.yml"
+yq '[.[].tasks[]? | select(.name == "Fail if ufw-preheal.sh could not repair UFW on this node")]' \
+	"$ROLES/../node-config.yml" >"$T/report.yml"
+cat >"$T/play.yml" <<'EOF'
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ufw_preheal: {stdout: "{{ out }}"}
+    ufw_current_fp: {stdout: new}
+    ufw_cached_fp_raw: "{{ {} if cached == 'none' else {'content': cached | b64encode} }}"
+  tasks:
+    - ansible.builtin.include_tasks: drift.yml
+    - block:
+        - ansible.builtin.include_tasks: report.yml
+        - ansible.builtin.set_fact: {report: ok}
+      rescue:
+        - ansible.builtin.set_fact: {report: failed}
+    - ansible.builtin.copy:
+        content: "rules={{ ufw_drift_detected | bool }} report={{ report }}"
+        dest: "{{ playbook_dir }}/result"
+        mode: "0600"
+EOF
+preheal_case() { # NAME STDOUT CACHED WANT
+	rm -f "$T/result"
+	jq -n --arg out "$2" --arg cached "$3" '{out: $out, cached: $cached}' >"$T/vars.json"
+	ansible-playbook -i localhost, -c local -e "@$T/vars.json" "$T/play.yml" >"$T/play.log" 2>&1
+	chk "12 pre-heal, $1" "$4" "$(cat "$T/result" 2>/dev/null || tail -5 "$T/play.log")"
+}
+preheal_case "nothing to heal" 'NOHEAL_NEEDED (no missing chains)' old 'rules=True report=ok'
+preheal_case "no drift" 'NOHEAL_NEEDED (no missing chains)' new 'rules=False report=ok'
+preheal_case "the lock is busy" 'REPAIR_FAILED: LOCK_BUSY, x' none 'rules=False report=failed'
+preheal_case "the lock is busy, the fingerprint is still there" 'REPAIR_FAILED: LOCK_BUSY, x' old 'rules=False report=failed'
+preheal_case "the reload failed" 'REPAIR_FAILED: ufw reload, x' none 'rules=True report=failed'
 
 echo "---- $pass passed, $fail failed ----"
 [ "$fail" -eq 0 ]

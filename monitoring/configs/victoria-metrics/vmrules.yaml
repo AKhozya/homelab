@@ -2022,12 +2022,9 @@ spec:
         description: "CronJob immich/immich-vm-heal has no recent successful run — the immich-vm substrate is unwatched
           (no auto-start on a NAS reboot). Check: kubectl get cronjob -n immich immich-vm-heal + recent job logs."
 
-    # The three rules below read the gauges that immich-gpu-heal writes on immich-vm every 3 min.
-    # Gauges with no rule:
-    # - immich_gpu_qsv_ok: the next run, 3 min after the hourly probe, writes -1 over its result,
-    #   so the gauge never holds a failed probe for long.
-    # - immich_gpu_virtiofs_ok: if the library mount is down, node-exporter drops the
-    #   node_filesystem series for /var/lib/immich-library, and NASLibraryMountMissing fires.
+    # The four rules below read the gauges that immich-gpu-heal writes on immich-vm every 3 min.
+    # immich_gpu_virtiofs_ok has no rule: if the library mount is down, node-exporter drops the
+    # node_filesystem series for /var/lib/immich-library, and NASLibraryMountMissing fires.
     - alert: ImmichGPURenderDown
       # If an Intel GPU is present and the script has not given up, it restarts load-i915 within
       # two runs of the fault, so 8m means at least one restart failed to restore the render node.
@@ -2061,6 +2058,22 @@ spec:
           0. If immich_gpu_render_ok is 1, the node has recovered. If it is still 0, read journalctl -u
           immich-gpu-heal-watchdog and the guest kernel log for i915 errors; if they show a GPU reset fault, cold-restart
           the NAS host. Never reboot immich-vm from inside the guest."
+    - alert: ImmichGPUQSVFailed
+      # The script probes about once an hour and repeats the result in between, so while it runs, 90m
+      # needs two failed probes in a row. If it stops, the last value stays and NodeHealWatchdogStale
+      # fires. -1 means unverified (no vainfo, a stuck probe, no render node), and
+      # the other rules here cover the last two.
+      expr: immich_gpu_qsv_ok == 0
+      for: 90m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Intel QSV encoding not available on {{ $labels.instance }}"
+        description: "immich_gpu_qsv_ok=0 for 90 minutes on {{ $labels.instance }}: the hourly vainfo probe of renderD129
+          fails or lists no QSV encoder, so Immich hardware transcoding probably fails. On the node, run
+          LIBVA_DRIVER_NAME=iHD vainfo --display drm --device /dev/dri/renderD129, and check the intel-media-driver
+          package and the kernel log for i915 errors. If NodeHealWatchdogStale fires for immich-gpu-heal too, the value
+          is old: fix the watchdog first."
     - alert: ImmichGPUQSVProbeStuck
       # The gauge is 1 if a vainfo process from an earlier hourly probe still runs, after its
       # 30s timeout and kill. The script launches no new probe while one remains.

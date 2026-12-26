@@ -28,9 +28,8 @@
     - role: base_config
     - role: k3s_config
     - role: k3s_image_gc
-    # firewall_preflight runs BEFORE firewall so any drift-induced ip6tables
-    # error gets healed (settle + modprobe + chain repair) before ufw tasks
-    # touch the firewall.
+    # Before the firewall play: it loads the netfilter modules and waits until K3s stops changing
+    # the rules, which ufw needs.
     - role: firewall_preflight
 
 - name: Node config drift-heal — firewall (serial, blast-radius limit)
@@ -150,6 +149,14 @@
           stays uncached, so the next drift-heal re-applies the batch. Diag snapshots:
           /var/log/node-maintenance/ufw-diag-*.txt on this node.
       when: ufw_rescue_ran | default(false)
+
+    - name: Fail if ufw-preheal.sh could not repair UFW on this node
+      ansible.builtin.fail:
+        msg: >-
+          {{ ufw_preheal.stdout }}. The watchdog retries a failed reload after 30 min. After
+          LOCK_BUSY this run did not check the UFW rules, and the next drift-heal applies them.
+          See `journalctl -t ufw-heal` on this node.
+      when: "'REPAIR_FAILED' in ufw_preheal.stdout | default('')"
 
 # The rolling restart installs k3s_version node by node; this play only decides whether to start
 # it. The start reports changed, so node-config-notify.sh reports the queued

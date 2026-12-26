@@ -1,0 +1,3 @@
+date -u +%Y-%m
+hostname
+date -u +%Y-%m-%d\ %H:%M:%S\ %Z

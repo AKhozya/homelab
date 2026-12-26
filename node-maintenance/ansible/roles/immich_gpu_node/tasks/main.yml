@@ -104,7 +104,7 @@
 # overrides both (hardening runs before this play, so its files are on disk to override):
 #   - kernel.panic=10 + softlockup/hardlockup_panic=1 → 0 (sysctl drop-in, applied by `sysctl -p`)
 #   - systemd RuntimeWatchdogSec=30 on the q35 iTCO /dev/watchdog0 → 0 (system.conf.d drop-in, applied
-#     by `systemctl daemon-reexec`; systemd re-reads Manager config only on re-exec, not reload).
+#     by `systemctl daemon-reexec`; a daemon-reload applies it too).
 # The sysctls do not cover the watchdog: a hardware-watchdog reset fires while the kernel is still alive.
 
 - name: Disable auto-reboot-on-panic (reset-bug safety — overrides hardening 99-watchdog.conf sysctls)

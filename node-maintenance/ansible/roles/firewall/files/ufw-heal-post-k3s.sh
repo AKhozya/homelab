@@ -11,27 +11,38 @@
 # "ERROR: problem running ip6tables" → wedged half-state.
 #
 # Sequence (the letters are historical; this is the run order):
-#   A. Settle wait — nft monitor + iptables-save sha256 stability (3x 5s
-#      consecutive identical windows). Max 90s. Skipped in --watchdog mode.
+#   A. Settle wait — until a hash of the UFW chains stays the same for 3
+#      consecutive 5s windows. Max 90s. Skipped in --watchdog mode.
 #   C. Per-chain repair FIRST — single-syscall `iptables -N` is race-free,
 #      gives reload a clean skeleton to restore over
-#   B. ufw reload (up to 3 attempts, 10s gap). On recovery from disabled,
-#      pins config + verifies state survived.
-#   E. Final reload (skipped if phase-b recovered — avoids re-race)
+#   B. ufw reload (up to 3 attempts, 10s gap). If UFW then reports inactive:
+#      flush-all + force-enable, pins config + verifies state survived.
+#   E. Final reload (skipped if phase-b reloaded or recovered — avoids re-race)
 #   D. Verify probe set — v4 + v6 canary chains
-#   G. portmap CNI rule restore — only after a disabled-recovery (see phase_g_cni_heal)
-#   H. kube-proxy jump resync — only after a disabled-recovery (see phase_h_kube_proxy_resync)
-#   F. Status check (authoritative). FAIL if recovery was attempted but
-#      UFW is inactive.
+#   G. portmap CNI rule restore — only after a flush-all (see phase_g_cni_heal)
+#   H. kube-proxy jump resync — only after a flush-all (see phase_h_kube_proxy_resync)
+#   F. Status check (authoritative). FAIL unless UFW is active.
+#
+# --watchdog (every 5 min): exits at once if UFW is active and the canary chains exist. If
+# UFW does not report inactive and phase C finds no missing chain, it skips the reload: on
+# 2026-07-10 a needless `ufw reload` cut worker-node-2 off the network.
+# If a reload failed less than RELOAD_RETRY_SEC ago and UFW does not report inactive, it repairs
+# nothing and exits 1: a fault that no reload fixes must not cost a series of reloads every 5 min.
+# To keep UFW off while you debug, stop ufw-heal-watchdog.timer first. Otherwise the next
+# watchdog run turns UFW on again. The next drift-heal run does so too.
 #
 # Never exits non-zero from Phase A timeout — boot must proceed.
-# Exits non-zero if UFW should be active but isn't (Phase F), or if phase G or H
-# did not complete → systemd marks service failed → alerts fire.
+# Exits non-zero if UFW is not active (Phase F), if every reload failed (Phase E), if a canary
+# chain is missing (Phase D), if phase G or H did not complete, if phase C cannot write the due
+# marker, or if a boot run cannot open the repair lock → systemd marks service failed → alerts
+# fire. If another repair still holds the lock, a boot run exits 0.
 
 set -uo pipefail
 
 LOG_TAG="ufw-heal"
 UFW_BIN="/usr/sbin/ufw"
+# ufw_reload and ufw_pin_enabled in node-script-lib.sh read this one.
+# shellcheck disable=SC2034
 UFW_CONF="/etc/ufw/ufw.conf"
 IPTABLES="/usr/sbin/iptables"
 IP6TABLES="/usr/sbin/ip6tables"
@@ -50,8 +61,12 @@ SETTLE_MAX_SEC=90
 SETTLE_WINDOW_SEC=5
 SETTLE_STABLE_WINDOWS=3
 
+RELOAD_RETRY_SEC=1800
+
 # State tracking
 RECOVERED_FROM_DISABLED=0
+FLUSHED=0 # 1 once flush-all has started: phases G and H must run even if every enable fails
+CREATED_CHAINS=()
 WATCHDOG_MODE=0
 PHASE_B_RELOADED=0
 PHASE_G_REASON=""
@@ -94,31 +109,30 @@ log() {
 # Shared helpers. NODE_SCRIPT_LIB lets the offline tests point at the repo copy.
 NODE_SCRIPT_LIB="${NODE_SCRIPT_LIB:-/usr/local/lib/node-maintenance/node-script-lib.sh}"
 # shellcheck source=../../base_config/files/node-script-lib.sh
-if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_chains_hash >/dev/null; then
+if ! . "$NODE_SCRIPT_LIB" || ! declare -F ufw_chains_hash ufw_create_missing_chains ufw_drop_created_chains ufw_repair_lock ufw_reload ufw_pin_enabled >/dev/null; then
     log "cannot load $NODE_SCRIPT_LIB — exiting."
     exit 1
 fi
 
-extract_chains() {
-    local file="$1"
-    grep -E '^:[a-zA-Z0-9_-]+' "$file" 2>/dev/null | awk -F'[: ]' '{print $2}'
+# Prints active, inactive or unknown. If ufw status exits unsuccessfully, ignore any status text it
+# printed. Only UFW's own status line counts: a rule comment can contain the word.
+ufw_state() {
+    local s="" n
+    for n in 1 2 3; do
+        [ "$n" -gt 1 ] && nap 2
+        s=$(bounded 15 "$UFW_BIN" status 2>&1) || continue
+        if grep -qi '^Status: active' <<<"$s"; then
+            echo active
+            return 0
+        fi
+        if grep -qi '^Status: inactive' <<<"$s"; then
+            echo inactive
+            return 0
+        fi
+    done
+    log "ufw status is unclear: $s"
+    echo unknown
 }
-
-# Idempotent: no-op when the chain already exists.
-ensure_chain() {
-    local iptables_bin="$1"
-    local chain="$2"
-    if "$iptables_bin" -L "$chain" -n >/dev/null 2>&1; then
-        return 0
-    fi
-    if "$iptables_bin" -N "$chain" 2>/dev/null; then
-        log "created missing chain: $iptables_bin $chain"
-        return 0
-    fi
-    log "WARN: failed to create chain: $iptables_bin $chain"
-    return 1
-}
-
 
 # Phase A — wait for UFW chain stability across N consecutive windows.
 # Phase A logs nft monitor events for diagnostics only. 457c67a5 (2026-04-28) removed them
@@ -173,44 +187,29 @@ phase_a_settle() {
 phase_c_repair() {
     log "phase-c: per-chain repair starting"
 
-    local v4_files=(/etc/ufw/before.rules /etc/ufw/after.rules /etc/ufw/user.rules)
-    local v6_files=(/etc/ufw/before6.rules /etc/ufw/after6.rules /etc/ufw/user6.rules)
-
-    for f in "${v4_files[@]}"; do
-        [ -f "$f" ] || continue
-        while read -r chain; do
-            [ -z "$chain" ] && continue
-            ensure_chain "$IPTABLES" "$chain"
-        done < <(extract_chains "$f")
+    local created out rc=0
+    out=$(ufw_create_missing_chains) || rc=1
+    CREATED_CHAINS=()
+    [ -z "$out" ] || mapfile -t CREATED_CHAINS <<<"$out"
+    for created in "${CREATED_CHAINS[@]}"; do
+        log "phase-c: missing chain: $created"
     done
 
-    for f in "${v6_files[@]}"; do
-        [ -f "$f" ] || continue
-        while read -r chain; do
-            [ -z "$chain" ] && continue
-            ensure_chain "$IP6TABLES" "$chain"
-        done < <(extract_chains "$f")
-    done
-
+    [ "$rc" -eq 0 ] || log "phase-c: cannot write $UFW_RELOAD_DUE — a missing chain stays missing"
     log "phase-c: repair complete"
-}
-
-# Pin ENABLED=yes in /etc/ufw/ufw.conf — prevents reload failure from flipping
-# the config back to ENABLED=no (observed 2026-05-16).
-pin_ufw_enabled() {
-    if grep -q '^ENABLED=yes' "$UFW_CONF" 2>/dev/null; then
-        return 0
-    fi
-    sed -i 's/^ENABLED=.*/ENABLED=yes/' "$UFW_CONF" 2>/dev/null
-    log "pinned ENABLED=yes in $UFW_CONF"
+    return "$rc"
 }
 
 # Phase B — ufw reload with retries (after chains pre-created).
-# If reload reports "firewall not enabled, skipping reload" → ufw flipped to
-# disabled mid-runtime (e.g. post-pacman kernel-module wipe → ip6tables errors).
+# If UFW then reports inactive → ufw flipped to disabled mid-runtime (e.g.
+# post-pacman kernel-module wipe → ip6tables errors).
 # Recover via `ufw-init flush-all` (clears stale kernel chains from previous
 # session that block re-enable with "iptables-restore line 2: No chain/target")
 # + `ufw --force enable`. Pattern observed 2026-05-02 W1 incident.
+#
+# flush-all also removes the portmap and kube-proxy jumps, so it needs UFW's own
+# "Status: inactive". If the status is unreadable, the rules can still be loaded: one
+# missing ufw6-user chain is enough, or a ufw program that cannot start.
 #
 # After a force-enable succeeds, pin the config and verify the status survives:
 # K3s can race the enable and flip it back inside 1s (2026-05-16).
@@ -218,35 +217,39 @@ phase_b_reload() {
     wait_kube_proxy_started
     for attempt in 1 2 3; do
         log "phase-b: ufw reload attempt $attempt/3"
-        local out rc
-        out=$("$UFW_BIN" reload 2>&1)
-        rc=$?
-        if [ $rc -eq 0 ] && ! grep -qi "skipping reload\|not enabled" <<<"$out"; then
+        if ufw_reload; then
             log "phase-b: reload succeeded (attempt $attempt)"
             PHASE_B_RELOADED=1
             return 0
         fi
-        log "phase-b: reload no-op (ufw disabled) — recovering: flush-all + force-enable"
+        log "phase-b: reload failed or was skipped: $UFW_RELOAD_OUT"
+        # Phase C's chains are still empty. ufw status says active if the ufw-user chains exist, even
+        # empty, and so does every check that only lists a chain.
+        printf '%s\n' "${CREATED_CHAINS[@]}" | ufw_drop_created_chains
+        if [ "$(ufw_state)" != inactive ]; then
+            log "phase-b: ufw does not report inactive — no flush-all"
+            nap 10
+            continue
+        fi
+        log "phase-b: ufw is inactive — recovering: flush-all + force-enable"
+        FLUSHED=1
         /lib/ufw/ufw-init flush-all >/dev/null 2>&1 || log "phase-b: flush-all errored (continuing)"
-
-        # Pin config BEFORE enable — so even if enable's internal reload races
-        # and fails, the config stays ENABLED=yes for next boot/retry.
-        pin_ufw_enabled
 
         local enable_out
         enable_out=$("$UFW_BIN" --force enable 2>&1)
         if grep -qi "Firewall is active" <<<"$enable_out"; then
             log "phase-b: recovered from disabled state (attempt $attempt)"
-            RECOVERED_FROM_DISABLED=1
 
             # Re-pin (enable may have written config) + verify it stuck
-            pin_ufw_enabled
+            ufw_pin_enabled
             sleep 2  # brief settle — let any in-flight kube-proxy writes land
 
+            # No budget, as in phase F.
             local verify_status
-            verify_status=$("$UFW_BIN" status 2>&1 || true)
-            if grep -qi "Status: active" <<<"$verify_status"; then
+            if verify_status=$("$UFW_BIN" status 2>&1) && grep -qi '^Status: active' <<<"$verify_status"; then
                 log "phase-b: post-enable verify PASS — ufw active"
+                RECOVERED_FROM_DISABLED=1
+                rm -f "$UFW_RELOAD_DUE"
                 return 0
             fi
             log "phase-b: post-enable verify FAIL — ufw got raced, retrying"
@@ -286,11 +289,10 @@ phase_e_final_reload() {
             return 1
         fi
         log "phase-e: final ufw reload attempt $attempt/3"
-        # As in phase B, a reload that exits 0 but reports a skip did not reload.
-        if s=$("$UFW_BIN" reload 2>&1) && ! grep -qi "skipping reload\|not enabled" <<<"$s"; then
+        if ufw_reload; then
             # If the reload succeeds but UFW's status is unclear, retry only the status read: a
             # second reload can race K3s.
-            if ufw_active_confirmed; then
+            if [ "$(ufw_state)" = active ]; then
                 log "phase-e: final reload succeeded"
                 return 0
             fi
@@ -303,19 +305,6 @@ phase_e_final_reload() {
         fi
     done
     log "phase-e: final reload failed"
-    return 1
-}
-
-# If ufw status exits unsuccessfully, ignore any status text it printed. Only UFW's own status line
-# counts: a rule comment can contain the word.
-ufw_active_confirmed() {
-    local s n
-    for n in 1 2 3; do
-        [ "$n" -gt 1 ] && nap 2
-        s=$(bounded 15 "$UFW_BIN" status 2>&1) || continue
-        grep -qi '^Status: active' <<<"$s" && return 0
-        grep -qi '^Status: inactive' <<<"$s" && return 1
-    done
     return 1
 }
 
@@ -338,17 +327,25 @@ wait_kube_proxy_started() {
     log "wait: could not confirm kube-proxy's IPv4 canary within 30 s — reloading anyway"
 }
 
-# Phase D — verify probe set
-phase_d_verify() {
-    local missing=()
+# Prints the canary chains that iptables cannot list: the test behind ufw_chains_healthy, so the
+# watchdog sees each fault that UfwChainsUnhealthy reports.
+missing_canaries() {
+    local c missing=()
     for c in "${PROBE_CHAINS_V4[@]}"; do
         "$IPTABLES" -L "$c" -n >/dev/null 2>&1 || missing+=("iptables:$c")
     done
     for c in "${PROBE_CHAINS_V6[@]}"; do
         "$IP6TABLES" -L "$c" -n >/dev/null 2>&1 || missing+=("ip6tables:$c")
     done
-    if [ "${#missing[@]}" -gt 0 ]; then
-        log "phase-d: probe-set UNHEALTHY — missing: ${missing[*]}"
+    echo "${missing[*]}"
+}
+
+# Phase D — verify probe set
+phase_d_verify() {
+    local missing
+    missing=$(missing_canaries)
+    if [ -n "$missing" ]; then
+        log "phase-d: probe-set UNHEALTHY — missing: $missing"
         return 1
     fi
     log "phase-d: probe-set healthy"
@@ -356,31 +353,19 @@ phase_d_verify() {
 }
 
 # Phase F — status check (authoritative).
-# If phase-b set RECOVERED_FROM_DISABLED=1, inactive is NOT acceptable: the recovery
-# failed and the firewall is down. Exit non-zero so systemd marks the unit failed and
-# the alert fires.
+# This read has no budget, unlike ufw_state: a spent budget must not report a working firewall as down.
 phase_f_status() {
     local status
-    status=$("$UFW_BIN" status 2>&1 || true)
-    if grep -qi "Status: active" <<<"$status"; then
+    if status=$("$UFW_BIN" status 2>&1) && grep -qi '^Status: active' <<<"$status"; then
         log "phase-f: ufw active — heal OK"
         return 0
     fi
-    if grep -qiE "inactive|not enabled" <<<"$status"; then
-        if [ "$RECOVERED_FROM_DISABLED" -eq 1 ]; then
-            log "phase-f: FAIL — recovery was attempted but ufw is INACTIVE (firewall down!)"
-            return 1
-        fi
-        # ENABLED=no with no recovery attempt means an operator disabled it deliberately.
-        log "phase-f: ufw inactive (ENABLED=no, no recovery attempted) — exiting clean"
-        return 0
-    fi
-    log "phase-f: ufw unhealthy: $status"
+    log "phase-f: FAIL — ufw is not confirmed active: $status"
     return 1
 }
 
 # Phase G — restore the portmap CNI plugin's entry rules after a flush-all.
-# `/lib/ufw/ufw-init flush-all` (phase-b disabled-recovery, and firewall-preflight.sh through
+# `/lib/ufw/ufw-init flush-all` (phase B, and firewall-preflight.sh through
 # --cni-heal) flushes the built-in nat chains PREROUTING, OUTPUT and POSTROUTING. It keeps the
 # user chains and their rules. kube-proxy re-adds its jumps only in a full sync, which phase H
 # requests if it confirms a missing jump. The portmap plugin runs only when a pod starts (k8s#93091), so its three entry rules stay gone
@@ -435,7 +420,7 @@ cni_rule_state() {
 }
 
 phase_g_cni_heal() {
-    [ "$RECOVERED_FROM_DISABLED" -eq 1 ] || return 0
+    [ "$FLUSHED" -eq 1 ] || return 0
     local state ipt item
     if ! state=$(cni_rule_state); then
         PHASE_G_REASON="cannot read the nat table, or no budget left"
@@ -602,9 +587,9 @@ kube_proxy_trigger() {
 # clusterip-heal-cp.sh reads this stamp after a confirmed wedge and waits for it to age before it
 # probes again. Phase H writes it at the canary delete, so the CP heal can see it before it decides
 # whether to restart K3s.
-# No lock covers phase H's callers, and two runs can overlap. If one run stalls between its date and
-# its rename, it can replace a newer stamp with an older one, so the date, the write and the rename
-# run under a lock. If the lock stays busy for 2 s, the run logs the failure and keeps the previous
+# The repair lock keeps this script's runs apart, but not a run of an older copy. If one run stalls
+# between its date and its rename, it can replace a newer stamp with an older one, so the date, the
+# write and the rename run under a lock. If the lock stays busy for 2 s, the run logs the failure and keeps the previous
 # stamp, and phase H continues. Phase H creates the lock file with mode 0600: if any account could
 # open it, any account could hold the lock and block every stamp.
 RESYNC_STAMP=/run/ufw-heal-kube-proxy-resync
@@ -631,7 +616,7 @@ write_resync_stamp() {
 # budget remains, phase H reads once more; that read never deletes.
 phase_h_kube_proxy_resync() {
     PHASE_H_REASON=""
-    [ "$RECOVERED_FROM_DISABLED" -eq 1 ] || return 0
+    [ "$FLUSHED" -eq 1 ] || return 0
     local ipt dir fam end all out word key val v6="" note="" logged="" final=""
     local fams=(iptables)
     local -A lost=() unread=() fam_ok=() deletes=() last_delete=() last_out=() read_after_delete=()
@@ -798,7 +783,8 @@ kube_proxy_chain_reads_summary() {
 # Phase G runs first, so hostPort DNS does not wait for phase H. If either phase fails, the script
 # sends one Telegram alert after both finish, naming each failed phase and its reason. The firewall role's rescue ignores this script's
 # exit code. If the boot unit exits non-zero, it stays failed and NodeSystemdUnitFailed fires after
-# 15 min. The watchdog's failed state clears on its next run if UFW is active by then.
+# 15 min. The watchdog's failed state clears on its next run if UFW is active and its canary chains
+# exist by then.
 run_cni_heal() {
     local failed=()
     phase_g_cni_heal || failed+=("phase G, hostPort traffic: ${PHASE_G_REASON:-see the journal}")
@@ -813,21 +799,33 @@ main() {
         WATCHDOG_MODE=1
         SCRIPT_DEADLINE=$(($(uptime_s) + 165))
     fi
-    # firewall-preflight.sh calls this after its own flush-all recovery.
+    # firewall-preflight.sh calls this after its own flush-all recovery, and holds the repair lock.
     if [[ "${1:-}" == "--cni-heal" ]]; then
-        RECOVERED_FROM_DISABLED=1
+        FLUSHED=1
         run_cni_heal
         exit $?
     fi
 
+    local state="" missing last_fail="" n rc=0
     if [ "$WATCHDOG_MODE" -eq 1 ]; then
-        local quick_status
-        quick_status=$("$UFW_BIN" status 2>&1 || true)
-        if grep -qi "Status: active" <<<"$quick_status"; then
-            # Silent exit — don't spam journal every 5min
-            exit 0
-        fi
-        log "watchdog: ufw not active — starting heal"
+        # Read twice: another process's ufw reload removes the chains for a moment.
+        for n in 1 2; do
+            if [ "$n" -gt 1 ]; then
+                if ! ufw_repair_lock 30; then
+                    log "watchdog: another firewall repair still holds $UFW_REPAIR_LOCK, or it cannot be opened — exiting"
+                    exit 1
+                fi
+                nap 5
+            fi
+            state=$(ufw_state)
+            missing=$(missing_canaries)
+            if [ "$state" = active ] && [ -z "$missing" ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
+                # No log line: this runs every 5 min.
+                exit 0
+            fi
+        done
+        last_fail=$(cat "$UFW_RELOAD_DUE" 2>/dev/null)
+        log "watchdog: ufw $state, missing canary chains: ${missing:-none}${last_fail:+, a reload is due}"
     else
         log "starting heal sequence (pid=$$)"
     fi
@@ -835,16 +833,44 @@ main() {
     # Phase A: settle (skip in watchdog — system already booted and stable)
     if [ "$WATCHDOG_MODE" -eq 0 ]; then
         phase_a_settle
+        # The watchdog's first run can overlap this one, and so can a drift-heal run. Exit 0 if one
+        # does: no timer reruns the boot unit, so it would stay failed after the other run's repair.
+        ufw_repair_lock $(($(budget_left) - 100))
+        case $? in
+        0) ;;
+        1)
+            log "another firewall repair still holds $UFW_REPAIR_LOCK — left to it and the watchdog"
+            exit 0
+            ;;
+        *)
+            log "cannot open or lock $UFW_REPAIR_LOCK — no repair"
+            exit 1
+            ;;
+        esac
     fi
 
-    phase_c_repair
-    phase_b_reload || true
-    phase_e_final_reload || true
-    phase_d_verify || log "WARN: probe set still unhealthy after repair"
-    local cni_rc=0
-    run_cni_heal || { cni_rc=1; log "WARN: CNI heal did not complete"; }
-    phase_f_status || return 1
-    return "$cni_rc"
+    if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ "${last_fail:-0}" -gt 0 ] &&
+        [ $(($(uptime_s) - last_fail)) -lt "$RELOAD_RETRY_SEC" ]; then
+        log "watchdog: a ufw reload failed $((($(uptime_s) - last_fail) / 60)) min ago — next attempt after $((RELOAD_RETRY_SEC / 60)) min"
+        phase_d_verify
+        phase_f_status
+        return 1
+    fi
+
+    # If /run is full, a boot run still reloads: that restores the rules, and the exit code reports
+    # the fault.
+    phase_c_repair || rc=1
+    if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
+        log "watchdog: no chain created — ufw reload skipped"
+    else
+        phase_b_reload || true
+        # After a failed reload UFW can report active with part of its rules loaded.
+        phase_e_final_reload || rc=1
+    fi
+    phase_d_verify || { rc=1; log "WARN: probe set still unhealthy after repair"; }
+    run_cni_heal || { rc=1; log "WARN: CNI heal did not complete"; }
+    phase_f_status || rc=1
+    return "$rc"
 }
 
 main "$@"

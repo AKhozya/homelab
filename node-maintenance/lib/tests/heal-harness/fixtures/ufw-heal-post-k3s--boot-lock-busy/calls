@@ -1,0 +1,26 @@
+logger -t ufw-heal -- starting\ heal\ sequence\ \(pid=N\)
+logger -t ufw-heal -- phase-a:\ waiting\ for\ ufw-chain\ stability\ \(max\ 90s\,\ 5s\ windows\,\ 3×\ stable\)
+nft list ruleset
+date +%s
+date +%s
+nft monitor
+iptables-save
+ip6tables-save
+date +%s
+nft monitor
+iptables-save
+ip6tables-save
+logger -t ufw-heal -- phase-a:\ stable\ 1/3\ \(nft_events=0\,\ ufw_hash=e3b0c44298fc\)
+date +%s
+nft monitor
+iptables-save
+ip6tables-save
+logger -t ufw-heal -- phase-a:\ stable\ 2/3\ \(nft_events=0\,\ ufw_hash=e3b0c44298fc\)
+date +%s
+nft monitor
+iptables-save
+ip6tables-save
+logger -t ufw-heal -- phase-a:\ stable\ 3/3\ \(nft_events=0\,\ ufw_hash=e3b0c44298fc\)
+logger -t ufw-heal -- phase-a:\ settled
+flock -w 170 8
+logger -t ufw-heal -- another\ firewall\ repair\ still\ holds\ /run/ufw-repair.lock\ —\ left\ to\ it\ and\ the\ watchdog

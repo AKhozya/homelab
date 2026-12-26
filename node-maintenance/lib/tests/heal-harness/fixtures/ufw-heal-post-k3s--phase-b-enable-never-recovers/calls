@@ -1,0 +1,123 @@
+ufw status
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+sleep 5
+ufw status
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- watchdog:\ ufw\ inactive\,\ missing\ canary\ chains:\ none
+logger -t ufw-heal -- phase-c:\ per-chain\ repair\ starting
+iptables -L ufw-before-input -n
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-before-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- phase-c:\ repair\ complete
+systemctl is-active --quiet k3s-agent.service
+systemctl show -p MainPID --value k3s-agent.service
+iptables -w 1 -t mangle -S KUBE-PROXY-CANARY
+logger -t ufw-heal -- phase-b:\ ufw\ reload\ attempt\ 1/3
+ufw reload
+logger -t ufw-heal -- phase-b:\ reload\ failed\ or\ was\ skipped:\ Firewall\ not\ enabled\ \(skipping\ reload\)
+ufw status
+logger -t ufw-heal -- phase-b:\ ufw\ is\ inactive\ —\ recovering:\ flush-all\ +\ force-enable
+ufw-init flush-all
+ufw --force enable
+logger -t ufw-heal -- phase-b:\ recovery\ failed:\ ERROR:\ problem\ running\ iptables
+sleep 10
+logger -t ufw-heal -- phase-b:\ ufw\ reload\ attempt\ 2/3
+ufw reload
+logger -t ufw-heal -- phase-b:\ reload\ failed\ or\ was\ skipped:\ Firewall\ not\ enabled\ \(skipping\ reload\)
+ufw status
+logger -t ufw-heal -- phase-b:\ ufw\ is\ inactive\ —\ recovering:\ flush-all\ +\ force-enable
+ufw-init flush-all
+ufw --force enable
+logger -t ufw-heal -- phase-b:\ recovery\ failed:\ ERROR:\ problem\ running\ iptables
+sleep 10
+logger -t ufw-heal -- phase-b:\ ufw\ reload\ attempt\ 3/3
+ufw reload
+logger -t ufw-heal -- phase-b:\ reload\ failed\ or\ was\ skipped:\ Firewall\ not\ enabled\ \(skipping\ reload\)
+ufw status
+logger -t ufw-heal -- phase-b:\ ufw\ is\ inactive\ —\ recovering:\ flush-all\ +\ force-enable
+ufw-init flush-all
+ufw --force enable
+logger -t ufw-heal -- phase-b:\ recovery\ failed:\ ERROR:\ problem\ running\ iptables
+sleep 10
+logger -t ufw-heal -- phase-b:\ all\ reload\ attempts\ failed
+systemctl is-active --quiet k3s-agent.service
+systemctl show -p MainPID --value k3s-agent.service
+iptables -w 1 -t mangle -S KUBE-PROXY-CANARY
+logger -t ufw-heal -- phase-e:\ final\ ufw\ reload\ attempt\ 1/3
+ufw reload
+ufw status
+logger -t ufw-heal -- phase-e:\ UFW\ inactive\ after\ a\ failed\ reload\ —\ phase-f\ reports\ it\ and\ the\ watchdog\ recovers\ it
+iptables -L ufw-logging-deny -n
+iptables -L ufw-user-input -n
+ip6tables -L ufw6-logging-deny -n
+ip6tables -L ufw6-user-input -n
+logger -t ufw-heal -- phase-d:\ probe-set\ healthy
+iptables -w 5 -t nat -S
+systemctl is-active --quiet k3s-agent.service
+systemctl show -p MainPID --value k3s-agent.service
+iptables -w 5 -t nat -C PREROUTING -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+iptables -w 5 -t nat -A PREROUTING -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+iptables -w 5 -t nat -C OUTPUT -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+iptables -w 5 -t nat -A OUTPUT -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+iptables -w 5 -t nat -S
+logger -t ufw-heal -- phase-g:\ portmap\ entry\ rules\ restored\ and\ verified\ \(/usr/sbin/iptables\)
+systemctl is-active --quiet k3s-agent.service
+systemctl show -p MainPID --value k3s-agent.service
+ip6tables -w 2 -t mangle -S KUBE-PROXY-CANARY
+iptables -w 2 -t filter -S INPUT
+iptables -w 2 -t filter -S FORWARD
+iptables -w 2 -t filter -S OUTPUT
+iptables -w 2 -t nat -S PREROUTING
+iptables -w 2 -t nat -S OUTPUT
+iptables -w 2 -t nat -S POSTROUTING
+logger -t ufw-heal -- phase-h:\ iptables:\ first\ read\ missing:filter/INPUT\>KUBE-EXTERNAL-SERVICES\,filter/FORWARD\>KUBE-EXTERNAL-SERVICES\,filter/INPUT\>KUBE-NODEPORTS\,filter/FORWARD\>KUBE-SERVICES\,filter/OUTPUT\>KUBE-SERVICES\,filter/FORWARD\>KUBE-FORWARD\,filter/INPUT\>KUBE-PROXY-FIREWALL\,filter/OUTPUT\>KUBE-PROXY-FIREWALL\,filter/FORWARD\>KUBE-PROXY-FIREWALL\,nat/OUTPUT\>KUBE-SERVICES\,nat/PREROUTING\>KUBE-SERVICES\,nat/POSTROUTING\>KUBE-POSTROUTING\,filter/INPUT\>KUBE-FIREWALL\,filter/OUTPUT\>KUBE-FIREWALL
+ip6tables -w 2 -t filter -S INPUT
+ip6tables -w 2 -t filter -S FORWARD
+ip6tables -w 2 -t filter -S OUTPUT
+ip6tables -w 2 -t nat -S PREROUTING
+ip6tables -w 2 -t nat -S OUTPUT
+ip6tables -w 2 -t nat -S POSTROUTING
+logger -t ufw-heal -- phase-h:\ ip6tables:\ first\ read\ ok
+iptables -w 2 -t mangle -S KUBE-PROXY-CANARY
+iptables -w 2 -t mangle -X KUBE-PROXY-CANARY
+iptables -w 2 -t nat -X KUBE-PROXY-CANARY
+date +%s
+logger -t ufw-heal -- phase-h:\ iptables:\ canary\ deleted
+sleep 5
+iptables -w 2 -t filter -S INPUT
+iptables -w 2 -t filter -S FORWARD
+iptables -w 2 -t filter -S OUTPUT
+iptables -w 2 -t nat -S PREROUTING
+iptables -w 2 -t nat -S OUTPUT
+iptables -w 2 -t nat -S POSTROUTING
+ip6tables -w 2 -t filter -S INPUT
+ip6tables -w 2 -t filter -S FORWARD
+ip6tables -w 2 -t filter -S OUTPUT
+ip6tables -w 2 -t nat -S PREROUTING
+ip6tables -w 2 -t nat -S OUTPUT
+ip6tables -w 2 -t nat -S POSTROUTING
+sleep 5
+iptables -w 2 -t filter -S INPUT
+iptables -w 2 -t filter -S FORWARD
+iptables -w 2 -t filter -S OUTPUT
+iptables -w 2 -t nat -S PREROUTING
+iptables -w 2 -t nat -S OUTPUT
+iptables -w 2 -t nat -S POSTROUTING
+ip6tables -w 2 -t filter -S INPUT
+ip6tables -w 2 -t filter -S FORWARD
+ip6tables -w 2 -t filter -S OUTPUT
+ip6tables -w 2 -t nat -S PREROUTING
+ip6tables -w 2 -t nat -S OUTPUT
+ip6tables -w 2 -t nat -S POSTROUTING
+logger -t ufw-heal -- phase-h:\ kube-proxy\ jumps\ present\ in\ iptables\ ip6tables
+ufw status
+logger -t ufw-heal -- phase-f:\ FAIL\ —\ ufw\ is\ not\ confirmed\ active:\ Status:\ inactive
