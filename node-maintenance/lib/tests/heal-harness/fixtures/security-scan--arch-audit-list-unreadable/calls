@@ -1,16 +1,10 @@
-cat
 date -u +%Y-%m
 hostname
 date -u +%Y-%m-%d\ %H:%M:%S\ %Z
 lynis audit system --quick --quiet --no-colors
-cat /harness-src/inputs/lynis-report.dat
 lynis --version
 rkhunter --version
 rkhunter --update --quiet
-cat /harness-src/inputs/rkhunter-log
 rkhunter --check --sk --rwo --nocolors
-cat /harness-src/inputs/rkhunter-log
 arch-audit --color never --show-cve
-cat /harness-src/inputs/arch-audit
-cat /tmp/arch-audit.TMP
 date -u +%Y-%m-%d\ %H:%M:%S\ %Z

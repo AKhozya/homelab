@@ -20,7 +20,7 @@ case "$1" in
 --check) cat /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log ;;
 esac
 EOF
-# The errors of the failed first try may not appear in the summary.
+# The summary must omit the errors of the first try.
 behave arch-audit <<'EOF'
 n=$(( $(cat /harness/seq-arch-audit 2>/dev/null || echo 0) + 1 )); echo "$n" >/harness/seq-arch-audit
 if [ "$n" -lt 2 ]; then

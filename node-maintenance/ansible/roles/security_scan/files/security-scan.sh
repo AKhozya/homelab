@@ -124,8 +124,7 @@ RKHUNTER_LOG=/var/log/rkhunter.log
     done
     if [ "$rc" -eq 0 ]; then
       echo "# Vulnerable packages (an update exists if the line says \"Update to at least\"):"
-      echo "count=$(grep -c ' is affected by ' "$ARCH_AUDIT_TMP" || true)"
-      cat "$ARCH_AUDIT_TMP" || FAIL=1
+      awk '{ print } / is affected by / { n++ } END { print "count=" n + 0 }' "$ARCH_AUDIT_TMP" || FAIL=1
     else
       echo "arch-audit did not finish (exit $rc) in 3 tries — FAIL"
       cat "$ARCH_AUDIT_TMP"

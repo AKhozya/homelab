@@ -22,10 +22,5 @@ esac
 EOF
 behave arch-audit <<'EOF'
 cat /harness-src/inputs/arch-audit
+rm /tmp/arch-audit.*
 EOF
-cp /usr/bin/cat /usr/bin/real-cat
-# behave itself calls cat, so the stub comes after it.
-behave cat <<'EOF'
-case "$*" in /tmp/arch-audit.*) echo 'cat: read error: Input/output error' >&2; rc=1 ;; *) /usr/bin/real-cat "$@" ;; esac
-EOF
-stub_at /usr/bin/cat

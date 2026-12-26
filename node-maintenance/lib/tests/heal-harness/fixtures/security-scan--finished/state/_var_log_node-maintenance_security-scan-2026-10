@@ -34,7 +34,6 @@ Warning: a test warning
 
 ── ARCH-AUDIT ──
 # Vulnerable packages (an update exists if the line says "Update to at least"):
-count=9
 libxml2 is affected by denial of service. (CVE-2025-6170, CVE-2025-49796, CVE-2025-49795, CVE-2025-49794). High risk!
 pam is affected by arbitrary filesystem access. (CVE-2025-6020). High risk!
 coreutils is affected by information disclosure. (CVE-2025-5278). Medium risk!
@@ -44,6 +43,7 @@ curl is affected by unknown. (CVE-2022-32208, CVE-2022-32207, CVE-2022-32206). U
 bash is affected by denial of service. (CVE-2022-32208). Medium risk!
 glibc is affected by denial of service. (CVE-2022-32208). Medium risk!
 zlib is affected by denial of service. (CVE-2022-32208). Medium risk!
+count=9
 
 =====================================================
 Finished:  2026-10-01 04:00:00 UTC

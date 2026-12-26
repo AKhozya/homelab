@@ -21,7 +21,7 @@ case "$1" in
 --check) cat /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log ;;
 esac
 EOF
-# A success of arch-audit after a retry may not clear the failure of lynis.
+# If arch-audit succeeds on a retry, the scan must still fail for lynis.
 behave arch-audit <<'EOF'
 n=$(( $(cat /harness/seq-arch-audit 2>/dev/null || echo 0) + 1 )); echo "$n" >/harness/seq-arch-audit
 if [ "$n" -lt 2 ]; then

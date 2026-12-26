@@ -34,8 +34,7 @@ Rootkit Hunter 1.4.6
 
 ── ARCH-AUDIT ──
 # Vulnerable packages (an update exists if the line says "Update to at least"):
-count=9
-cat: read error: Input/output error
+awk: fatal: cannot open file `/tmp/arch-audit.TMP' for reading: No such file or directory
 
 =====================================================
 Finished:  2026-10-01 04:00:00 UTC
