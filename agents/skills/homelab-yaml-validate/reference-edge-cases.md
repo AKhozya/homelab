@@ -33,6 +33,7 @@ A skipped chart must never read as a passing one, so the script exits 1 on each 
 | `yq` cannot parse a manifest | That release never renders |
 | Two HelmRepositories share a name | A release can render against the wrong source |
 | `spec.chart.spec` is incomplete | Chart, version or sourceRef is missing |
+| Helm cannot pull a chart in three attempts, 5 and 15 seconds apart | That release never renders |
 
 ## DB users
 

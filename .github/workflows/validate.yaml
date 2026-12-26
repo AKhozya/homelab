@@ -33,7 +33,7 @@ env:
   KUSTOMIZE_VERSION: v5.8.1
   # Schema version for kubeconform (yannh/kubernetes-json-schema). Keep it at the live k3s
   # version: update it with any k3s upgrade, together with the KUBERNETES_VERSION default in
-  # scripts/ci/helm-render-check.sh.
+  # scripts/ci/helm-render-check.sh. The kubeconform job fails until that repository has the version.
   KUBERNETES_VERSION: "1.37.4"
   # The SHA-256 of the linux amd64 asset, from the release's checksums file. Renovate does not
   # track kustomize, so bump this digest by hand together with KUSTOMIZE_VERSION.
@@ -90,12 +90,14 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           dl=$(mktemp -d)
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$dl/shellcheck.txz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$dl/shellcheck.txz"
           echo "${SHELLCHECK_SHA256}  $dl/shellcheck.txz" | sha256sum -c -
           tar xJf "$dl/shellcheck.txz" -C "$dl"
           install -m 0755 "$dl/shellcheck-${SHELLCHECK_VERSION}/shellcheck" "$HOME/.local/bin/shellcheck"
           "$HOME/.local/bin/shellcheck" --version
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz" -o "$dl/actionlint.tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 \
+            "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz" -o "$dl/actionlint.tgz"
           echo "${ACTIONLINT_SHA256}  $dl/actionlint.tgz" | sha256sum -c -
           tar xzf "$dl/actionlint.tgz" -C "$HOME/.local/bin" actionlint
           "$HOME/.local/bin/actionlint" -version
@@ -182,7 +184,8 @@ jobs:
         run: |
           set -euo pipefail
           dl=$(mktemp -d)
-          curl -fsSL "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/${VMUTILS_VERSION}/vmutils-linux-amd64-${VMUTILS_VERSION}.tar.gz" -o "$dl/vmutils.tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 \
+            "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/${VMUTILS_VERSION}/vmutils-linux-amd64-${VMUTILS_VERSION}.tar.gz" -o "$dl/vmutils.tgz"
           echo "${VMUTILS_SHA256}  $dl/vmutils.tgz" | sha256sum -c -
           mkdir -p "$HOME/.local/bin"
           tar xzf "$dl/vmutils.tgz" -C "$HOME/.local/bin" vmalert-tool-prod
@@ -233,23 +236,8 @@ jobs:
       - run: scripts/ci/check-manifest-conventions.sh
 
   kubeconform:
-    name: kubeconform (${{ matrix.root }})
+    name: kubeconform
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        root:
-          # clusters/ holds the Flux Kustomization CRs themselves. Structural only: the
-          # CRD types healthChecks/dependsOn entries as strings, so a name or GVK that
-          # matches nothing still passes here — that stays a manual check
-          # (.claude/review-invariants.md).
-          - clusters
-          - apps
-          - infrastructure/configs
-          - infrastructure/controllers
-          - infrastructure/coredns
-          - monitoring/configs
-          - monitoring/controllers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-kustomize
@@ -261,29 +249,29 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           dl=$(mktemp -d)
-          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" -o "$dl/kubeconform.tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" -o "$dl/kubeconform.tgz"
           echo "${KUBECONFORM_SHA256}  $dl/kubeconform.tgz" | sha256sum -c -
           tar xzf "$dl/kubeconform.tgz" -C "$HOME/.local/bin" kubeconform
           "$HOME/.local/bin/kubeconform" -v
       - uses: ./.github/actions/install-yq
-      - name: Build + validate
+      - name: Offline tests for the check
+        run: scripts/ci/tests/test-kubeconform-roots.sh
+      # KUBERNETES_VERSION and DATREE_CATALOG_SHA come from the workflow-level env above.
+      - name: Validate every Kustomize root
         run: |
-          set -euo pipefail
-          # SOPS-encrypted Secrets carry a top-level `sops:` field that schemas reject.
-          # Strip the field across all docs before piping to kubeconform.
-          # `-ignore-missing-schemas` tolerates CRDs with no schema; Datree's CRDs-catalog
-          # supplies schemas for the CRDs it covers.
-          out=$(mktemp)
-          kustomize build --enable-helm "${{ matrix.root }}" > "$out"
-          printf 'Built %s (%d lines)\n' "${{ matrix.root }}" "$(wc -l < "$out")"
-          yq eval 'del(.sops)' "$out" | \
-            kubeconform \
-              -strict \
-              -ignore-missing-schemas \
-              -kubernetes-version "${KUBERNETES_VERSION}" \
-              -schema-location default \
-              -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${DATREE_CATALOG_SHA}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-              -summary
+          # clusters/ holds the Flux Kustomization CRs themselves. Structural only: the
+          # CRD types healthChecks/dependsOn entries as strings, so a name or GVK that
+          # matches nothing still passes here — that stays a manual check
+          # (.claude/review-invariants.md).
+          scripts/ci/kubeconform-roots.sh \
+            clusters \
+            apps \
+            infrastructure/configs \
+            infrastructure/controllers \
+            infrastructure/coredns \
+            monitoring/configs \
+            monitoring/controllers
 
   homelab-analysis-drift:
     name: HOMELAB_ANALYSIS keyfact drift (warn-only)

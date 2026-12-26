@@ -9,7 +9,8 @@ runs:
         : "${YQ_VERSION:?set YQ_VERSION in the workflow env}" "${YQ_SHA256:?set YQ_SHA256 in the workflow env}"
         mkdir -p "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" -o "$HOME/.local/bin/yq"
+        curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 \
+          "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" -o "$HOME/.local/bin/yq"
         echo "${YQ_SHA256}  $HOME/.local/bin/yq" | sha256sum -c -
         chmod +x "$HOME/.local/bin/yq"
         "$HOME/.local/bin/yq" --version

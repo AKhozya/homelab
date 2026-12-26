@@ -46,7 +46,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           base="https://github.com/gitleaks/gitleaks/releases/download"
           tgz="gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
-          curl -sSL -o "$tgz" "$base/${GITLEAKS_VERSION}/$tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 \
+            -o "$tgz" "$base/${GITLEAKS_VERSION}/$tgz"
           # A release tag is mutable, so verify bytes before extracting them.
           echo "${GITLEAKS_SHA256}  $tgz" | sha256sum -c -
           tar xz -C "$HOME/.local/bin" gitleaks < "$tgz"
