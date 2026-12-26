@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-26 — Validate fetches its schemas with git and retries refused downloads
+
+From 2026-12-24 to 2026-12-26, 31 of 98 Validate runs had a failed job. One failure was real.
+
+| Cause | Runs | Change |
+|---|---|---|
+| `raw.githubusercontent.com` refused kubeconform's schema requests | 28 | one job fetches both schema repositories with git and checks all seven roots from disk |
+| `ghcr.io` answered 429 to the immich chart pull | 2 | the check pulls the chart first, in up to three attempts, and renders the file |
+
+The tool downloads from GitHub releases now retry too. If the schema repository lacks the Kubernetes version, the job now fails. Before, kubeconform skipped every built-in kind and the job passed.
+
 ### 2026-12-26 — Monthly security scan lists packages with known CVEs
 
 The scan on the 1st of each month runs `arch-audit` after lynis and rkhunter.

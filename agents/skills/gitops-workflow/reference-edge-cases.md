@@ -112,7 +112,7 @@ On every PR to `main` and every push to `main` (a merge commit included), `.gith
 | init-resources | 1 |
 | image-pin | 1 |
 | HOMELAB_ANALYSIS drift, warn-only | 1 |
-| kubeconform, one per kustomize root incl. `infrastructure/coredns` | 7 |
+| kubeconform, all seven kustomize roots; the log's last line names the roots that failed | 1 |
 | helm-render, every HelmRelease chart at its pinned version | 1 |
 | node-script-tests | 1 |
 | alert-rule-tests | 1 |

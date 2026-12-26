@@ -71,7 +71,11 @@ the homelab repo is the reference for the mechanism.
 6. **Move the CI schema version.** Renovate changes only `k3s_version`. In a worktree, set
    `KUBERNETES_VERSION` in `.github/workflows/validate.yaml` and its default in
    `scripts/ci/helm-render-check.sh` to the new version (no `v`, no `+k3sN`), then merge it with
-   `merge-worktree.sh`.
+   `merge-worktree.sh`. If the `kubeconform` job says `no usable Deployment schema`, check whether
+   `yannh/kubernetes-json-schema` has a folder for the new version:
+   `gh api 'repos/yannh/kubernetes-json-schema/contents/v<ver>-standalone-strict/deployment-apps-v1.json' --jq .name`.
+   A 404 means that it does not have the version yet: wait for it, then re-run the job. Otherwise
+   read the output after the message.
 
 ## Failure and rollback
 
