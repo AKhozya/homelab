@@ -6,6 +6,7 @@ case "$*" in "-u +%Y-%m") echo 2026-10 ;; *) echo "2026-10-01 04:00:00 UTC" ;; e
 EOF
 stub_at /usr/bin/lynis
 stub_at /usr/bin/rkhunter
+stub_at /usr/bin/arch-audit
 # Reports of an earlier month: none of their numbers may appear in this month's summary.
 sed 's/^hardening_index=.*/hardening_index=11/' /harness-src/inputs/lynis-report.dat >/var/log/lynis-report.dat
 sed -E 's/(Possible rootkits: ).*/\199/' /harness-src/inputs/rkhunter-log >/var/log/rkhunter.log

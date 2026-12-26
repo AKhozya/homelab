@@ -20,6 +20,10 @@ Rootkit Hunter 1.4.6
 # Summary from /var/log/rkhunter.log:
 [19:55:57] Possible rootkits: 0
 
+── ARCH-AUDIT ──
+# Vulnerable packages (an update exists if the line says "Update to at least"):
+count=0
+
 =====================================================
 Finished:  2026-10-01 04:00:00 UTC
 =====================================================

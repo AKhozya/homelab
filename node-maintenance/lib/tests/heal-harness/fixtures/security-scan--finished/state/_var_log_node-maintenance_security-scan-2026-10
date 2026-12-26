@@ -32,6 +32,16 @@ Warning: a test warning
 # Summary from /var/log/rkhunter.log:
 [19:55:57] Possible rootkits: 0
 
+── ARCH-AUDIT ──
+# Vulnerable packages (an update exists if the line says "Update to at least"):
+count=6
+libxml2 is affected by denial of service. (CVE-2025-6170, CVE-2025-49796, CVE-2025-49795, CVE-2025-49794). High risk!
+pam is affected by arbitrary filesystem access. (CVE-2025-6020). High risk!
+coreutils is affected by information disclosure. (CVE-2025-5278). Medium risk!
+openssl is affected by arbitrary command execution, certificate verification bypass. (CVE-2022-2068, CVE-2025-4575). Medium risk!
+systemd is affected by information disclosure. (CVE-2025-4598). Medium risk!
+curl is affected by unknown. (CVE-2022-32208, CVE-2022-32207, CVE-2022-32206). Unknown risk! Update to at least 99.0.0-1!
+
 =====================================================
 Finished:  2026-10-01 04:00:00 UTC
 =====================================================

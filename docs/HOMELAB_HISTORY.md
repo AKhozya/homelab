@@ -18,6 +18,16 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-26 — Monthly security scan lists packages with known CVEs
+
+`arch-audit` was installed on every node, but no job ran it. The scan on the 1st of each month now runs it after lynis and rkhunter.
+
+| Item | Behaviour |
+|---|---|
+| List | the monthly summary log names each installed package with a known CVE. If an update fixes it, the line says `Update to at least` |
+| Vulnerable packages found | no alert: the monthly review reads the list |
+| Advisories cannot be read | three tries, each with a 60 s limit, then the scan fails and sends a Telegram message |
+
 ### 2026-12-25 — Authentik sign-in without a password again
 
 Sign-in asked for a password again, then for a passkey or a TOTP code. The upgrade to Authentik 2026.11.0 on 2026-12-03 applied `default-brand.yaml`, which also applies the default sign-in flow. In a local copy, that creates the password step again.

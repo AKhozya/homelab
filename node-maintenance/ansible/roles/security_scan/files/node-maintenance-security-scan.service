@@ -1,5 +1,5 @@
 [Unit]
-Description=Node maintenance — monthly lynis + rkhunter security scan
+Description=Node maintenance — monthly lynis + rkhunter + arch-audit security scan
 Documentation=https://github.com/AKhozya/homelab/tree/main/node-maintenance
 ConditionPathExists=/usr/local/sbin/node-maintenance-security-scan.sh
 

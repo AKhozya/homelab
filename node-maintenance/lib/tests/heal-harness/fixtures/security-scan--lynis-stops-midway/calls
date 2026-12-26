@@ -6,4 +6,5 @@ lynis --version
 rkhunter --version
 rkhunter --update --quiet
 rkhunter --check --sk --rwo --nocolors
+arch-audit --color never --show-cve
 date -u +%Y-%m-%d\ %H:%M:%S\ %Z

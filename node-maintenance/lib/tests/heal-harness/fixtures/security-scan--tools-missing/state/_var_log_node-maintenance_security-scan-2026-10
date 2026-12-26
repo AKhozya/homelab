@@ -10,6 +10,9 @@ lynis not installed — FAIL
 ── RKHUNTER ──
 rkhunter not installed — FAIL
 
+── ARCH-AUDIT ──
+arch-audit not installed — FAIL
+
 =====================================================
 Finished:  2026-10-01 04:00:00 UTC
 =====================================================

@@ -93,7 +93,7 @@ ufw_logging: low
 # ---- Packages ----
 # Applied by `packages` role. AUR pkgs out of scope (setup-node.sh bootstrap).
 pacman_packages_base:
-  # arch-audit: CVE scan of the installed package set. Run it by hand: security_scan does not call it.
+  # arch-audit: lists installed packages with known CVEs. The monthly security_scan runs it.
   - arch-audit
   - base-devel
   - bash-completion
