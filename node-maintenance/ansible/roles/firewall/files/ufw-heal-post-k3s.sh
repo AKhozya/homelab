@@ -33,8 +33,9 @@
 #
 # Never exits non-zero from Phase A timeout — boot must proceed.
 # Exits non-zero if UFW is not active (Phase F), if every reload failed (Phase E), if a canary
-# chain is missing (Phase D), or if phase G or H did not complete → systemd marks service
-# failed → alerts fire.
+# chain is missing (Phase D), if phase G or H did not complete, if phase C cannot write the due
+# marker, or if a boot run cannot open or lock the repair lock → systemd marks service failed →
+# alerts fire.
 
 set -uo pipefail
 
@@ -243,7 +244,9 @@ phase_b_reload() {
             ufw_pin_enabled
             sleep 2  # brief settle — let any in-flight kube-proxy writes land
 
-            if [ "$(ufw_state)" = active ]; then
+            # No budget, as in phase F.
+            local verify_status
+            if verify_status=$("$UFW_BIN" status 2>&1) && grep -qi '^Status: active' <<<"$verify_status"; then
                 log "phase-b: post-enable verify PASS — ufw active"
                 RECOVERED_FROM_DISABLED=1
                 rm -f "$UFW_RELOAD_DUE"
@@ -858,7 +861,7 @@ main() {
     # the fault.
     phase_c_repair || rc=1
     if [ "$WATCHDOG_MODE" -eq 1 ] && [ "$state" != inactive ] && [ ! -e "$UFW_RELOAD_DUE" ]; then
-        log "watchdog: no chain had to be created — ufw reload skipped"
+        log "watchdog: no chain created — ufw reload skipped"
     else
         phase_b_reload || true
         # After a failed reload UFW can report active with part of its rules loaded.

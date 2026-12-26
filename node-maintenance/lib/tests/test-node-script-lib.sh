@@ -312,6 +312,7 @@ preheal_case() { # NAME STDOUT CACHED WANT
 preheal_case "nothing to heal" 'NOHEAL_NEEDED (no missing chains)' old 'rules=True report=ok'
 preheal_case "no drift" 'NOHEAL_NEEDED (no missing chains)' new 'rules=False report=ok'
 preheal_case "the lock is busy" 'REPAIR_FAILED: LOCK_BUSY, x' none 'rules=False report=failed'
+preheal_case "the lock is busy, the fingerprint is still there" 'REPAIR_FAILED: LOCK_BUSY, x' old 'rules=False report=failed'
 preheal_case "the reload failed" 'REPAIR_FAILED: ufw reload, x' none 'rules=True report=failed'
 
 echo "---- $pass passed, $fail failed ----"

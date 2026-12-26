@@ -1,7 +1,7 @@
 [ufw-heal] watchdog: ufw active, missing canary chains: iptables:ufw-user-input
 [ufw-heal] phase-c: per-chain repair starting
 [ufw-heal] phase-c: repair complete
-[ufw-heal] watchdog: no chain had to be created — ufw reload skipped
+[ufw-heal] watchdog: no chain created — ufw reload skipped
 [ufw-heal] phase-d: probe-set UNHEALTHY — missing: iptables:ufw-user-input
 [ufw-heal] WARN: probe set still unhealthy after repair
 [ufw-heal] phase-f: ufw active — heal OK

@@ -3,6 +3,6 @@
 [ufw-heal] watchdog: ufw unknown, missing canary chains: none
 [ufw-heal] phase-c: per-chain repair starting
 [ufw-heal] phase-c: repair complete
-[ufw-heal] watchdog: no chain had to be created — ufw reload skipped
+[ufw-heal] watchdog: no chain created — ufw reload skipped
 [ufw-heal] phase-d: probe-set healthy
 [ufw-heal] phase-f: FAIL — ufw is not confirmed active: ERROR: cannot start
