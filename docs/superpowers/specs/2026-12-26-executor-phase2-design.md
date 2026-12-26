@@ -17,7 +17,7 @@ rather than connecting directly". The owner accepted these differences from toda
 | --- | --- |
 | Percy gets six servers, with a limit per server (Decisions) | Percy has only Exa today |
 | Codex also gets Voiceflow, Context7 and Home Assistant | Claude Code and Codex share the `mac` connection |
-| Context7 replaces docfork | on 2026-12-26 docfork's local server listed its tools, but a `search_docs` call returned "fetch failed". The server calls `api.docfork.com`, which returned NXDOMAIN at 1.1.1.1 and 8.8.8.8. The owner asked for Context7 or better, and created a Context7 API key (1Password, item `Context7`, category API Credential, field `credential`) |
+| Context7 replaces docfork | on 2026-12-26 docfork's local server listed its tools, but a `search_docs` call returned "fetch failed". The server calls `api.docfork.com`, which returned NXDOMAIN at 1.1.1.1 and 8.8.8.8. The owner asked for Context7 or better, and created a Context7 API key (1Password, item `Context7_API`, field `credential`) |
 | Home Assistant works in every Claude Code project, not only homelab | the `mac` connection is not per project |
 
 ## Decisions
@@ -175,7 +175,7 @@ cause and run it again.
 | Reader | Today | After |
 | --- | --- | --- |
 | `~/.claude/CLAUDE.md`, "Web search and tools": use `mcp__exa-key__*`, then `mcp__plugin_exa_exa__*` | names two servers this design removes from the Mac | names Executor's Exa tool first, then the Exa plugin for sessions without Executor (the claude-telegram pod) |
-| `~/.claude/CLAUDE.md`, "Personal": the 1Password items in use | lists `playwright-mcp` and `Exa API` | also lists `Context7` (API Credential, field `credential`). The vault also holds a Login item named `Context7`, so read the key by the item's ID or rename one of them |
+| `~/.claude/CLAUDE.md`, "Personal": the 1Password items in use | lists `playwright-mcp` and `Exa API` | also lists `Context7_API` (field `credential`). The owner renamed it on 2026-12-26 so that it no longer shares a name with the Login item `Context7` |
 | `~/.claude/reference/tools.md`, the Exa server rows | lists `exa-key`, the plugin, and the key in `~/.claude.json` | lists Executor's Exa. The key note goes once `exa-key` is gone |
 | The claude-telegram pod, which applies the same dotfiles and cannot reach Executor | gets the Exa plugin from `private_settings.json.tmpl`, and agentic-coding-school and superlogical from the Codex config, outside its `darwin` block | keeps all three: each removal sits inside a `{{ if eq .chezmoi.os "darwin" }}` block (author's call) |
 | `apps/executor/README.md`, "Apps and audiences" and "Connections" | Exa only | every new app, its audience and Percy's tool list |
