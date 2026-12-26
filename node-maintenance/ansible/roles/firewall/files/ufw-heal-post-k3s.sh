@@ -238,16 +238,14 @@ phase_b_reload() {
         enable_out=$("$UFW_BIN" --force enable 2>&1)
         if grep -qi "Firewall is active" <<<"$enable_out"; then
             log "phase-b: recovered from disabled state (attempt $attempt)"
-            RECOVERED_FROM_DISABLED=1
 
             # Re-pin (enable may have written config) + verify it stuck
             ufw_pin_enabled
             sleep 2  # brief settle — let any in-flight kube-proxy writes land
 
-            local verify_status
-            verify_status=$("$UFW_BIN" status 2>&1 || true)
-            if grep -qi "Status: active" <<<"$verify_status"; then
+            if [ "$(ufw_state)" = active ]; then
                 log "phase-b: post-enable verify PASS — ufw active"
+                RECOVERED_FROM_DISABLED=1
                 rm -f "$UFW_RELOAD_DUE"
                 return 0
             fi

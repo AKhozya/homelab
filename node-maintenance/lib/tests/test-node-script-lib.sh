@@ -280,7 +280,7 @@ chk "11 role: the healer arrives before its first use" yes \
 	"$([ "$(line '^- name: Deploy ufw-heal-post-k3s.sh')" -lt "$(line '^  rescue:')" ] && echo yes)"
 
 # 12. What Ansible does with the output of ufw-preheal.sh, with the two real tasks. The cached
-# fingerprint differs from the current one, except in the case "no drift".
+# fingerprint differs from the current one, except in the case "no drift". A failed pre-heal deletes it.
 yq '[.[] | select(.name == "Set ufw_drift_detected fact")]' "$FW" >"$T/drift.yml"
 yq '[.[].tasks[]? | select(.name == "Fail if ufw-preheal.sh could not repair UFW on this node")]' \
 	"$ROLES/../node-config.yml" >"$T/report.yml"
@@ -290,7 +290,7 @@ cat >"$T/play.yml" <<'EOF'
   vars:
     ufw_preheal: {stdout: "{{ out }}"}
     ufw_current_fp: {stdout: new}
-    ufw_cached_fp_raw: {content: "{{ cached | b64encode }}"}
+    ufw_cached_fp_raw: "{{ {} if cached == 'none' else {'content': cached | b64encode} }}"
   tasks:
     - ansible.builtin.include_tasks: drift.yml
     - block:
@@ -311,8 +311,8 @@ preheal_case() { # NAME STDOUT CACHED WANT
 }
 preheal_case "nothing to heal" 'NOHEAL_NEEDED (no missing chains)' old 'rules=True report=ok'
 preheal_case "no drift" 'NOHEAL_NEEDED (no missing chains)' new 'rules=False report=ok'
-preheal_case "the lock is busy" 'REPAIR_FAILED: LOCK_BUSY, x' old 'rules=False report=failed'
-preheal_case "the reload failed" 'REPAIR_FAILED: ufw reload, x' old 'rules=True report=failed'
+preheal_case "the lock is busy" 'REPAIR_FAILED: LOCK_BUSY, x' none 'rules=False report=failed'
+preheal_case "the reload failed" 'REPAIR_FAILED: ufw reload, x' none 'rules=True report=failed'
 
 echo "---- $pass passed, $fail failed ----"
 [ "$fail" -eq 0 ]

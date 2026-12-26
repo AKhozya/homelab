@@ -1,10 +1,10 @@
 #!/bin/bash
 # ufw-preheal.sh — the firewall role runs this before it reads or changes any UFW rule.
 #
-# Exits 0 if the repair fails too: the serial firewall play would stop at this node. It prints
-# REPAIR_FAILED instead, for which the report play in node-config.yml fails this node after the
-# roles. It also deletes the drift fingerprint, so the role's rules block runs: in this run, or after
-# LOCK_BUSY, which skips the block, in the next one.
+# Exits 0 if the repair fails too, so the serial firewall play goes on with the other nodes. The
+# report play in node-config.yml fails this node if stdout holds REPAIR_FAILED.
+# A failure also deletes the drift fingerprint, so the role's rules block runs. If the lock is busy,
+# the role skips that block until the next run.
 set -uo pipefail
 
 # The functions in node-script-lib.sh read these four.
