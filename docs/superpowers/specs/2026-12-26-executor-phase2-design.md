@@ -1,6 +1,6 @@
 # Executor phase 2: move the remote MCP servers behind Executor
 
-Date: 2026-12-26. Status: draft for the owner's review. Builds on
+Date: 2026-12-26. Status: approved by the owner on 2026-12-26. Builds on
 [the phase 1 design](2026-12-11-executor-mcp-gateway-design.md) (section 8 lists the servers) and
 [`apps/executor/README.md`](../../../apps/executor/README.md), which records the live state.
 
