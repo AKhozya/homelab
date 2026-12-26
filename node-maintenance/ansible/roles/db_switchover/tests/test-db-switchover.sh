@@ -176,25 +176,32 @@ qline() {
   qline -n databases exec main-postgres-N -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -F '|' -c "$STUB_PG_SQL"
 } >"$READS_ALLOW"
 
-# The pod lists after the first and the second HAProxy delete: pods.json with main-mysql-haproxy-0,
-# then both HAProxy pods, taken from pods-refreshed.json (new UIDs and IPs, Ready).
+# pods-refreshed.json: pods.json with the three pods that the takeover and the HAProxy refresh
+# changed, from their capture. endpointslices-refreshed.json: the endpoint moved to the new master.
+# The other lists are pods.json after the first and the second HAProxy delete, with
+# main-mysql-haproxy-0, then both HAProxy pods, taken from pods-refreshed.json (new UIDs and IPs, Ready).
 DERIVED="$ROOT/derived"
 mkdir -p "$DERIVED"
-# swap_haproxy SRC REPLACEMENT-SOURCE POD...: SRC with each named pod replaced by its entry in
-# REPLACEMENT-SOURCE.
-swap_haproxy() {
+# swap_pods SRC REPLACEMENT-SOURCE POD...: if either file does not hold a named pod exactly once, it
+# fails. Otherwise a missing pod would only make the built list shorter.
+swap_pods() {
   local src=$1 from=$2
   shift 2
   # shellcheck disable=SC2016 # a jq program, not shell
-  jq --slurpfile r "$from" --args '$ARGS.positional as $names
-    | .items |= map(.metadata.name as $n | if ($names | index($n)) then ($r[0].items[] | select(.metadata.name == $n)) else . end)' \
+  jq -e --slurpfile r "$from" --args '$ARGS.positional as $names
+    | ((., $r[0]) | [.items[].metadata.name] as $have | $names[] as $n | [$have[] | select(. == $n)] | length
+      | if . == 1 then empty else error("\($n): \(.) entries") end),
+      (.items |= map(.metadata.name as $n | if ($names | index($n)) then ($r[0].items[] | select(.metadata.name == $n)) else . end))' \
     "$@" <"$src"
 }
-if ! swap_haproxy "$FIX/pods.json" "$FIX/pods-refreshed.json" main-mysql-haproxy-0 >"$DERIVED/pods-del1.json" ||
-  ! swap_haproxy "$FIX/pods.json" "$FIX/pods-refreshed.json" main-mysql-haproxy-0 main-mysql-haproxy-1 >"$DERIVED/pods-del2.json" ||
-  ! swap_haproxy "$FIX/pods-refreshed.json" "$FIX/pods.json" main-mysql-haproxy-0 >"$DERIVED/pods-back-del1.json" ||
-  ! swap_haproxy "$FIX/pods-refreshed.json" "$FIX/pods.json" main-mysql-haproxy-0 main-mysql-haproxy-1 >"$DERIVED/pods-back-del2.json"; then
-  echo "cannot build the derived pod lists" >&2
+if ! swap_pods "$FIX/pods.json" "$FIX/pods-changed.json" main-mysql-haproxy-0 main-mysql-haproxy-1 main-mysql-mysql-1 >"$DERIVED/pods-refreshed.json" ||
+  ! jq '.items[0].endpoints[0] |= (.addresses = ["10.42.1.172"] | .nodeName = "worker-node" | .targetRef.name = "main-mysql-mysql-1"
+    | .targetRef.uid = "b71ed770-e8b2-4918-9338-f8c218870ade")' "$FIX/endpointslices.json" >"$DERIVED/endpointslices-refreshed.json" ||
+  ! swap_pods "$FIX/pods.json" "$DERIVED/pods-refreshed.json" main-mysql-haproxy-0 >"$DERIVED/pods-del1.json" ||
+  ! swap_pods "$FIX/pods.json" "$DERIVED/pods-refreshed.json" main-mysql-haproxy-0 main-mysql-haproxy-1 >"$DERIVED/pods-del2.json" ||
+  ! swap_pods "$DERIVED/pods-refreshed.json" "$FIX/pods.json" main-mysql-haproxy-0 >"$DERIVED/pods-back-del1.json" ||
+  ! swap_pods "$DERIVED/pods-refreshed.json" "$FIX/pods.json" main-mysql-haproxy-0 main-mysql-haproxy-1 >"$DERIVED/pods-back-del2.json"; then
+  echo "cannot build the derived pod and endpoint lists" >&2
   exit 1
 fi
 
@@ -314,7 +321,7 @@ stage_move() {
     else
       cp "$FIX/orc-master-refreshed.txt" "$T/k/$s/orc-master.out"
       cp "$FIX/orc-cluster-refreshed.json" "$T/k/$s/orc-cluster.out"
-      cp "$FIX/endpointslices-refreshed.json" "$T/k/$s/endpointslices.out"
+      cp "$DERIVED/endpointslices-refreshed.json" "$T/k/$s/endpointslices.out"
     fi
     cp "$FIX/sql-writer.tsv" "$T/k/$s/sql$new_w.out"
     cp "$FIX/sql-replica-of-$new_w.tsv" "$T/k/$s/sql$old_w.out"
@@ -395,7 +402,7 @@ lag() { orc_inst "$1" "$FQ1" ".SecondsBehindMaster = {\"Int64\": $2, \"Valid\": 
 # use_refreshed POLL: spike S2's state after the takeover and the HAProxy refresh: the writer
 # main-mysql-mysql-1 on worker-node, the replica main-mysql-mysql-0 on worker-node-2.
 use_refreshed() {
-  fix_fx pods "$1" pods-refreshed.json
+  cp "$DERIVED/pods-refreshed.json" "$(fx pods "$1").out"
   fix_fx orc-master "$1" orc-master-refreshed.txt
   fix_fx orc-cluster "$1" orc-cluster-refreshed.json
   fix_fx hap0 "$1" hap0-refreshed.txt
@@ -6558,7 +6565,7 @@ t_harness_setup_fails() {
   env -i PATH="$T/fakebin:$HARNESS_PATH" HOME="$HOME" TMPDIR="$T/tmp" \
     "$BASH" "$HERE/test-db-switchover.sh" --list >"$T/h.out" 2>&1 </dev/null
   rc=$?
-  chk "$name: status 1 and only the setup error" "1|cannot build the derived pod lists" "$rc|$(paste -sd '|' "$T/h.out")"
+  chk "$name: status 1 and only the setup error" "1|cannot build the derived pod and endpoint lists" "$rc|$(paste -sd '|' "$T/h.out")"
   chk "$name: cleanup removed the temp root" "" "$(ls -A "$T/tmp")"
 }
 # Every abort point in the functions that decide the outcome, on four paths: the three sweep paths
