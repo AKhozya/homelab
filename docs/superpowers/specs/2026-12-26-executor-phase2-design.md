@@ -58,7 +58,7 @@ Read on 2026-12-26 from `~/.claude.json`, `~/.codex/config.toml` and the endpoin
 
 Each new app uses an app-level account, so one sign-in serves the owner and Percy.
 
-**Each new app starts with an empty audience.** It gets `owners` once it passes the gate in "Order" (before an app joins the `mac` connection). `bots` joins an app's audience only after both of these:
+**Each new app starts with an empty audience.** If the app passes the gate in "Order" (before an app joins the `mac` connection), add `owners`. `bots` joins an app's audience only after both of these:
 
 1. The owner approves Percy's tool list for that app.
 2. The owner accepts, for that app, the risk in the README's 1 MiB rule. Executor masks a
@@ -167,7 +167,7 @@ cause and run it again.
 | S3 | Does `oauth2({ discover })` with an app-level account sign in to Voiceflow, agentic-coding-school and superlogical? | for each server, the owner and a `bots` member each make one read call that succeeds |
 | S4 | Does the Context7 app, with the key in an app-level account, return results through Executor? | a `query-docs` call through the `mac` connection and through a `bots` member returns documentation |
 | S5 | Does a connection with **Specific tools** hold on an OAuth app? | a known tool with a valid input succeeds on a connection that allows it. The same call, on a connection that leaves it out, returns `GrantForbidden` (phase 1, evidence rows 1 and 13), and the app records no upstream call. `search` on the limited connection lists exactly the selected tools, on every page |
-| S6 | Which Executor calls make Codex ask for approval, compared with the direct route? | recorded for a per-app tool, `call` and `execute`, next to the same call on the direct registration where Codex has one (agentic-coding-school, superlogical). For the apps new to Codex, recorded alone. Any difference goes to the owner (section "Order") |
+| S6 | Which Executor calls make Codex ask for approval, compared with the direct route? | recorded for a per-app tool, `call` and `execute`, next to the same call on the direct registration where Codex has one (agentic-coding-school, superlogical). For apps new to Codex, record whether each Executor call prompts for approval. Any difference goes to the owner (section "Order") |
 | S7 | With private fetch on and the proposed NetworkPolicies, what can an app other than the HA app reach? Run it before step 6 | the HA app makes an authenticated read. The chosen endpoint (the bridge, or HA's own integration) refuses a missing and a wrong credential. Another test app cannot reach `127.0.0.1:4400`, `169.254.169.254`, or any private address outside the allowed one |
 
 ## Readers whose meaning changes
