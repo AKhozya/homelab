@@ -93,17 +93,20 @@ The MCP URL is `https://executor.h0melab.work/mcp?connection=<mac UUID>&elicitat
 
 | Client | Register | Sign in |
 | --- | --- | --- |
-| Claude Code | `claude mcp add --scope user --transport http executor '<URL>'` | `/mcp` → executor → sign in |
-| Codex | `[mcp_servers.executor]` with `url = "<URL>"` in `~/.codex/config.toml`. The dotfiles template `dot_codex/private_config.toml.tmpl` keeps it inside `{{ if eq .chezmoi.os "darwin" }}`: the claude-telegram pod applies the same file and cannot reach the LAN | `codex mcp login executor` |
+| Claude Code | `claude mcp add --scope user --transport http executor '<URL>'` | `/mcp` → executor → Authenticate. On the sign-in screen set **Tools** to "All tools" |
+| Codex | `[mcp_servers.executor]` with `url = "<URL>"` in `~/.codex/config.toml`. The dotfiles template `dot_codex/private_config.toml.tmpl` keeps it inside `{{ if eq .chezmoi.os "darwin" }}`: the claude-telegram pod applies the same file and cannot reach the LAN | `codex mcp login executor`. Leave **Tools** on "Legacy" |
 
 On the sign-in screen, check that **Approvals** shows "In your browser" before you approve. The URL only preselects it. If a grant has another mode, revoke it in the dashboard (Connections → Connected agents → Revoke) and sign in again.
 
-The MCP URL also sets which tools a client lists (beta.92):
+An OAuth grant also keeps the **Tools** mode chosen on the sign-in screen (beta.114). The URL's `tool_mode` does not reach an OAuth grant: Executor's source reads it only for personal access tokens. The `mac` connection's own mode stays "Legacy", so a grant that picks nothing stays on the generic tools. If you need to change a grant's mode, revoke the grant and sign in again. The dashboard does not show a grant's mode. Check the tool list in a new session.
 
-| `tool_mode` in the URL | The client lists | Checked |
+| Tools mode | The client lists | Used by |
 | --- | --- | --- |
-| none, as every client here has it | `search`, `describe`, `call`, `execute`, `resume`, `skills` | the live instance |
-| `optimized` | the same tools and one tool per app | a throwaway instance, with the unscoped `/mcp` URL and a token (2026-12-16). Nobody has tried it on a connection URL |
+| Legacy | `search`, `describe`, `call`, `execute`, `resume`, `skills` | Codex. In spike S6, Codex's auto-reviewer checked every `call` and `execute` the operator tried |
+| Optimized | the same tools and one tool per app, which runs any tool of that app | nobody |
+| All tools | the same tools and one tool per upstream tool, named `<app>_<tool>`, for example `mcp__executor__exa_web_search_exa`. A tool name with a character outside letters, digits and `_` gets an 8-character hash suffix | Claude Code, since 2026-12-27 |
+
+Claude Code allows only `mcp__executor__search`, `mcp__executor__describe` and `mcp__executor__skills` without its auto-mode check (`~/.claude/settings.json`, dotfiles). Every other Executor tool, Exa's included, goes through the check. In spike S2 on a throwaway instance (2026-12-27), none of those three ran the upstream tool a request named. The check saw every tested call through `call`, `execute`, `resume` and through individual tools outside the allow list. That run's allow list also included two Context7 tools. The operator did not try every Exa tool (phase 2 design, spike S2).
 
 Sign in with OAuth, not a personal access token. With a token the tools work, but the approval page refuses every approval (403).
 
