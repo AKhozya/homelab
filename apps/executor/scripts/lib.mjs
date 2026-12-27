@@ -22,9 +22,11 @@ export function collectFiles(dir) {
 }
 
 // The instance builds its OAuth URLs from BETTER_AUTH_URL. If the base is a port-forward on
-// this machine, its metadata still names the public host, so endpoints are sent to the base.
+// this machine or the in-cluster Service, its metadata still names the public host, so
+// endpoints are sent to the base.
+export const SERVICE_HOST = "executor.executor.svc.cluster.local";
 export function isLocal(base) {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname);
+  return ["localhost", "127.0.0.1", "[::1]", SERVICE_HOST].includes(new URL(base).hostname);
 }
 export function endpoint(base, url) {
   if (!isLocal(base)) return url;
@@ -139,4 +141,42 @@ export function verdict(r, allow, deny, call) {
   else if (r.refused.error !== "GrantForbidden") reasons.push(`deny call failed with ${r.refused.error}, not GrantForbidden`);
   if (!r.revocation.revoked) reasons.push(`grant not revoked${r.revocation.reason ? `: ${r.revocation.reason}` : ""}`);
   return { pass: reasons.length === 0, reasons };
+}
+
+// account-health.mjs. A seed_id is the UTC time the seed was made, so a later seed sorts higher.
+const SEED_ID = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+// A refresh may invalidate older tokens. Keep the saved grant unless it is
+// empty or the seed is newer. If Git reverts the seed, keep the newer saved grant.
+export function pickGrant(seed, saved) {
+  for (const [name, g] of [["seed", seed], ["saved", saved]]) {
+    if (g.seed_id !== "" && !SEED_ID.test(g.seed_id)) return { error: `${name} grant has a malformed seed_id` };
+  }
+  const whole = (g) => g.client_id !== "" && g.refresh_token !== "" && g.seed_id !== "";
+  const empty = saved.client_id === "" && saved.refresh_token === "" && saved.seed_id === "";
+  const seedNewer = whole(seed) && (empty || (saved.seed_id !== "" && seed.seed_id > saved.seed_id));
+  if (seedNewer) return { source: "seed", ...seed };
+  if (whole(saved)) return { source: "saved", ...saved };
+  return { error: empty ? "no grant: the seed is incomplete and nothing is saved" : "the saved grant is incomplete and no newer seed replaces it" };
+}
+
+// What a probe call's reply means for the app's push monitor. Only the upstream's own refusal
+// pushes down. Anything else that is not a clear success pushes nothing (push null), so the
+// monitor goes down when its heartbeat is missed. GrantForbidden comes with an outer ok of true.
+// A reason is a fixed text or an identifier-shaped error code: reply text can echo a key.
+const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+export function probeResult({ status, text }) {
+  if (status !== 200) return { push: null, reason: `HTTP ${status}` };
+  const e = structured(text)?.execution;
+  if (e === undefined) return { push: null, reason: "unreadable call reply" };
+  if (e.ok !== true) return { push: null, reason: "execution failed" };
+  if (!Array.isArray(e.value) || e.value.length !== 1) return { push: null, reason: "not one call result" };
+  const v = e.value[0];
+  if (v?.ok !== true) {
+    const code = v?.error?.response?.code ?? v?.error?.kind;
+    return { push: null, reason: CODE.test(code ?? "") ? code : "call failed" };
+  }
+  if (v.value?.isError === true) return { push: "down", reason: "upstream error" };
+  if (Array.isArray(v.value?.content)) return { push: "up", reason: "OK" };
+  return { push: null, reason: "unrecognised call result" };
 }

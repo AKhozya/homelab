@@ -28,6 +28,14 @@ spec:
       ports:
         - protocol: TCP
           port: 4400
+    # The account-health CronJob's probe calls and grant refresh
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: executor-account-health
+      ports:
+        - protocol: TCP
+          port: 4400
     # Uptime Kuma /health monitor
     - from:
         - namespaceSelector:

@@ -1,0 +1,74 @@
+# Hourly probe of each Executor app's upstream key or sign-in; pushes to Uptime Kuma.
+# Design: docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: executor-account-health
+spec:
+  schedule: "17 * * * *"
+  timeZone: "Etc/UTC"
+  # Two runs at once would both refresh the grant, and one would save a rotated-away token.
+  concurrencyPolicy: Forbid
+  # The push monitors' 5400 s heartbeat assumes a run starts within 900 s and ends within 600 s.
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # No retry: a retry would refresh again, and a failed save means the grant may be gone.
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            # The NetworkPolicy rules select this label; Job names change every run.
+            app.kubernetes.io/name: executor-account-health
+        spec:
+          serviceAccountName: executor-account-health
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          priorityClassName: homelab-batch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: account-health
+              image: node:26.15.1-alpine
+              command: ["node", "/app/account-health.mjs"]
+              env:
+                - name: NODE_EXTRA_CA_CERTS
+                  value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 48Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+                - name: push
+                  mountPath: /etc/executor-monitor-push
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: executor-account-health-script
+            - name: push
+              secret:
+                secretName: executor-monitor-push
+            - name: tmp
+              emptyDir: {}

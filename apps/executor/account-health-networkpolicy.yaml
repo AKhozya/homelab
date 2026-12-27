@@ -1,0 +1,52 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: executor-account-health
+spec:
+  # The Job controller sets job-name on Job pods, so a Deployment pod copying the name label
+  # alone gets nothing from this policy.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: executor-account-health
+    matchExpressions:
+      - key: batch.kubernetes.io/job-name
+        operator: Exists
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # This rule allows DNS because the shared DNS component skips Job pods.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: executor
+      ports:
+        - protocol: TCP
+          port: 4400
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: uptime-kuma
+          podSelector:
+            matchLabels:
+              app: uptime-kuma
+      ports:
+        - protocol: TCP
+          port: 3001
+    # Kubernetes API for the grant Secrets. The Service translates its address to the server
+    # node on TCP 6443.
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.127/32
+      ports:
+        - protocol: TCP
+          port: 6443
