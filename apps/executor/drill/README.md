@@ -150,15 +150,18 @@ Rebuild steps 8 and 9 in [`../README.md`](../README.md) use the dashboard, which
 
 Then, in this order:
 
-1. Deploy the Exa and Voiceflow apps, enter their keys and set their audiences with the token: steps 2–5 of "Deploy an app from Git" in [`../README.md`](../README.md), with `--url http://localhost:14400`. For Voiceflow, the owner creates a temporary personal key in Voiceflow for the drill and deletes it at tear-down. Never use or delete `executor-homelab`, which production uses. The step 4 key calls have run only for Exa. For Voiceflow, put `voiceflow` in place of `exa` in the first path (the app's account is named `voiceflow` in `index.ts`); the field is also `apiKey`.
+1. Deploy the Exa, Voiceflow and Context7 apps, enter their keys and set their audiences with the token: steps 2–5 of "Deploy an app from Git" in [`../README.md`](../README.md), with `--url http://localhost:14400`. For Voiceflow, the owner creates a temporary personal key in Voiceflow for the drill and deletes it at tear-down. Never use or delete `executor-homelab`, which production uses. The step 4 key calls have run only for Exa. For Voiceflow, put `voiceflow` in place of `exa` in the first path (the app's account is named `voiceflow` in `index.ts`); the field is also `apiKey`. For Context7, put `context7` in place of `exa`; the owner enters the Context7 key from 1Password. The quarterly drill has yet to test Context7.
 
    Leave agentic-coding-school and superlogical out of the drill. Their accounts sign in through OAuth in the dashboard, and the drill's dashboard refuses a browser on `localhost` (the origin check above).
-2. Create the connections with the call in rebuild step 9, each with the cookie of the connection's account. Give each connection only its `exa` and `voiceflow` entries.
+2. Create the connections with the call in rebuild step 9, each with the cookie of the connection's account. Give each connection only its `exa`, `voiceflow` and `context7` entries.
 3. Run `check-connection.mjs` on the bot's connection: the command in "Grant a bot", step 3, with these changes. Not run in this form yet.
    - `--url http://localhost:14400`, so the device sign-in goes to the drill, not production.
    - `--connection` is the UUID of the drill bot's connection.
-   - Take `superlogical` and `agentic-coding-school` out of the `for` loop, and remove their `--call` names and `--input` lines. To approve the device code it prints, send `POST /api/auth/device/decide` with the bot's cookie and the body `{"user_code":"<code>","accept":true}`.
-4. Delete the token: `POST /api/auth/api-key/delete` with the owner's cookie and the body `{"keyId":"<token ID>"}`. Afterwards the token gets 401.
+   - Take `superlogical` and `agentic-coding-school` out of the `for` loop, and remove their `--call` names and `--input` lines.
+
+   To approve the device code it prints, send `POST /api/auth/device/decide` with the bot's cookie and the body `{"user_code":"<code>","accept":true}`.
+4. Re-read the tools on Percy's lists for agentic-coding-school, superlogical and Context7 in the production dashboard (Apps → the app → Tools): each tool's description and input fields (phase 2 design, "What a named list does not catch"). If a Context7 tool on Percy's list can now create, change, delete or send anything, take it off `percy` and out of `executor-apps/context7/percy-tools.txt`, and tell the owner. In the same PR, remove it from the bot check in [`../README.md`](../README.md) ("Grant a bot", step 3: its `--call` name and its `--input` line) and from Percy's tool list there; the check refuses a `--call` tool that `--allow` lacks. For the other two apps, tell the owner what changed.
+5. Delete the token: `POST /api/auth/api-key/delete` with the owner's cookie and the body `{"keyId":"<token ID>"}`. Afterwards the token gets 401.
 
 Executor's source (export of 2026-12-11) limits `self-host/setup` and `self-host/register` to 3 requests in 10 s. The drill did not reach the limit.
 

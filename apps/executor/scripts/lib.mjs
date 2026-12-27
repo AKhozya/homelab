@@ -56,9 +56,15 @@ export function parseSearch(text) {
   return { listed: s.items.map((i) => toolName(i.path)), next };
 }
 
-// A slug that is not an identifier comes back bracketed: tools["agentic-coding-school"].list_classes.
+// A slug or tool name that is not an identifier comes back bracketed: tools["agentic-coding-school"].list_classes,
+// tools.context7["query-docs"]. A path of any other shape stays as it is, so the check reports it.
 function toolName(path) {
-  return String(path).replace(/^tools(?:\.|\["([^"]+)"\]\.)/, (_, slug) => (slug === undefined ? "" : `${slug}.`));
+  const p = String(path);
+  if (!p.startsWith("tools")) return p;
+  const rest = p.slice("tools".length);
+  const segments = [...rest.matchAll(/\.([^.["\]]+)|\["([^"]+)"\]/g)];
+  if (segments.length === 0 || segments.map((m) => m[0]).join("") !== rest) return p;
+  return segments.map((m) => m[1] ?? m[2]).join(".");
 }
 
 // Executor's search says to send next back as the whole input. A next sent before would loop.
