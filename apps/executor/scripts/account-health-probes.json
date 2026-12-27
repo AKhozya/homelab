@@ -1,5 +1,5 @@
 [
-  { "app": "exa", "tool": "web_search_exa", "input": { "query": "executor mcp gateway", "objective": "connection check", "numResults": 1 } },
+  { "app": "exa", "tool": "web_search_exa", "input": { "query": "executor health probe", "objective": "connection check", "numResults": 1 } },
   { "app": "context7", "tool": "resolve-library-id", "input": { "query": "Kustomization dependsOn", "libraryName": "flux" } },
   { "app": "voiceflow", "tool": "vf_workspace_list", "input": {} },
   { "app": "agentic-coding-school", "tool": "list_classes", "input": {} },

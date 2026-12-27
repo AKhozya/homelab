@@ -42,6 +42,13 @@ test("pickGrant: no complete grant stops the run", () => {
   assert.match(pickGrant(empty, empty).error, /no grant/);
   assert.match(pickGrant({ ...g("2026-12-27T10:00:00Z"), refresh_token: "" }, empty).error, /no grant/);
 });
+test("pickGrant: a partly filled saved grant never lets an older or equal seed take over", () => {
+  const partial = { client_id: "", refresh_token: "r", seed_id: "2026-12-27T10:00:00Z" };
+  assert.match(pickGrant(g("2026-12-26T10:00:00Z"), partial).error, /saved grant is incomplete/);
+  assert.match(pickGrant(g("2026-12-27T10:00:00Z"), partial).error, /saved grant is incomplete/);
+  assert.match(pickGrant(g("2026-12-26T10:00:00Z"), { client_id: "c", refresh_token: "r", seed_id: "" }).error, /saved grant is incomplete/);
+  assert.equal(pickGrant(g("2026-12-28T10:00:00Z"), partial).source, "seed");
+});
 test("pickGrant: an incomplete seed leaves a complete saved grant in use", () => {
   assert.equal(pickGrant({ ...g("2026-12-28T10:00:00Z"), client_id: "" }, g("2026-12-27T10:00:00Z")).source, "saved");
 });
@@ -64,6 +71,22 @@ test("probeResult: anything else pushes nothing", () => {
   assert.equal(ok(sc({ execution: { ok: true, value: [{ ok: true, value: { text: "x" } }] } })).push, null);
   assert.equal(ok(sc({ execution: { ok: true, value: [{ ok: true, value: { content: [], isError: true } }] } })).push, "down");
 });
+test("probeResult: an error code that is not an identifier is not logged", () => {
+  const err = (code) => ok(sc({ execution: { ok: true, value: [{ ok: false, error: { kind: "ToolFailure", response: { code } } }] } })).reason;
+  assert.equal(err("Bearer sk-live-123 rejected"), "call failed");
+  assert.equal(err("GrantForbidden"), "GrantForbidden");
+});
+
+test("the deployed probe list is the design's five probes", () => {
+  const deployed = JSON.parse(readFileSync(new URL("./account-health-probes.json", import.meta.url), "utf8"));
+  assert.deepEqual(deployed, [
+    { app: "exa", tool: "web_search_exa", input: { query: "executor health probe", objective: "connection check", numResults: 1 } },
+    { app: "context7", tool: "resolve-library-id", input: { query: "Kustomization dependsOn", libraryName: "flux" } },
+    { app: "voiceflow", tool: "vf_workspace_list", input: {} },
+    { app: "agentic-coding-school", tool: "list_classes", input: {} },
+    { app: "superlogical", tool: "list_changelog", input: {} },
+  ]);
+});
 
 // A whole run against one fake server that plays Executor, the Kubernetes API and Uptime Kuma.
 const probes = [
@@ -73,7 +96,7 @@ const probes = [
 const b64 = (s) => Buffer.from(s).toString("base64");
 const secret = (name, d) => ({ apiVersion: "v1", kind: "Secret", metadata: { name, resourceVersion: "7", annotations: { a: "kept" }, managedFields: [{ manager: "kustomize-controller" }] }, data: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, b64(v)])) });
 
-async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, putStatus = 200, replies = {}, pushStatus = 200 } = {}) {
+async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, refreshError = "invalid_grant", putStatus = 200, replies = {}, pushStatus = 200 } = {}) {
   const log = [];
   let put;
   const json = (res, status, body) => {
@@ -87,6 +110,7 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
     const url = new URL(req.url, "http://x");
     const s = url.pathname.match(/^\/api\/v1\/namespaces\/executor\/secrets\/(.+)$/);
     if (s) {
+      if (req.headers.authorization !== "Bearer kt") return json(res, 401, {});
       log.push(`${req.method} ${s[1]}`);
       if (req.method === "PUT") {
         put = JSON.parse(body);
@@ -97,11 +121,17 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
     if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, 200, { token_endpoint: `${P}/token` });
     if (url.pathname === "/token") {
       const f = new URLSearchParams(body);
+      const want = pickGrant(seed, saved);
+      if (f.get("grant_type") !== "refresh_token" || f.get("client_id") !== want.client_id || f.get("refresh_token") !== want.refresh_token) return json(res, 400, { error: "invalid_grant" });
       log.push(`refresh ${f.get("refresh_token")}`);
-      return refreshStatus === 200 ? json(res, 200, { access_token: "at", refresh_token: "rotated-rt" }) : json(res, refreshStatus, { error: "invalid_grant" });
+      return refreshStatus === 200 ? json(res, 200, { access_token: "at", refresh_token: "rotated-rt" }) : json(res, refreshStatus, { error: refreshError });
     }
     if (url.pathname === "/mcp") {
-      const call = JSON.parse(body).params.arguments.calls[0];
+      const { params } = JSON.parse(body);
+      const call = params.arguments.calls[0];
+      const probe = probes.find((p) => `tools.${p.app}.${p.tool}` === call.path);
+      if (req.headers.authorization !== "Bearer at" || url.searchParams.get("connection") !== "conn1") return json(res, 401, {});
+      if (params.name !== "call" || params.arguments.calls.length !== 1 || !probe || JSON.stringify(call.input) !== JSON.stringify(probe.input)) return json(res, 400, {});
       log.push(`call ${call.path}`);
       return json(res, 200, fixture(replies[call.path] ?? "call-ok.json"));
     }
@@ -190,7 +220,7 @@ test("job: a refused push fails the run", async () => {
   assert.match(r.out, /push failed \(HTTP 404\)/);
 });
 
-async function runSeed(out) {
+async function runSeed(out, url) {
   const reqs = [];
   const P = "https://executor.h0melab.work";
   const json = (res, body) => {
@@ -198,16 +228,22 @@ async function runSeed(out) {
     res.end(JSON.stringify(body));
   };
   const server = createServer(async (req, res) => {
-    for await (const _ of req);
+    let body = "";
+    for await (const c of req) body += c;
     const url = new URL(req.url, "http://x");
+    const f = new URLSearchParams(body);
     reqs.push(url.pathname);
     if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, { registration_endpoint: `${P}/reg`, device_authorization_endpoint: `${P}/dev`, token_endpoint: `${P}/token` });
     if (url.pathname === "/reg") return json(res, { client_id: "cid" });
+    if (url.pathname === "/dev" && (f.get("client_id") !== "cid" || f.get("scope") !== "mcp offline_access" || f.get("resource") !== `${P}/mcp?connection=conn1`)) return json(res, { error: "bad_device_request" });
     if (url.pathname === "/dev") return json(res, { device_code: "d", user_code: "U", verification_uri: `${P}/device`, interval: 0, expires_in: 60 });
-    if (url.pathname === "/token") return json(res, { access_token: "seed-at", refresh_token: "seed-refresh" });
+    if (url.pathname === "/token") {
+      if (f.get("grant_type") !== "urn:ietf:params:oauth:grant-type:device_code" || f.get("device_code") !== "d" || f.get("client_id") !== "cid") return json(res, { error: "invalid_grant" });
+      return json(res, { access_token: "seed-at", refresh_token: "seed-refresh" });
+    }
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const child = spawn(process.execPath, [new URL("./seed-monitor-grant.mjs", import.meta.url).pathname, "--url", `http://localhost:${server.address().port}`, "--connection", "conn1", "--out", out], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [new URL("./seed-monitor-grant.mjs", import.meta.url).pathname, "--url", url ?? `http://localhost:${server.address().port}`, "--connection", "conn1", "--out", out], { stdio: ["ignore", "pipe", "pipe"] });
   let text = "";
   child.stdout.on("data", (x) => (text += x));
   child.stderr.on("data", (x) => (text += x));
@@ -240,4 +276,20 @@ test("seed: an existing --out stops before the sign-in", async (t) => {
   assert.equal(r.code, 2);
   assert.deepEqual(r.reqs, []);
   assert.equal(readFileSync(out, "utf8"), "keep");
+});
+
+test("seed: an invalid --url is a usage error", async (t) => {
+  const d = mkdtempSync(join(tmpdir(), "seed-"));
+  t.after(() => rmSync(d, { recursive: true, force: true }));
+  const r = await runSeed(join(d, "seed.yaml"), "not a url");
+  assert.equal(r.code, 2);
+  assert.match(r.text, /--url is not a URL/);
+});
+
+test("job: a refresh error that is not an OAuth code stays out of the log", async () => {
+  const r = await runJob({ refreshStatus: 400, refreshError: "token sk-live-abc expired" });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /sk-live-abc/);
+  const plain = await runJob({ refreshStatus: 400 });
+  assert.match(plain.out, /refresh: HTTP 400 invalid_grant/);
 });

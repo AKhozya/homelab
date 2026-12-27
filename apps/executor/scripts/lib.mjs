@@ -146,21 +146,26 @@ export function verdict(r, allow, deny, call) {
 // account-health.mjs. A seed_id is the UTC time the seed was made, so a later seed sorts higher.
 const SEED_ID = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-// Picks the grant to refresh. A newer seed takes over; an older one (a Git revert) never
-// replaces a newer saved grant, whose refresh token is the only live one.
+// Picks the grant to refresh. The saved grant holds the only live refresh token, so a seed
+// replaces it only if the saved grant is empty or the seed is newer. If Git reverts the seed,
+// the newer saved grant stays.
 export function pickGrant(seed, saved) {
   for (const [name, g] of [["seed", seed], ["saved", saved]]) {
     if (g.seed_id !== "" && !SEED_ID.test(g.seed_id)) return { error: `${name} grant has a malformed seed_id` };
   }
   const whole = (g) => g.client_id !== "" && g.refresh_token !== "" && g.seed_id !== "";
-  if (!whole(saved)) return whole(seed) ? { source: "seed", ...seed } : { error: "no grant: the seed and the saved grant are both incomplete" };
-  if (whole(seed) && seed.seed_id > saved.seed_id) return { source: "seed", ...seed };
-  return { source: "saved", ...saved };
+  const empty = saved.client_id === "" && saved.refresh_token === "" && saved.seed_id === "";
+  const seedNewer = whole(seed) && (empty || (saved.seed_id !== "" && seed.seed_id > saved.seed_id));
+  if (seedNewer) return { source: "seed", ...seed };
+  if (whole(saved)) return { source: "saved", ...saved };
+  return { error: empty ? "no grant: the seed is incomplete and nothing is saved" : "the saved grant is incomplete and no newer seed replaces it" };
 }
 
-// What a probe call's reply means for the app's push monitor. push null: push nothing, so the
-// monitor goes down by missed heartbeat. Only the upstream's own refusal pushes down; an
-// Executor error (GrantForbidden included, whose outer ok is true) never does.
+// What a probe call's reply means for the app's push monitor. Only the upstream's own refusal
+// pushes down. Anything else that is not a clear success pushes nothing (push null), so the
+// monitor goes down when its heartbeat is missed. GrantForbidden comes with an outer ok of true.
+// A reason is a fixed text or an identifier-shaped error code: reply text can echo a key.
+const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 export function probeResult({ status, text }) {
   if (status !== 200) return { push: null, reason: `HTTP ${status}` };
   const e = structured(text)?.execution;
@@ -168,7 +173,10 @@ export function probeResult({ status, text }) {
   if (e.ok !== true) return { push: null, reason: "execution failed" };
   if (!Array.isArray(e.value) || e.value.length !== 1) return { push: null, reason: "not one call result" };
   const v = e.value[0];
-  if (v?.ok !== true) return { push: null, reason: v?.error?.response?.code ?? v?.error?.kind ?? "call failed" };
+  if (v?.ok !== true) {
+    const code = v?.error?.response?.code ?? v?.error?.kind;
+    return { push: null, reason: CODE.test(code ?? "") ? code : "call failed" };
+  }
   if (v.value?.isError === true) return { push: "down", reason: "upstream error" };
   if (Array.isArray(v.value?.content)) return { push: "up", reason: "OK" };
   return { push: null, reason: "unrecognised call result" };

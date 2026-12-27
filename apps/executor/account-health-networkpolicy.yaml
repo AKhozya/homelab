@@ -42,7 +42,8 @@ spec:
       ports:
         - protocol: TCP
           port: 3001
-    # Kubernetes API for the grant Secrets: kubernetes.default.svc is DNAT-ed to the server node.
+    # Kubernetes API for the grant Secrets. The Service translates its address to the server
+    # node on TCP 6443.
     - to:
         - ipBlock:
             cidr: 192.168.1.127/32

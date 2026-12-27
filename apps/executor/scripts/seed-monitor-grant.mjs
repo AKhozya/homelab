@@ -25,6 +25,11 @@ if (!values.connection || !values.out) fail(usage);
 // Checked before the sign-in too, so a taken path does not waste an approved grant.
 if (existsSync(values.out)) fail(`--out ${values.out} exists`);
 const base = values.url.replace(/\/$/, "");
+try {
+  new URL(base);
+} catch {
+  fail(`--url is not a URL: ${values.url}`);
+}
 const resource = `${isLocal(base) ? PUBLIC_URL : base}/mcp?connection=${encodeURIComponent(values.connection)}`;
 const seedId = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

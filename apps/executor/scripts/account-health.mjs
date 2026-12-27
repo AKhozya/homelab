@@ -48,7 +48,6 @@ const decode = (obj) => {
   return { client_id: get("client_id"), refresh_token: get("refresh_token"), seed_id: get("seed_id") };
 };
 
-// 1-2. Read both grant Secrets and pick one.
 let seedObj, savedObj;
 try {
   const [a, b] = await Promise.all([kube("GET", SEED), kube("GET", SAVED)]);
@@ -61,7 +60,7 @@ const grant = pickGrant(decode(seedObj), decode(savedObj));
 if (grant.error) stop(grant.error);
 console.log(`grant: ${grant.source} (seed_id ${grant.seed_id})`);
 
-// 3. Refresh. The metadata names the public host; endpoint() sends it to the Service.
+// The metadata names the public host; endpoint() sends its URLs to the Service.
 let tokens;
 try {
   const m = await fetch(`${base}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(30_000) });
@@ -74,13 +73,15 @@ try {
     signal: AbortSignal.timeout(30_000),
   });
   tokens = await r.json().catch(() => ({}));
-  if (r.status !== 200 || !tokens.access_token) stop(`refresh: HTTP ${r.status} ${tokens.error ?? ""}`.trim());
+  // An OAuth error code is a short identifier; anything else in the reply stays out of the log.
+  const code = /^[a-z_]{1,40}$/.test(tokens.error ?? "") ? tokens.error : "";
+  if (r.status !== 200 || !tokens.access_token) stop(`refresh: HTTP ${r.status} ${code}`.trim());
 } catch (e) {
   stop(`refresh: ${why(e)}`);
 }
 
-// 4-5. Save the rotated grant before any call. The update carries the resourceVersion read in
-// step 1, so a concurrent writer makes it fail instead of losing a token.
+// Save the rotated grant before any call: the old refresh token is spent. The update carries
+// the resourceVersion read above, so a concurrent writer makes it fail instead of losing a token.
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 // managedFields stay with the server: an update that sends them would replace them.
 delete savedObj.metadata.managedFields;
@@ -93,7 +94,6 @@ try {
 }
 console.log("grant saved");
 
-// 6-7. One probe call and one push per app.
 const mcpUrl = `${base}/mcp?connection=${encodeURIComponent(connection)}`;
 async function probe({ app, tool, input }) {
   const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "account-health", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
