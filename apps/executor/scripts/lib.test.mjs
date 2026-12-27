@@ -41,6 +41,13 @@ test("parseSearch reads the tool paths of a scoped connection", () => {
   assert.match(parseSearch("not json").error, /unreadable/);
 });
 
+test("parseSearch reads bracketed paths of an app slug with a hyphen", () => {
+  assert.deepEqual(parseSearch(fixture("search-bracketed.json")), {
+    listed: ["agentic-coding-school.ask_course", "agentic-coding-school.get_lesson_still"],
+    next: { namespace: "agentic-coding-school", limit: 2, offset: 2 },
+  });
+});
+
 test("parseSearch returns next on a first page", () => {
   assert.deepEqual(parseSearch(fixture("search-page-1.json")), {
     listed: ["exa.agent_run", "exa.agent_run_status"],

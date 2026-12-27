@@ -53,7 +53,12 @@ export function parseSearch(text) {
   if (!("next" in s) && s.remaining !== 0) return { error: "search reply has neither next nor remaining 0" };
   const next = s.next ?? null;
   if (s.remaining > 0 && next === null) return { error: `search reply has ${s.remaining} more items but no next page` };
-  return { listed: s.items.map((i) => String(i.path).replace(/^tools\./, "")), next };
+  return { listed: s.items.map((i) => toolName(i.path)), next };
+}
+
+// A slug that is not an identifier comes back bracketed: tools["agentic-coding-school"].list_classes.
+function toolName(path) {
+  return String(path).replace(/^tools(?:\.|\["([^"]+)"\]\.)/, (_, slug) => (slug === undefined ? "" : `${slug}.`));
 }
 
 // Executor's search says to send next back as the whole input. A next sent before would loop.

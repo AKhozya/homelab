@@ -1,0 +1,11 @@
+get_attachment
+get_feedback
+list_activity
+list_changelog
+list_docs
+list_feedback
+read_changelog
+read_doc
+search_changelog
+search_docs
+search_feedback
