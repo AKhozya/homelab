@@ -23,10 +23,13 @@ Read this when you run the tool-surface probe or the tool-gap log check and need
 
   | Where | Image / checkout | CLI | Built-ins | Date | Exit |
   | --- | --- | --- | --- | --- | --- |
+  | Pod `claude-telegram-5697f64ddb-ds4hb` | `ghcr.io/akhozya/claude-telegram-bot:1.32.44` | 2.1.358 | 23 | 2026-12-26 | 0 |
   | Pod `claude-telegram-5d656d5d98-c92d8` | `ghcr.io/akhozya/claude-telegram-bot:1.32.21` | 2.1.302 | 22 | 2026-10-17 | 0 |
   | Dev Mac checkout | SDK 0.3.302 | 2.1.302 | 23 | 2026-10-17 | 0 |
   | Pod `claude-telegram-58b94547cb-q7hp5` | `ghcr.io/akhozya/claude-telegram-bot:1.32.13` | 2.1.273 | 23 | 2026-09-16 | 0 |
   | Dev Mac checkout | SDK 0.3.273 | 2.1.273 | 24 | 2026-09-16 | 0 |
+
+  Pod, 2026-12-26: the 2026-10-17 pod list below plus `Monitor`, which `DENIED_TOOLS` already refuses.
 
   Pod, 2026-10-17:
 

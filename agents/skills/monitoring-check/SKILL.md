@@ -40,7 +40,7 @@ These scripts use `kubectl port-forward`, which the claude-telegram bot's RBAC d
 
 | Folder | Scripts |
 |---|---|
-| `scripts/` here | `check-vm.sh`, `check-loki.sh` |
+| `scripts/` here | `check-vm.sh`, `check-loki.sh`, `loki-logs.sh` |
 | `_shared/` | `vmalert-state.sh`, `vmagent-queue-check.sh`, `alert-cascade-check.sh`, `vmrules-metric-audit.sh` |
 
 From the bot, query vmsingle
@@ -103,6 +103,7 @@ bash ~/.agents/skills/monitoring-check/scripts/check-grafana.sh
 ```bash
 bash ~/.agents/skills/monitoring-check/scripts/check-loki.sh
 ```
+To read log lines of a pod, or of a node unit that Alloy ships, run `scripts/loki-logs.sh` (options in its header).
 If a Loki k8s-sidecar probe fails or the sidecar restarts, read `reference-cases.md` § "Loki k8s-sidecar probes".
 
 ## Cluster Scanners

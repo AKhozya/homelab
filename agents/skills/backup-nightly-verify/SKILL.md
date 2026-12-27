@@ -13,6 +13,13 @@ user-invocable: true
 
 Exit `0` pass · `1` a check failed · `2` a check could not run. **Treat 2 as failure** — an
 inconclusive backup check is what hid two nights of broken CouchDB dumps.
+If it is 2 because a Job's pod logs are gone, read them from Loki for the date you checked, and
+check the lines by hand. Count only lines whose pod name starts with the Job name that the script
+printed. If you cannot match the Job, the result stays 2.
+
+```bash
+~/.agents/skills/monitoring-check/scripts/loki-logs.sh --from 2026-12-26T00:00:00Z --to 2026-12-26T23:59:59Z '{pod=~"couchdb-backup-.*"}'
+```
 
 The date argument selects Jobs *dated that day*. Backup Jobs carry a 24h TTL, so anything older
 than yesterday legitimately reports "no Job dated …" — that is the reaper, not a missed run. The

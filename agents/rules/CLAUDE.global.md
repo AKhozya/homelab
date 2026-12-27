@@ -1,4 +1,4 @@
-<!-- Source-sha256: e86f1876c236e4fe924f73d92f66716fb56524faa9a56f054fdcebd2e98cf158 -->
+<!-- Source-sha256: f513efa5130e714f82e066196b4386a1f9fd4af943d9e8d28b42c79dcf27d3b0 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.
@@ -111,6 +111,10 @@ If `rg` searches files, give it a path.
 | run a command on a remote host | `ssh` through the Bash tool, not the SSH MCP server, which fails |
 | run a command with sudo on a remote host | do not run sudo over SSH: write a script, copy it over with `scp`, and ask the user to run it |
 | GitHub | the `gh` CLI, not the MCP server |
+| read a file of a public GitHub repo | `gh api 'repos/<owner>/<repo>/contents/<path>?ref=<tag>' -H 'Accept: application/vnd.github.raw'`, not `curl` |
+| read another public web page | the Exa fetch tool (Web search and tools), not `curl` |
+
+Choose the tool for a public file or page before the first try: auto mode's permission check often refuses `curl` there. If the check refuses a download, do not fetch the same thing with another tool.
 
 ## Web search and tools
 

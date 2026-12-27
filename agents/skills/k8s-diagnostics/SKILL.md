@@ -99,20 +99,13 @@ kube_pod_info{pod="<failed-pod>"}                            # -> node
 
 **Try Loki first — a Job that ran for seconds still ships its stdout.**
 
-Do not look for a pod to exec into for Loki: every in-cluster client image is distroless now. Use the workstation port-forward below.
-If a Loki query returns nothing, read reference-incidents.md § Loki access traps.
-
-The path that works is a **port-forward from the workstation**. It ignores NetworkPolicy and
-needs no credentials, so it survives image changes:
+From the workstation, `loki-logs.sh` opens its own port-forward and prints the lines in time order. Its header lists the options and the exit codes:
 
 ```bash
-kubectl port-forward -n loki svc/loki 3100:3100 &   # run_in_background in Claude Code
+~/.agents/skills/monitoring-check/scripts/loki-logs.sh --since 24h '{namespace="databases", pod=~"mysql-backup-.*"}'
 ```
 
-Then fetch `http://localhost:3100/loki/api/v1/query_range` with `query`, `start`, `limit` and
-`direction=forward`.
-
-Nanosecond timestamps, not seconds.
+If it finds nothing (exit 1), read reference-incidents.md § Loki access traps. Do not look for a pod to exec into for Loki: every in-cluster client image is distroless now.
 
 **Do not narrow with `|= "<substring>"` on a first pass.** A Job prints its diagnosis on the
 line *after* its headline, and a keyword filter drops it. Select the stream by
