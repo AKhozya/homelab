@@ -30,6 +30,17 @@ spec:
       ports:
         - protocol: TCP
           port: 3001
+    # Executor's account-health CronJob pushes heartbeats
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: executor
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: executor-account-health
+      ports:
+        - protocol: TCP
+          port: 3001
   egress:
     - ports:
         - protocol: TCP

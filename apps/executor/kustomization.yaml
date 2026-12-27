@@ -11,6 +11,17 @@ resources:
   - service.yaml
   - certificate.yaml
   - ingress.yaml
+  - account-health-rbac.yaml
+  - account-health-networkpolicy.yaml
+  - account-health-grant.yaml
+  - account-health-cronjob.yaml
+
+configMapGenerator:
+  - name: executor-account-health-script
+    files:
+      - scripts/account-health.mjs
+      - scripts/lib.mjs
+      - scripts/account-health-probes.json
 
 components:
   - ../components/allow-dns-egress

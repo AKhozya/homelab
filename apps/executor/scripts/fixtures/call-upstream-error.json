@@ -1,0 +1,53 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Executor",
+        "version": "0.1.0"
+      }
+    },
+    "resultType": "complete",
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"status\":\"completed\",\"execution\":{\"ok\":true,\"value\":[{\"path\":\"tools.context7[\\\"query-docs\\\"]\",\"ok\":true,\"value\":{\"content\":[{\"type\":\"text\",\"text\":\"Library \\\"/zz-nonexistent-owner/zz-nonexistent-repo\\\" not found. Please check the library ID or your access permissions.\"}],\"isError\":true},\"callLog\":{\"reference\":\"call_ref\",\"note\":\"Executor's reference for this tool call. Quote it to an organization admin, who can find the call in Executor's tool call log by searching for it.\"}}],\"toolCalls\":[{\"name\":\"tools.context7[\\\"query-docs\\\"]\",\"outcome\":\"failure\",\"durationMs\":169,\"reference\":\"call_ref\"}]},\"unavailableApps\":[]}"
+      }
+    ],
+    "structuredContent": {
+      "status": "completed",
+      "execution": {
+        "ok": true,
+        "value": [
+          {
+            "path": "tools.context7[\"query-docs\"]",
+            "ok": true,
+            "value": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Library \"/zz-nonexistent-owner/zz-nonexistent-repo\" not found. Please check the library ID or your access permissions."
+                }
+              ],
+              "isError": true
+            },
+            "callLog": {
+              "reference": "call_ref",
+              "note": "Executor's reference for this tool call. Quote it to an organization admin, who can find the call in Executor's tool call log by searching for it."
+            }
+          }
+        ],
+        "toolCalls": [
+          {
+            "name": "tools.context7[\"query-docs\"]",
+            "outcome": "failure",
+            "durationMs": 169,
+            "reference": "call_ref"
+          }
+        ]
+      },
+      "unavailableApps": []
+    }
+  }
+}

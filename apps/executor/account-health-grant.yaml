@@ -1,0 +1,15 @@
+# The monitor bot's saved grant. The account-health Job rewrites it every run with the rotated
+# refresh token, so Flux creates it once and never applies it again (IfNotPresent, spiked on
+# kustomize-controller v1.10.3, 2026-12-27). Git holds no token: the seed is
+# monitor-seed-secret.yaml.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: executor-monitor-grant
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+type: Opaque
+data:
+  client_id: ""
+  refresh_token: ""
+  seed_id: ""

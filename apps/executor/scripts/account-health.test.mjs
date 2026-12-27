@@ -1,0 +1,243 @@
+// node --test apps/executor/scripts/
+// call-upstream-error.json: the structuredContent of a live beta.114 `call` (2026-12-27) whose
+// upstream answered isError (a Context7 library that does not exist), in the beta.84 envelope.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { endpoint, isLocal, pickGrant, probeResult } from "./lib.mjs";
+
+const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+
+test("isLocal and endpoint send public URLs to the in-cluster Service", () => {
+  const base = "http://executor.executor.svc.cluster.local:4400";
+  assert.equal(isLocal(base), true);
+  assert.equal(isLocal("https://executor.h0melab.work"), false);
+  assert.equal(endpoint(base, "https://executor.h0melab.work/api/auth/oauth2/token"), `${base}/api/auth/oauth2/token`);
+});
+
+const g = (seed_id, refresh_token = `r-${seed_id}`) => ({ client_id: "c", refresh_token, seed_id });
+const empty = { client_id: "", refresh_token: "", seed_id: "" };
+
+test("pickGrant: an empty saved grant takes the seed", () => {
+  assert.deepEqual(pickGrant(g("2026-12-27T10:00:00Z"), empty), { source: "seed", ...g("2026-12-27T10:00:00Z") });
+});
+test("pickGrant: a newer seed replaces the saved grant", () => {
+  assert.equal(pickGrant(g("2026-12-28T10:00:00Z"), g("2026-12-27T10:00:00Z")).source, "seed");
+});
+test("pickGrant: an older seed never replaces the saved grant", () => {
+  assert.deepEqual(pickGrant(g("2026-12-26T10:00:00Z"), g("2026-12-27T10:00:00Z")), { source: "saved", ...g("2026-12-27T10:00:00Z") });
+});
+test("pickGrant: an equal seed_id keeps the saved grant, whose token is the rotated one", () => {
+  assert.deepEqual(pickGrant(g("2026-12-27T10:00:00Z", "old"), g("2026-12-27T10:00:00Z", "new")).refresh_token, "new");
+});
+test("pickGrant: a malformed seed_id stops the run", () => {
+  assert.match(pickGrant(g("2026-12-27 10:00"), empty).error, /seed grant has a malformed seed_id/);
+  assert.match(pickGrant(g("2026-12-27T10:00:00Z"), g("27-12-2026")).error, /saved grant has a malformed seed_id/);
+});
+test("pickGrant: no complete grant stops the run", () => {
+  assert.match(pickGrant(empty, empty).error, /no grant/);
+  assert.match(pickGrant({ ...g("2026-12-27T10:00:00Z"), refresh_token: "" }, empty).error, /no grant/);
+});
+test("pickGrant: an incomplete seed leaves a complete saved grant in use", () => {
+  assert.equal(pickGrant({ ...g("2026-12-28T10:00:00Z"), client_id: "" }, g("2026-12-27T10:00:00Z")).source, "saved");
+});
+
+const ok = (text) => probeResult({ status: 200, text });
+const sc = (structuredContent) => JSON.stringify({ result: { structuredContent } });
+test("probeResult: recorded replies", () => {
+  assert.deepEqual(ok(fixture("call-ok.json")), { push: "up", reason: "OK" });
+  assert.deepEqual(ok(fixture("call-upstream-error.json")), { push: "down", reason: "upstream error" });
+  // GrantForbidden comes with execution.ok true: it must never read as up.
+  assert.deepEqual(ok(fixture("call-grant-forbidden.json")), { push: null, reason: "GrantForbidden" });
+});
+test("probeResult: anything else pushes nothing", () => {
+  assert.equal(probeResult({ status: 401, text: "" }).push, null);
+  assert.equal(ok("not json").push, null);
+  assert.equal(ok(sc({ execution: { ok: false, value: [{ ok: true, value: { content: [] } }] } })).push, null);
+  assert.equal(ok(sc({ execution: { ok: true, value: { ok: true, value: { content: [] } } } })).push, null);
+  const entry = { ok: true, value: { content: [] } };
+  assert.equal(ok(sc({ execution: { ok: true, value: [entry, entry] } })).push, null);
+  assert.equal(ok(sc({ execution: { ok: true, value: [{ ok: true, value: { text: "x" } }] } })).push, null);
+  assert.equal(ok(sc({ execution: { ok: true, value: [{ ok: true, value: { content: [], isError: true } }] } })).push, "down");
+});
+
+// A whole run against one fake server that plays Executor, the Kubernetes API and Uptime Kuma.
+const probes = [
+  { app: "exa", tool: "web_search_exa", input: { query: "q", objective: "o" } },
+  { app: "context7", tool: "resolve-library-id", input: { query: "q", libraryName: "flux" } },
+];
+const b64 = (s) => Buffer.from(s).toString("base64");
+const secret = (name, d) => ({ apiVersion: "v1", kind: "Secret", metadata: { name, resourceVersion: "7", annotations: { a: "kept" }, managedFields: [{ manager: "kustomize-controller" }] }, data: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, b64(v)])) });
+
+async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, putStatus = 200, replies = {}, pushStatus = 200 } = {}) {
+  const log = [];
+  let put;
+  const json = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(typeof body === "string" ? body : JSON.stringify(body));
+  };
+  const P = "https://executor.h0melab.work";
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    const url = new URL(req.url, "http://x");
+    const s = url.pathname.match(/^\/api\/v1\/namespaces\/executor\/secrets\/(.+)$/);
+    if (s) {
+      log.push(`${req.method} ${s[1]}`);
+      if (req.method === "PUT") {
+        put = JSON.parse(body);
+        return json(res, putStatus, {});
+      }
+      return json(res, 200, s[1] === "executor-monitor-seed" ? secret(s[1], seed) : secret(s[1], saved));
+    }
+    if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, 200, { token_endpoint: `${P}/token` });
+    if (url.pathname === "/token") {
+      const f = new URLSearchParams(body);
+      log.push(`refresh ${f.get("refresh_token")}`);
+      return refreshStatus === 200 ? json(res, 200, { access_token: "at", refresh_token: "rotated-rt" }) : json(res, refreshStatus, { error: "invalid_grant" });
+    }
+    if (url.pathname === "/mcp") {
+      const call = JSON.parse(body).params.arguments.calls[0];
+      log.push(`call ${call.path}`);
+      return json(res, 200, fixture(replies[call.path] ?? "call-ok.json"));
+    }
+    const push = url.pathname.match(/^\/api\/push\/(.+)$/);
+    if (push) {
+      log.push(`push ${push[1]} ${url.searchParams.get("status")}`);
+      return json(res, pushStatus, { ok: pushStatus === 200 });
+    }
+    json(res, 404, {});
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const d = mkdtempSync(join(tmpdir(), "health-"));
+  writeFileSync(join(d, "probes.json"), JSON.stringify(probes));
+  writeFileSync(join(d, "connection"), "conn1\n");
+  writeFileSync(join(d, "exa"), "tok-exa");
+  writeFileSync(join(d, "context7"), "tok-c7");
+  writeFileSync(join(d, "kube-token"), "kt");
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const env = { ...process.env, EXECUTOR_URL: origin.replace("127.0.0.1", "localhost"), KUMA_URL: origin, KUBE_API: origin, KUBE_TOKEN_FILE: join(d, "kube-token"), PUSH_DIR: d, PROBES_FILE: join(d, "probes.json") };
+  const child = spawn(process.execPath, [new URL("./account-health.mjs", import.meta.url).pathname], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (x) => (out += x));
+  child.stderr.on("data", (x) => (out += x));
+  const code = await new Promise((r) => child.on("close", r));
+  server.close();
+  rmSync(d, { recursive: true, force: true });
+  return { code, out, log, put };
+}
+
+test("job: seeds, saves the rotated grant before any call, then pushes up per app", async () => {
+  const r = await runJob();
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("GET")), [
+    "refresh seed-rt",
+    "PUT executor-monitor-grant",
+    "call tools.exa.web_search_exa",
+    "push tok-exa up",
+    "call tools.context7.resolve-library-id",
+    "push tok-c7 up",
+  ]);
+  assert.equal(r.put.metadata.resourceVersion, "7");
+  assert.deepEqual(r.put.metadata.annotations, { a: "kept" });
+  assert.equal(r.put.metadata.managedFields, undefined);
+  assert.deepEqual(Object.fromEntries(Object.entries(r.put.data).map(([k, v]) => [k, Buffer.from(v, "base64").toString()])), { client_id: "c", refresh_token: "rotated-rt", seed_id: "2026-12-27T10:00:00Z" });
+  assert.match(r.out, /grant: seed/);
+  for (const secretText of ["seed-rt", "rotated-rt", "at", "tok-exa"]) assert.doesNotMatch(r.out, new RegExp(`\\b${secretText}\\b`));
+});
+
+test("job: the saved grant is used when the seed is older", async () => {
+  const r = await runJob({ seed: g("2026-12-26T10:00:00Z", "old-seed"), saved: g("2026-12-27T10:00:00Z", "saved-rt") });
+  assert.ok(r.log.includes("refresh saved-rt"));
+  assert.match(r.out, /grant: saved/);
+});
+
+test("job: an upstream error pushes down; an Executor error pushes nothing and fails the run", async () => {
+  const r = await runJob({ replies: { "tools.exa.web_search_exa": "call-upstream-error.json", "tools.context7.resolve-library-id": "call-grant-forbidden.json" } });
+  assert.ok(r.log.includes("push tok-exa down"));
+  assert.ok(!r.log.some((l) => l.startsWith("push tok-c7")));
+  assert.match(r.out, /context7: no push \(GrantForbidden\)/);
+  assert.equal(r.code, 1);
+});
+
+test("job: a failed save pushes nothing and makes no call", async () => {
+  const r = await runJob({ putStatus: 409 });
+  assert.equal(r.code, 1);
+  assert.ok(!r.log.some((l) => l.startsWith("call") || l.startsWith("push")));
+  assert.match(r.out, /save grant: HTTP 409/);
+});
+
+test("job: a failed refresh writes nothing and pushes nothing", async () => {
+  const r = await runJob({ refreshStatus: 400 });
+  assert.equal(r.code, 1);
+  assert.equal(r.put, undefined);
+  assert.ok(!r.log.some((l) => l.startsWith("push")));
+});
+
+test("job: a malformed seed_id stops before the refresh", async () => {
+  const r = await runJob({ seed: g("yesterday") });
+  assert.equal(r.code, 1);
+  assert.ok(!r.log.some((l) => l.startsWith("refresh")));
+});
+
+test("job: a refused push fails the run", async () => {
+  const r = await runJob({ pushStatus: 404 });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /push failed \(HTTP 404\)/);
+});
+
+async function runSeed(out) {
+  const reqs = [];
+  const P = "https://executor.h0melab.work";
+  const json = (res, body) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const server = createServer(async (req, res) => {
+    for await (const _ of req);
+    const url = new URL(req.url, "http://x");
+    reqs.push(url.pathname);
+    if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, { registration_endpoint: `${P}/reg`, device_authorization_endpoint: `${P}/dev`, token_endpoint: `${P}/token` });
+    if (url.pathname === "/reg") return json(res, { client_id: "cid" });
+    if (url.pathname === "/dev") return json(res, { device_code: "d", user_code: "U", verification_uri: `${P}/device`, interval: 0, expires_in: 60 });
+    if (url.pathname === "/token") return json(res, { access_token: "seed-at", refresh_token: "seed-refresh" });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const child = spawn(process.execPath, [new URL("./seed-monitor-grant.mjs", import.meta.url).pathname, "--url", `http://localhost:${server.address().port}`, "--connection", "conn1", "--out", out], { stdio: ["ignore", "pipe", "pipe"] });
+  let text = "";
+  child.stdout.on("data", (x) => (text += x));
+  child.stderr.on("data", (x) => (text += x));
+  const code = await new Promise((r) => child.on("close", r));
+  server.close();
+  return { code, text, reqs };
+}
+
+test("seed: writes the seed Secret with mode 600 and prints no token", async (t) => {
+  const d = mkdtempSync(join(tmpdir(), "seed-"));
+  t.after(() => rmSync(d, { recursive: true, force: true }));
+  const out = join(d, "seed.yaml");
+  const r = await runSeed(out);
+  assert.equal(r.code, 0);
+  assert.equal(statSync(out).mode & 0o777, 0o600);
+  const y = readFileSync(out, "utf8");
+  assert.match(y, /name: executor-monitor-seed/);
+  assert.match(y, /client_id: "cid"/);
+  assert.match(y, /refresh_token: "seed-refresh"/);
+  assert.match(y, /seed_id: "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/);
+  assert.doesNotMatch(r.text, /seed-refresh|seed-at/);
+});
+
+test("seed: an existing --out stops before the sign-in", async (t) => {
+  const d = mkdtempSync(join(tmpdir(), "seed-"));
+  t.after(() => rmSync(d, { recursive: true, force: true }));
+  const out = join(d, "seed.yaml");
+  writeFileSync(out, "keep");
+  const r = await runSeed(out);
+  assert.equal(r.code, 2);
+  assert.deepEqual(r.reqs, []);
+  assert.equal(readFileSync(out, "utf8"), "keep");
+});
