@@ -223,7 +223,7 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 3. makes one read call per app in `scripts/account-health-probes.json`, through the `monitor` connection;
 4. pushes to that app's Uptime Kuma push monitor `executor: <app>`: `up` if the call returned content, `down` if the upstream refused (its result has `isError: true`). For an Executor error (`GrantForbidden` included), a timeout or an unreadable reply it pushes nothing.
 
-**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. A `down` push alerts within the hour. A missing push alerts once the 5400 s heartbeat runs out, so one skipped or failed run also alerts, even if every service is fine. A failed run also fires `KubeJobFailed`. The Job logs the grant source, one line per app and the reason codes, never a token or reply text.
+**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. A `down` push alerts within the hour. A missing push alerts once the 5400 s heartbeat runs out, so one skipped or failed run also alerts, even if every service is fine. A failed run also fires `JobFailed` after 5 minutes. The Job logs the grant source, one line per app and the reason codes, never a token or reply text.
 
 | Part | Where |
 | --- | --- |
