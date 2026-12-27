@@ -4,7 +4,7 @@
 
 **Route P:** every app gets a probe call, one read tool through a dedicated bot connection. The cluster holds no owner token.
 
-The author read route P from the owner's reply on 2026-12-27: "let's do hourly check I'm not sure if we'll be rate limited". The owner confirmed the route, the hourly schedule, all five apps and the `monitor` account by approving this design on 2026-12-27 ("ok"; merged in PR #1951).
+The owner confirmed the route, the hourly schedule, all five apps and the `monitor` account by approving this design on 2026-12-27 ("ok"; merged in PR #1951).
 
 ## Monitored set
 
@@ -14,7 +14,7 @@ Every app whose move finished (phase 2 Tasks 3–6, all merged by PR #1950):
 | --- | --- | --- | --- |
 | `exa` | `web_search_exa` | `{"query":"executor health probe","objective":"connection check","numResults":1}` | wrong key: `isError: true` (spike S7) |
 | `context7` | `resolve-library-id` | `{"query":"Kustomization dependsOn","libraryName":"flux"}` | wrong key: `isError: true` (spike S7) |
-| `voiceflow` | `vf_workspace_list` | `{}` | not tested: a wrong key is expected to give `isError: true`, as for Exa (Task 6b step 6 tests it) |
+| `voiceflow` | `vf_workspace_list` | `{}` | not tested: a wrong key is expected to give `isError: true`, as for Exa. Step 6 does not cover it; a separate check is still to come |
 | `agentic-coding-school` | `list_classes` | `{}` | not tested: no service offers a way to break the sign-in on purpose (accepted gap, owner 2026-12-27) |
 | `superlogical` | `list_changelog` | `{}` | as agentic-coding-school |
 
@@ -33,7 +33,7 @@ Hourly, that is 24 calls a day per app (owner's schedule, 2026-12-27).
 | push Secret | `executor-monitor-push` (SOPS): one Uptime Kuma push token per app, and the `monitor` connection UUID | `apps/executor/` |
 | Job | CronJob `executor-account-health`, `schedule: "17 * * * *"`, `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 900`, `activeDeadlineSeconds: 600`, `backoffLimit: 0`. Its pod template carries the label `app.kubernetes.io/name: executor-account-health`, which the NetworkPolicy rules select (Job names change each run). A pinned `node` image runs `scripts/account-health.mjs` with `scripts/lib.mjs` and the probe list `scripts/account-health-probes.json`, all from a `configMapGenerator` | `apps/executor/` |
 | RBAC | ServiceAccount `executor-account-health`; a Role with two rules: `get` and `update` on the Secret `executor-monitor-grant`, and `get` on `executor-monitor-seed`, each by `resourceNames`. The Job mounts the push Secret as a volume and has no API access to it. Task 6b asked for one Secret only; the seed read is a deliberate addition, which the takeover rule needs | `apps/executor/` |
-| push monitors | one Uptime Kuma push monitor per app, named `executor: <app>`, heartbeat interval 5400 s, 0 retries | Uptime Kuma; the author made them on 2026-12-27, paused until the first run |
+| push monitors | one Uptime Kuma push monitor per app, named `executor: <app>`, heartbeat interval 5400 s, 0 retries | Uptime Kuma; the author made them on 2026-12-27, paused so they cannot alert before the Job is deployed. The Job never resumes a monitor: resume all five before the first run |
 | alert | none new: `UptimeKumaMonitorDown` fires after a monitor is down for 5 min. A run that exits 1 also fires the existing `JobFailed` after 5 min | `monitoring/configs/victoria-metrics/vmrules.yaml` |
 
 ## One run
@@ -89,10 +89,10 @@ Hourly, that is 24 calls a day per app (owner's schedule, 2026-12-27).
 
 | Check | How | Expected |
 | --- | --- | --- |
-| healthy (plan step 5) | two scheduled runs; the second uses the grant the first saved | every monitor up; each log shows `grant: seed`, then `grant: saved`, and one `up` per app |
+| healthy (plan step 5) | resume the five push monitors and check that Uptime Kuma shows them active; then two scheduled runs, the second using the grant the first saved | every monitor up; the first log shows `grant: seed`, the second `grant: saved`; each shows `grant saved` and one `<app>: up` per app |
 | 6.1 missed heartbeat | suspend the CronJob through a PR, then resume it through a PR | every monitor goes down after 5400 s and the alert fires; after the resume, all come back up and the alert clears |
-| 6.2 wrong key | on the live instance, a copy of the Context7 app (`health-probe`, audience `monitors` only) with a push monitor; the owner swaps in a wrong key, then restores it | its log shows `down upstream error`, the monitor goes down and the alert fires; after the restore it comes back up |
-| 6.3 failed save | drop `update` from the Role through a PR, then restore it and re-grant with the README steps | no push and exit 1; every monitor goes down by missed heartbeat; the re-grant restores them |
+| 6.2 wrong key | on the live instance, a copy of the Context7 app (`health-probe`, audience `monitors` only) with a push monitor; the owner swaps in a wrong key, then restores it | its log shows `health-probe: down`, Uptime Kuma shows the message `upstream error`, the monitor goes down and the alert fires; after the restore it comes back up |
+| 6.3 failed save | drop `update` from the Role through a PR; after the next run, suspend the CronJob through a PR and wait until no Job runs; restore `update` and re-grant with the README steps in one PR; once every monitor has alerted, resume through a PR | the first run exits 1 and pushes nothing; every monitor goes down by missed heartbeat and alerts; after the resume, the re-grant brings them back up |
 
 The plan's step 6 gives the actions in order. Step 6 does not test a wrong Voiceflow key: assumption 5 stays open until a separate check.
 
@@ -114,7 +114,7 @@ A rebuild loses the `monitor` member, group, audiences, connection and its tool 
 | # | Assumption | State |
 | --- | --- | --- |
 | 1 | Executor rotates the refresh token on each refresh and the old one stops working (A22) | ⚠️ assumed; the Job's design does not depend on the old token staying valid |
-| 2 | Flux honours `kustomize.toolkit.fluxcd.io/ssa: IfNotPresent` on a Secret and never reverts the Job's writes | ✅ 2026-12-27, on a throwaway k3s v1.37.4 with Flux kustomize-controller v1.10.3 (the live versions): after another field manager changed two objects, the one with `IfNotPresent` kept the change across reconciles and the control object was reverted |
+| 2 | Flux honours `kustomize.toolkit.fluxcd.io/ssa: IfNotPresent` on a Secret and never reverts the Job's writes | ✅ for the controller behaviour: on 2026-12-27, on a throwaway k3s v1.37.4 with Flux kustomize-controller v1.10.3 (the live versions), two ConfigMaps were changed by another field manager; the one with `IfNotPresent` kept the change across reconciles and the control one was reverted. ⚠️ for a Secret: the healthy runs confirm it, when the second run reads the grant the first one saved |
 | 3 | The token and MCP endpoints work through the Service URL with the public URLs rewritten, as in the drill on `localhost` | 🟡 the drill ran it on `localhost:14400`, not on the Service URL |
-| 4 | A refresh token from the device grant lasts longer than one hour unused | ⚠️ to check in the two healthy runs (plan step 5) |
-| 5 | A wrong Voiceflow key gives `isError: true` | ⚠️ step 6.2 |
+| 4 | A refresh token from the device grant lasts at least the gap between two runs, about one hour, unused | ⚠️ to check in the two healthy runs (plan step 5) |
+| 5 | A wrong Voiceflow key gives `isError: true` | ⚠️ not in step 6; a separate check is still to come |
