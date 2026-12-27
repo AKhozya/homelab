@@ -3,16 +3,19 @@
 // that its grant can be revoked. Signs in with the device flow as a new public client, so a
 // person approves the user code as the account the connection belongs to.
 // Usage: node check-connection.mjs --url <base> --connection <id> --allow <tool>[,<tool>...]
-//          [--input <tool>=<json> ...] --deny <tool>
+//          --call <tool>[,<tool>...]|none [--input <tool>=<json> ...] --deny <tool>
+// --call picks which allowed tools the check runs, each with its --input: an allowed tool can
+// write, so name only tools that are safe to run. Every allowed tool must still appear in the
+// paged tool list. The deny probe runs separately.
 // Tools are named by path without "tools.": exa.web_search_exa. Prints PASS or FAIL: <reasons>.
 // Exit codes: 0 PASS, 1 FAIL, 2 usage error or no grant, 130 interrupted.
 // The deny tool is called for real if the grant lets it through: name one that is safe to run.
 // Executor answers GrantForbidden for a misspelled tool too, so only the tool list proves the
 // grant holds no extra tool.
 import { parseArgs } from "node:util";
-import { endpoint, isLocal, parseCall, parseSearch, PUBLIC_URL, revocationState, verdict } from "./lib.mjs";
+import { endpoint, isLocal, parseCall, PUBLIC_URL, revocationState, runChecks, verdict } from "./lib.mjs";
 
-const usage = "usage: node check-connection.mjs --url <base> --connection <id> --allow <tool>[,<tool>...] [--input <tool>=<json> ...] --deny <tool>";
+const usage = "usage: node check-connection.mjs --url <base> --connection <id> --allow <tool>[,<tool>...] --call <tool>[,<tool>...]|none [--input <tool>=<json> ...] --deny <tool>";
 const fail = (msg, code = 2) => {
   console.error(msg);
   process.exit(code);
@@ -24,6 +27,8 @@ try {
       url: { type: "string" },
       connection: { type: "string" },
       allow: { type: "string" },
+      // multiple, so a second --call is refused instead of silently replacing the first.
+      call: { type: "string", multiple: true },
       input: { type: "string", multiple: true, default: [] },
       deny: { type: "string" },
     },
@@ -31,7 +36,8 @@ try {
 } catch (e) {
   fail(`${e.message}\n${usage}`);
 }
-if (!values.url || !values.connection || !values.allow || !values.deny) fail(usage);
+if (!values.url || !values.connection || !values.allow || !values.call || !values.deny) fail(usage);
+if (values.call.length !== 1) fail("--call given more than once: list the tools in one --call");
 const base = values.url.replace(/\/$/, "");
 try {
   new URL(base);
@@ -42,6 +48,11 @@ const allow = values.allow.split(",").filter(Boolean);
 if (allow.length === 0) fail("--allow names no tool");
 if (new Set(allow).size !== allow.length) fail("--allow names a tool twice");
 if (allow.includes(values.deny)) fail(`--deny ${values.deny} is also in --allow`);
+const callArg = values.call[0];
+const call = callArg === "none" ? [] : callArg.split(",").filter(Boolean);
+if (callArg !== "none" && call.length === 0) fail("--call names no tool; use --call none");
+if (new Set(call).size !== call.length) fail("--call names a tool twice");
+for (const t of call) if (!allow.includes(t)) fail(`--call ${t} is not in --allow`);
 const inputs = {};
 for (const kv of values.input) {
   const i = kv.indexOf("=");
@@ -52,6 +63,7 @@ for (const kv of values.input) {
     fail(`--input ${kv.slice(0, i)} is not JSON`);
   }
 }
+for (const t of call) if (!(t in inputs)) fail(`--call ${t} has no --input`);
 
 // A port-forward reaches an instance whose BETTER_AUTH_URL is the public host: the OAuth
 // resource must name that host, and every endpoint goes to the port-forward instead.
@@ -180,20 +192,10 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 
 let result;
 try {
-  let listed = [];
-  let searchError;
-  try {
-    const s = await mcpCall(tokens.access_token, "search", { query: "" });
-    const parsed = s.status === 200 ? parseSearch(s.text) : { error: `search: HTTP ${s.status}` };
-    listed = parsed.listed ?? [];
-    searchError = parsed.error;
-  } catch (e) {
-    searchError = `search: ${why(e)}`;
-  }
-  const calls = [];
-  for (const tool of allow) calls.push({ tool, ...(await callTool(tokens.access_token, tool, inputs[tool] ?? {})) });
-  const refused = await callTool(tokens.access_token, values.deny, inputs[values.deny] ?? {});
-  result = { listed, calls, refused, searchError };
+  result = await runChecks(
+    { send: (input) => mcpCall(tokens.access_token, "search", input), callTool: (tool, input) => callTool(tokens.access_token, tool, input) },
+    { allow, call, deny: values.deny, inputs },
+  );
 } finally {
   await revoke();
 }
@@ -216,7 +218,7 @@ for (;;) {
 }
 if (!revocation.revoked) console.log(`Revoke the grant of client "${clientName}" in the dashboard.`);
 
-const v = verdict({ ...result, revocation }, allow, values.deny);
+const v = verdict({ ...result, revocation }, allow, values.deny, call);
 if (result.searchError) v.reasons.unshift(result.searchError);
 if (v.pass && !result.searchError) {
   console.log("PASS");
