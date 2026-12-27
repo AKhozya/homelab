@@ -227,11 +227,11 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 
 | Failure | Monitor goes down | Alert |
 | --- | --- | --- |
-| the upstream refuses the key or sign-in | at the next run's `down` push, up to an hour after the break | 5 minutes later |
-| an Executor error, a timeout, or a skipped or failed run | when the 5400 s heartbeat since the last push runs out, even if every service is fine | 5 minutes later |
-| a run exits 1 | as the row above | `JobFailed` also fires after 5 minutes |
+| the upstream refuses the key or sign-in | at the next successful probe's `down` push: within 85 minutes of the break (a run starts up to 900 s late and lasts up to 600 s) | 5 minutes later |
+| an Executor error, a timeout, a failed push, or a skipped or failed run | for each monitor that got no push, when the 5400 s heartbeat since its last push runs out, even if every service is fine | 5 minutes later |
+| a run exits 1 (a failed step before the probes, a probe with no push, or a failed push) | only the monitors that got no push, as the row above | `JobFailed` also fires after 5 minutes |
 
-The Job logs the grant source and `grant saved`. Once the grant is saved, it logs one line per app: `<app>: up`, `<app>: down` or `<app>: no push (<reason code>)`. A failure before that, such as a refused refresh, logs one `FAIL:` line and stops. It never logs a token or reply text.
+The Job logs the grant source and `grant saved`. Once the grant is saved, it logs one line per app: `<app>: up`, `<app>: down` or `<app>: no push (<reason code>)`. If the push itself fails, the line ends `, push failed (<reason>)`, for example `<app>: up, push failed (HTTP 404)`: the probe worked but the monitor got nothing. A failure before that, such as a refused refresh, logs one `FAIL:` line and stops. It never logs a token or reply text.
 
 | Part | Where |
 | --- | --- |
@@ -249,7 +249,7 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 5400 s, 0 retries), and check that it is active, not paused.
 4. In one PR: add the probe to `scripts/account-health-probes.json` and to the test that pins that list, and add the push token under the app's slug to `monitor-push-secret.yaml` (`sops edit`).
 
-The Job runs the probes one after another. Its worst case is 120 s before the first probe (four requests with 30 s timeouts) plus 70 s per app (60 s call, 10 s push), and it must end within `activeDeadlineSeconds: 600`. So six apps fit. A seventh needs a higher deadline, and 3600 + 900 + the deadline must stay under the 5400 s heartbeat, or a healthy monitor can go down between runs.
+The Job runs the probes one after another. Its worst case is 120 s before the first probe (four stages with 30 s timeouts; the two Secret reads run together) plus 70 s per app (60 s call, 10 s push), and it must end within `activeDeadlineSeconds: 600`. So six apps fit. A seventh needs a higher deadline, and 3600 + 900 + the deadline must stay under the 5400 s heartbeat, or a healthy monitor can go down between runs.
 
 **Re-grant.** Use it after a run logs a failed refresh or save, or after a rebuild:
 
