@@ -1,0 +1,15 @@
+ask_course
+get_lesson_still
+get_my_notes
+get_my_progress
+get_thread
+get_transcript
+get_video
+list_classes
+list_threads
+list_videos
+search_videos
+send_message
+set_my_note
+set_my_progress
+start_thread

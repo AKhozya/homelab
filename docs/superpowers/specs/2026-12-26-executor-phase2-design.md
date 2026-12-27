@@ -24,7 +24,7 @@ rather than connecting directly". The owner accepted these differences from toda
 | Decision | Who, when |
 | --- | --- |
 | Percy gets the five servers below. Percy keeps its own Executor account (`PercyBot`) and its own connection (`percy`). The apps sign in to each server once, as the owner, and Percy's calls use those sign-ins | owner, 2026-12-26. Percy answers everyone invited to its Slack workspace. The owner accepts that, because only the owner and trusted people are invited |
-| Percy may change things on Voiceflow. On Exa it keeps its two tools. On Context7 it gets `resolve-library-id` and `query-docs`, which only read. The spikes found nine Context7 tools; the other seven stay off Percy. On agentic-coding-school and superlogical it gets only tools that read | owner, 2026-12-26 (agreed to the author's proposal); Exa's two tools, owner 2026-12-12; Context7's count, spike S3 2026-12-27 |
+| Percy may change things on Voiceflow. On Exa it keeps its two tools. On Context7 it gets `resolve-library-id` and `query-docs`, which only read. The spikes found nine Context7 tools; the other seven stay off Percy. On agentic-coding-school and superlogical it gets every tool the app listed on 2026-12-27: 15 and 11. Five agentic-coding-school tools change the owner's account (messages to the course assistant, notes, watched lessons); all superlogical tools only read | owner, 2026-12-26 (agreed to the author's proposal); agentic-coding-school and superlogical changed from read tools only to all tools, owner 2026-12-27 ("agentic coding school - all permissions, superlogical - all"); Exa's two tools, owner 2026-12-12; Context7's count, spike S3 2026-12-27 |
 | The Mac clients keep every tool of every server. Each Claude Code call gets the check it gets today (section "How calls are checked"). Codex gets one difference (section "How calls are checked"). If the owner declines it for agentic-coding-school or superlogical, Codex keeps its direct registration for that server (section "Order") | owner, 2026-12-26 |
 | Percy's tool limit is a named list per server, not the servers' own read-only labels | author's call (section "Approaches") |
 | The owner accepts the risk in the README's 1 MiB rule for Voiceflow, agentic-coding-school, superlogical and Context7, as for Exa. Each app still joins `bots` only after the owner approves Percy's tool list for it (section "Servers") | owner, 2026-12-26 |
@@ -66,8 +66,8 @@ Read on 2026-12-26 from `~/.claude.json`, `~/.codex/config.toml` and the endpoin
 | Exa | Claude Code: `exa-key` (local `npx`) and the Exa plugin. Codex and Percy: Executor already | API key | exists (`executor-apps/exa`) | `web_search_exa` and `web_fetch_exa`, as today |
 | Context7 (replaces docfork) | docfork in Claude Code, local `npx -y docfork@latest`, broken (Intent). Context7's hosted server is `https://mcp.context7.com/mcp` | API key, header `CONTEXT7_API_KEY`. On 2026-12-26 a call with the key returned results, and a call with a wrong key returned "Invalid API key" | new, the same pattern as Exa | `resolve-library-id` and `query-docs` (both marked read-only by the server). The server has nine tools; one, `submit_docs_feedback`, writes |
 | Voiceflow | Claude Code, `https://mcp.voiceflow.com/mcp` | OAuth or a Voiceflow personal or service key. Voiceflow refuses Executor's OAuth callback URL (`invalid_redirect_uri`, 2026-12-27), so the app uses the owner's personal key | new, a key account like Exa's | the 294 tools in `apps/executor/executor-apps/voiceflow/percy-tools.txt`: every tool listed at the move except three billing writes and the project and workspace deletes (owner, 2026-12-27) |
-| agentic-coding-school | Claude Code and Codex, `https://www.agenticcoding.school/api/mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | read tools only |
-| superlogical | Claude Code and Codex, `https://www.superlogical.com/rex/community-mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | read tools only |
+| agentic-coding-school | Claude Code and Codex, `https://www.agenticcoding.school/api/mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | all 15 tools, listed in `percy-tools.txt` (owner, 2026-12-27) |
+| superlogical | Claude Code and Codex, `https://www.superlogical.com/rex/community-mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | all 11 tools, listed in `percy-tools.txt` (owner, 2026-12-27) |
 
 Each new app uses an app-level account, so one sign-in serves the owner and Percy.
 
@@ -82,7 +82,7 @@ Each new app uses an app-level account, so one sign-in serves the owner and Perc
 
 ## Approaches
 
-How the author limits Percy to read tools on agentic-coding-school and superlogical.
+How the author limits Percy to the tools the owner approves on each server: a named list per server. On Context7 the owner approved only read tools. On agentic-coding-school and superlogical the owner first approved read tools only; on 2026-12-27 the owner gave Percy every tool of both.
 
 | Approach | Trade-off |
 | --- | --- |
@@ -97,7 +97,7 @@ counts as change.
 
 **What a named list does not catch.** A server can keep a tool's name and later give it a
 field that writes. Percy would keep that tool. The author re-reads the tools on Percy's lists
-for those two servers and Context7 at each quarterly rebuild drill. The owner accepts the risk between quarterly re-reads (Decisions).
+for agentic-coding-school, superlogical and Context7 at each quarterly rebuild drill. The owner accepts the risk between quarterly re-reads (Decisions).
 
 On Voiceflow, Percy's connection also uses a named list, kept in Git as `apps/executor/executor-apps/voiceflow/percy-tools.txt`. On Context7 it names `resolve-library-id` and `query-docs`. The reason is the same: a new tool reaches Percy only through a PR.
 

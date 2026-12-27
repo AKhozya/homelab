@@ -56,6 +56,8 @@ An audience is a closed list: if an app is shared only with `bots`, the owner's 
 | `Executor` | built in | everyone in the organization | none |
 | `exa` | `executor-apps/exa` | groups `owners` and `bots` | app-level account with the Exa API key |
 | `voiceflow` | `executor-apps/voiceflow` | groups `owners` and `bots` | app-level account with the Voiceflow key. Voiceflow refuses Executor's OAuth callback URL (`invalid_redirect_uri` at client registration, 2026-12-27), so the app uses a key, which Voiceflow's MCP server accepts as `Authorization: Bearer <secret-key>` |
+| `agentic-coding-school` | `executor-apps/agentic-coding-school` | groups `owners` and `bots` | app-level OAuth account: the owner signs in to Agentic Coding School and approves Executor (2026-12-27) |
+| `superlogical` | `executor-apps/superlogical` | groups `owners` and `bots` | app-level OAuth account: the owner signs in with Discord and approves "Superlogical Beta" (2026-12-27) |
 
 Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, and for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26. Share any other app with `bots` only if a reply over 1 MiB from it carries no key (design spec, section 5).
 
@@ -65,8 +67,8 @@ A connection sets the apps and tools one account's clients can use.
 
 | Connection | Account | Apps and tools | Clients |
 | --- | --- | --- | --- |
-| `mac` | the owner | `exa` and `voiceflow`: all tools. `Executor` app off | Claude Code and Codex on the Mac |
-| `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `voiceflow`: specific tools, the names in `executor-apps/voiceflow/percy-tools.txt`. `Executor` app off | Percy's Worker, through the VPC Service, since 2026-12-13 |
+| `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school` and `superlogical`: all tools. `Executor` app off | Claude Code and Codex on the Mac |
+| `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `voiceflow`, `agentic-coding-school` and `superlogical`: specific tools, the names in each app's `percy-tools.txt`. `Executor` app off | Percy's Worker, through the VPC Service, since 2026-12-13 |
 
 A new connection allows all tools of each app. For a bot, select **Specific tools**. `percy` leaves out `agent_run` and `agent_run_status`: an agent run is open-ended research billed per run (owner's decision, 2026-12-12). On `voiceflow`, Percy may change things (owner, 2026-12-26) but not spend money or delete a project or workspace (owner, 2026-12-27).
 
@@ -136,6 +138,8 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `POST /api/organizations/<org>/apps/<app>/accounts/app/exa/connections` | `{}`. The reply's `id` is the account request |
    | `POST /api/organizations/<org>/connections/<request id>/submit` | `{"method":"apiKey","fields":{"apiKey":"<Exa key>"}}` |
 
+   For an OAuth app (`agentic-coding-school`, `superlogical`), no key goes in. The owner opens the app in the production dashboard and signs in its account, named `service` in the app's `index.ts`, through the upstream sign-in page.
+
 5. Set the audience (the table above), in the dashboard or with `GET` and then `PATCH /api/organizations/<org>/apps/<app>/access`, body `{"audience":{"kind":"groups","groups":[<group IDs>]},"revision":<revision from the GET>}`.
 6. Delete the token.
 
@@ -146,13 +150,16 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
 3. Check it. The device sign-in prints a code; approve it as the bot, with Approvals set to Automatic:
 
    ```sh
-   VF_ALLOW=$(sed 's/^/voiceflow./' apps/executor/executor-apps/voiceflow/percy-tools.txt | paste -sd, -)
+   ALLOW=$(for a in voiceflow agentic-coding-school superlogical; do
+     sed "s/^/$a./" "apps/executor/executor-apps/$a/percy-tools.txt"; done | paste -sd, -)
    node apps/executor/scripts/check-connection.mjs --url https://executor.h0melab.work --connection <percy UUID> \
-     --allow "exa.web_search_exa,exa.web_fetch_exa,$VF_ALLOW" \
-     --call exa.web_search_exa,exa.web_fetch_exa,voiceflow.vf_workspace_list \
+     --allow "exa.web_search_exa,exa.web_fetch_exa,$ALLOW" \
+     --call exa.web_search_exa,exa.web_fetch_exa,voiceflow.vf_workspace_list,agentic-coding-school.list_classes,superlogical.list_changelog \
      --input 'exa.web_search_exa={"query":"executor mcp gateway","objective":"connection check","numResults":1}' \
      --input 'exa.web_fetch_exa={"urls":["https://example.com"],"maxCharacters":300}' \
      --input 'voiceflow.vf_workspace_list={}' \
+     --input 'agentic-coding-school.list_classes={}' \
+     --input 'superlogical.list_changelog={}' \
      --input 'exa.agent_run_status={"runId":"check-connection-none"}' \
      --deny exa.agent_run_status
    ```
@@ -174,6 +181,18 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `exa` | `web_search_exa` | yes | `{"query":"executor mcp gateway","objective":"connection check","numResults":1}` |
    | `exa` | `web_fetch_exa` | yes | `{"urls":["https://example.com"],"maxCharacters":300}` |
    | `voiceflow` | the 294 names in `executor-apps/voiceflow/percy-tools.txt`: every tool the app listed on 2026-12-27 except `vf_billing_top_up_credits`, `vf_billing_update_credits`, `vf_billing_update_subscription`, `vf_project_delete` and `vf_workspace_delete` (owner, 2026-12-27). A tool Voiceflow adds later stays off `percy` until a PR that the owner approves adds it to that file | `vf_workspace_list` only | `{}` |
+   | `agentic-coding-school` | all 15 tools the app listed on 2026-12-27, in `executor-apps/agentic-coding-school/percy-tools.txt`. Five of them change the owner's account (owner, 2026-12-27: "all permissions"); the table below lists them | `list_classes` only | `{}` |
+   | `superlogical` | all 11 tools the app listed on 2026-12-27, in `executor-apps/superlogical/percy-tools.txt`; all of them only read (owner, 2026-12-27) | `list_changelog` only | `{}` |
+
+   The agentic-coding-school tools on Percy's list that change the owner's account:
+
+   | Tool | Effect |
+   | --- | --- |
+   | `set_my_note` | replaces or deletes a lesson note. There is no history and no undo |
+   | `set_my_progress` | marks lessons watched or unwatched |
+   | `ask_course` | opens a thread with the course assistant. The school keeps the thread. Opening it counts against the owner's daily limit |
+   | `start_thread` | opens a thread with the course assistant. The school keeps the thread. Opening it counts against the owner's daily limit |
+   | `send_message` | sends a message in a thread. It counts against the owner's daily limit |
 4. Give the bot's service the URL `https://executor.h0melab.work/mcp?connection=<UUID>&elicitation_mode=automatic`, or the VPC Service path below. For Percy, select **Gateway → Connect** in Percy's web UI, then approve the grant as `PercyBot`.
 
 ## VPC Service
@@ -316,13 +335,17 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    - exactly one `app=executor` pod exists, it is Ready, and its `owner-guard` env reads `false`;
    - the ready endpoint in the EndpointSlice (Upgrade step 4) has `targetRef.uid` equal to that pod's UID.
 7. Merge a PR that restores the `ingress:` rules. Sign in to the dashboard from the Mac.
-8. Recreate the state in "State to recreate after a rebuild": deploy the apps from Git, enter the Exa key, make the groups and audiences, and invite the bot accounts. The Voiceflow key was only in the lost volume: create a new personal key in Voiceflow ("Where things live"), enter it in the `voiceflow` app's account, and delete the old `executor-homelab` key in Voiceflow. In the quarterly drill, production still uses `executor-homelab`: never delete it there. Use a temporary key, as [`drill/README.md`](drill/README.md) says.
+8. Recreate the state in "State to recreate after a rebuild":
+   - Deploy the apps from Git and enter the Exa key.
+   - The owner signs in the `service` account of agentic-coding-school and of superlogical ("Deploy an app from Git", step 4).
+   - Make the groups and audiences, and invite the bot accounts.
+   - The Voiceflow key was only in the lost volume: create a new personal key in Voiceflow ("Where things live"), enter it in the `voiceflow` app's account, and delete the old `executor-homelab` key in Voiceflow. In the quarterly drill, production still uses `executor-homelab`: never delete it there. Use a temporary key, as [`drill/README.md`](drill/README.md) says.
 9. Recreate each connection, signed in as its account. In the dashboard, a new connection gets a new UUID, so each client's URL changes. To keep the old URL, create the connection through the API with the old UUID as its `id`: `POST /api/organizations/<org>/mcp-connections`, with the account's session cookie and the header `Origin: https://executor.h0melab.work`, body `{"id":"<UUID>","name":"<name>","apps":[<one entry per app>]}`, where each entry is `{"app":"<app ID>","runsAs":[{"kind":"app"}],"tools":<tools>}`:
 
    | Connection | Signed in as | Apps and `<tools>` |
    | --- | --- | --- |
-   | `mac` | the owner | `exa` and `voiceflow`, each `{"kind":"all"}` |
-   | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`: the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/voiceflow/percy-tools.txt` |
+   | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school` and `superlogical`, each `{"kind":"all"}` |
+   | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school` and `superlogical`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
-   The drill on 2026-12-13 created both connections this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the two-app `mac` and `percy` bodies. If the drill finds `percy` granting a Voiceflow tool not in `percy-tools.txt`, remove it and rerun the bot check.
-10. Sign each client in again (Add a Mac client), and run one Exa search and one `vf_workspace_list` call from each Mac client. Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
+   The drill on 2026-12-13 created both connections this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the four-app `mac` and `percy` bodies. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
+10. Sign each client in again (Add a Mac client). From each Mac client, run one Exa search and one call each of `vf_workspace_list`, `list_classes` (agentic-coding-school) and `list_changelog` (superlogical). Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
