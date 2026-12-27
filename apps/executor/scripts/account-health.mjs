@@ -80,8 +80,8 @@ try {
   stop(`refresh: ${why(e)}`);
 }
 
-// Save the rotated grant before any call: the old refresh token is spent. The update carries
-// the resourceVersion read above, so a concurrent writer makes it fail instead of losing a token.
+// Save before probing, because the refresh may have invalidated the old token. The
+// resourceVersion keeps this update from overwriting a concurrent grant update.
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 // managedFields stay with the server: an update that sends them would replace them.
 delete savedObj.metadata.managedFields;

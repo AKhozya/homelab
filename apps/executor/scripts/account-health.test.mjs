@@ -121,18 +121,20 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
     if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, 200, { token_endpoint: `${P}/token` });
     if (url.pathname === "/token") {
       const f = new URLSearchParams(body);
-      const want = pickGrant(seed, saved);
-      if (f.get("grant_type") !== "refresh_token" || f.get("client_id") !== want.client_id || f.get("refresh_token") !== want.refresh_token) return json(res, 400, { error: "invalid_grant" });
-      log.push(`refresh ${f.get("refresh_token")}`);
+      // Logged before the check, so a refused attempt still shows. Executor accepts only a
+      // matching client_id and refresh_token pair from one grant.
+      log.push(`refresh ${f.get("client_id")} ${f.get("refresh_token")}`);
+      const pair = [seed, saved].some((x) => x.client_id === f.get("client_id") && x.refresh_token === f.get("refresh_token") && x.refresh_token !== "");
+      if (f.get("grant_type") !== "refresh_token" || !pair) return json(res, 400, { error: "invalid_grant" });
       return refreshStatus === 200 ? json(res, 200, { access_token: "at", refresh_token: "rotated-rt" }) : json(res, refreshStatus, { error: refreshError });
     }
     if (url.pathname === "/mcp") {
       const { params } = JSON.parse(body);
       const call = params.arguments.calls[0];
       const probe = probes.find((p) => `tools.${p.app}.${p.tool}` === call.path);
+      log.push(`call ${call.path}`);
       if (req.headers.authorization !== "Bearer at" || url.searchParams.get("connection") !== "conn1") return json(res, 401, {});
       if (params.name !== "call" || params.arguments.calls.length !== 1 || !probe || JSON.stringify(call.input) !== JSON.stringify(probe.input)) return json(res, 400, {});
-      log.push(`call ${call.path}`);
       return json(res, 200, fixture(replies[call.path] ?? "call-ok.json"));
     }
     const push = url.pathname.match(/^\/api\/push\/(.+)$/);
@@ -165,7 +167,7 @@ test("job: seeds, saves the rotated grant before any call, then pushes up per ap
   const r = await runJob();
   assert.equal(r.code, 0);
   assert.deepEqual(r.log.filter((l) => !l.startsWith("GET")), [
-    "refresh seed-rt",
+    "refresh c seed-rt",
     "PUT executor-monitor-grant",
     "call tools.exa.web_search_exa",
     "push tok-exa up",
@@ -181,8 +183,10 @@ test("job: seeds, saves the rotated grant before any call, then pushes up per ap
 });
 
 test("job: the saved grant is used when the seed is older", async () => {
-  const r = await runJob({ seed: g("2026-12-26T10:00:00Z", "old-seed"), saved: g("2026-12-27T10:00:00Z", "saved-rt") });
-  assert.ok(r.log.includes("refresh saved-rt"));
+  const r = await runJob({ seed: { ...g("2026-12-26T10:00:00Z", "old-seed"), client_id: "seed-client" }, saved: { ...g("2026-12-27T10:00:00Z", "saved-rt"), client_id: "saved-client" } });
+  assert.deepEqual(r.log.filter((l) => l.startsWith("refresh")), ["refresh saved-client saved-rt"]);
+  assert.equal(Buffer.from(r.put.data.client_id, "base64").toString(), "saved-client");
+  assert.equal(r.code, 0);
   assert.match(r.out, /grant: saved/);
 });
 
