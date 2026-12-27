@@ -14,6 +14,8 @@ resources:
   - account-health-rbac.yaml
   - account-health-networkpolicy.yaml
   - account-health-grant.yaml
+  - monitor-seed-secret.yaml
+  - monitor-push-secret.yaml
   - account-health-cronjob.yaml
 
 configMapGenerator:
