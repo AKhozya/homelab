@@ -31,6 +31,7 @@ The rule files are not named `CLAUDE.md` or `AGENTS.md`, because Claude Code loa
 | `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` | `rules/CLAUDE.global.md` or `rules/AGENTS.global.md`. `~/.claude/CLAUDE.md` imports the Codex rules through `@~/.codex/AGENTS.md`. If a pointer to the Claude file names an imported section, see `rules/AGENTS.global.md`. The Claude export leaves out personal sections, so a pointer can name a section it no longer has |
 | a memory file (`reference_…`, `gotcha_…`, `feedback.md`, `[[…]]`) | the operator's private agent memory, not published |
 | a skill with no folder under `skills/`, such as `peer-consultation` or `avoid-ai-writing` | this repo omits the skill. See "What is left out" |
+| a helper with no file under `skills/_shared/`, such as `wait-for-room.sh` | this repo omits the helper: it serves the operator's Mac, not this cluster |
 | a hook (`~/.claude/hooks/…`, the commit-style hook, the command-safety hook) | a local Claude Code hook, not published |
 
 The skills keep their home-folder paths because that is how they find each other when they
