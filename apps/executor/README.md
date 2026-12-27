@@ -223,7 +223,15 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 3. makes one read call per app in `scripts/account-health-probes.json`, through the `monitor` connection;
 4. pushes to that app's Uptime Kuma push monitor `executor: <app>`: `up` if the call returned content, `down` if the upstream refused (its result has `isError: true`). For an Executor error (`GrantForbidden` included), a timeout or an unreadable reply it pushes nothing.
 
-**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. A `down` push alerts within the hour. A missing push alerts once the 5400 s heartbeat runs out, so one skipped or failed run also alerts, even if every service is fine. A failed run also fires `JobFailed` after 5 minutes. The Job logs the grant source, one line per app and the reason codes, never a token or reply text.
+**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes:
+
+| Failure | Monitor goes down | Alert |
+| --- | --- | --- |
+| the upstream refuses the key or sign-in | at the next run's `down` push, up to an hour after the break | 5 minutes later |
+| an Executor error, a timeout, or a skipped or failed run | when the 5400 s heartbeat since the last push runs out, even if every service is fine | 5 minutes later |
+| a run exits 1 | as the row above | `JobFailed` also fires after 5 minutes |
+
+The Job logs the grant source and `grant saved`. Once the grant is saved, it logs one line per app: `<app>: up`, `<app>: down` or `<app>: no push (<reason code>)`. A failure before that, such as a refused refresh, logs one `FAIL:` line and stops. It never logs a token or reply text.
 
 | Part | Where |
 | --- | --- |
@@ -232,14 +240,16 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 | monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical` |
 | push monitors | Uptime Kuma, `executor: <app>`, push type, heartbeat 5400 s, 0 retries |
 
-**Accepted gap.** Nobody can break the agentic-coding-school or superlogical sign-in on purpose, so their `down` path is untested (owner, 2026-12-27).
+**Accepted gap.** Neither agentic-coding-school nor superlogical offers a way to make its sign-in fail on purpose, so their `down` path is untested (owner, 2026-12-27).
 
 **Add an app to the monitored set.**
 
 1. Add `monitors` to the app's audience.
 2. Signed in as `monitor`, add the app's read tool to the `monitor` connection with **Specific tools**.
-3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 5400 s, 0 retries).
+3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 5400 s, 0 retries), and check that it is active, not paused.
 4. In one PR: add the probe to `scripts/account-health-probes.json` and to the test that pins that list, and add the push token under the app's slug to `monitor-push-secret.yaml` (`sops edit`).
+
+The Job runs the probes one after another. Its worst case is 120 s before the first probe (four requests with 30 s timeouts) plus 70 s per app (60 s call, 10 s push), and it must end within `activeDeadlineSeconds: 600`. So six apps fit. A seventh needs a higher deadline, and 3600 + 900 + the deadline must stay under the 5400 s heartbeat, or a healthy monitor can go down between runs.
 
 **Re-grant.** Use it after a run logs a failed refresh or save, or after a rebuild:
 
@@ -374,7 +384,7 @@ Use it when the volume is lost or empty, the owner cannot sign in, or a cluster 
 The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volume. Steps 1–3 and 8–10 have not run in production. The quarterly drill (`backup-restore-drill` skill) brings up an empty instance with [`drill/README.md`](drill/README.md), which covers steps 4–6, then runs steps 8 and 9 and the bot check of step 10 against it. The drill skips the Mac sign-ins: those clients point at production.
 
 1. Merge a PR that removes the `ingress:` rules from `networkpolicy.yaml`. Wait until the check in Upgrade step 1 prints `0`.
-2. Merge a PR that sets `replicas: 0`. Wait until no pod is left.
+2. Merge a PR that sets `replicas: 0`. Wait until no `app=executor` pod is left. The account-health Job's pods do not count: they keep running hourly and stay for up to a day.
 3. Empty the volume: the owner deletes the old data, or the PVC.
 4. Merge a PR that sets `ALLOW_NO_OWNER: "true"` and `replicas: 1`. Wait until the `executor` container is running. The pod stays not Ready until setup: `DeploymentReplicasMismatch` and `PodRunningNotReady` fire after 10 and 15 minutes, and that is expected.
 5. Owner setup: follow "Set up the owner" in [`drill/README.md`](drill/README.md) with `--context default` in place of `--context rancher-desktop`, the owner's email and organization name, and a password the owner keeps in 1Password. Then sign in once with `POST /api/auth/sign-in/email` through the port-forward, with the header `Origin: https://executor.h0melab.work`, and check that it returns a session. Write the marker:
@@ -398,10 +408,10 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    | Connection | Signed in as | Apps and `<tools>` |
    | --- | --- | --- |
    | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`, each `{"kind":"all"}` |
-   | `monitor` | `monitor` | for each app in `scripts/account-health-probes.json`: `{"kind":"selected","names":["<tool>"]}`. A new connection allows every tool, so check the selection before the sign-in in step 10 |
+   | `monitor` | `monitor` | for each app in `scripts/account-health-probes.json`: `{"kind":"selected","names":["<tool>"]}`. A new connection allows every tool, so check the selection before the sign-in in step 11 |
    | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
-   The drill on 2026-12-13 created both connections this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the five-app `mac` and `percy` bodies. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
+   The drill on 2026-12-13 created `mac` and `percy` this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the five-app `mac` and `percy` bodies. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
 10. Sign each client in again (Add a Mac client). From each Mac client, run one Exa search and one call each of `vf_workspace_list`, `list_classes` (agentic-coding-school), `list_changelog` (superlogical) and `query-docs` (context7). Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
 11. Account alerts:
     1. If `monitor` got a new connection UUID, put it in the `connection` key of `monitor-push-secret.yaml`.
