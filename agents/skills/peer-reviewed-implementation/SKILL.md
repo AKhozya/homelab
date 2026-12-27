@@ -44,7 +44,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
    - Load the `receiving-code-review` skill when available.
    - If a peer reviews the plan, follow [Receiving findings](#receiving-findings).
    - If two rounds in a row find the same class of defect, apply the
-     root-cause rule in step 7.
+     root-cause rule in step 7. If your fix from the last round causes a new
+     CRITICAL, HIGH or MEDIUM finding, apply the rethink rule there.
 
 5. **Implement**
    - Make the smallest change that satisfies the plan.
@@ -103,11 +104,29 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      of defect if one underlying cause explains both. If you accept the findings
      of such a class and they are INTRODUCED:
      - fix the cause, not each finding;
+     - if the cause is that some order of events breaks a rule, write a small
+       program before the next review. It must reproduce each accepted finding
+       of the class in the version that had it, and then try every order
+       within stated bounds on the new version without a failure. A crash
+       between two steps and a late or repeated message count as events.
+       Follow "State models" in
+       [reference-audit-evidence.md](reference-audit-evidence.md#state-models);
      - if the round table calls for a re-review, name the cause in that
        request.
 
      The round table still decides whether to fix, re-review, commit or report
      to the user.
+   - **If your fix from the last round causes a new CRITICAL, HIGH or MEDIUM
+     finding, rethink that part before you change it again.** A fix that breaks
+     something else often means the design is too complex.
+     1. If the new finding is only a slip, such as a wrong name, fix it and go
+        on.
+     2. Otherwise, write down in one sentence how the fix led to the new
+        finding.
+     3. Replace that fix with the simplest design in which neither problem can
+        occur. Cut what no requirement needs.
+     4. Ask the user before you cut something they asked for or a safety check.
+     5. In the next review request, give that sentence and say what you removed.
    - Severity decides whether you may commit. The round count decides when to
      escalate. The round table is in `~/.codex/AGENTS.md`, heading "Round table".
      Read [reference-round-table.md](reference-round-table.md) to count rounds
@@ -118,8 +137,17 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
 8. **Commit and Push**
    - Commit only after verification and review findings are addressed.
    - Push only when the user asked for push or the repo workflow requires it.
-   - If you open a pull request, write its body with the `pr` skill and put this
-     section first:
+   - If you open a pull request, put the verdict section below first in its body.
+     After it, follow the repo's PR template and keep its headings in their order.
+     If the repo has no template, use these headings after the verdict:
+
+     | Heading | Holds |
+     | --- | --- |
+     | `## Summary` | what changes and why |
+     | `## Evidence` | output or pictures from before and after |
+     | `## Risk` | who a fault would affect, and how to undo the change |
+
+     The verdict section:
 
      ```markdown
      ## Verdict: <OK to merge | Look first | Don't merge yet>
