@@ -7,7 +7,8 @@ metadata:
 spec:
   schedule: "17 * * * *"
   timeZone: "Etc/UTC"
-  # Failure drill: paused on purpose so every push monitor misses its heartbeat; a follow-up PR resumes it.
+  # Failure drill: no run starts, so every push monitor misses its heartbeat.
+  # A follow-up PR removes `suspend: true` and this comment to resume the runs.
   suspend: true
   # Two runs at once would both refresh the grant, and one would save a rotated-away token.
   concurrencyPolicy: Forbid
