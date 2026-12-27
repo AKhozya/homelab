@@ -121,8 +121,7 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
     if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, 200, { token_endpoint: `${P}/token` });
     if (url.pathname === "/token") {
       const f = new URLSearchParams(body);
-      // Logged before the check, so a refused attempt still shows. Executor accepts only a
-      // matching client_id and refresh_token pair from one grant.
+      // Log attempts before validation so the tests detect refused requests too.
       log.push(`refresh ${f.get("client_id")} ${f.get("refresh_token")}`);
       const pair = [seed, saved].some((x) => x.client_id === f.get("client_id") && x.refresh_token === f.get("refresh_token") && x.refresh_token !== "");
       if (f.get("grant_type") !== "refresh_token" || !pair) return json(res, 400, { error: "invalid_grant" });

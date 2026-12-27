@@ -146,9 +146,8 @@ export function verdict(r, allow, deny, call) {
 // account-health.mjs. A seed_id is the UTC time the seed was made, so a later seed sorts higher.
 const SEED_ID = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-// Picks the grant to refresh. The saved grant holds the latest refresh token, and a refresh
-// may invalidate older ones, so a seed replaces it only if the saved grant is empty or the
-// seed is newer. If Git reverts the seed, the newer saved grant stays.
+// A refresh may invalidate older tokens. Keep the saved grant unless it is
+// empty or the seed is newer. If Git reverts the seed, keep the newer saved grant.
 export function pickGrant(seed, saved) {
   for (const [name, g] of [["seed", seed], ["saved", saved]]) {
     if (g.seed_id !== "" && !SEED_ID.test(g.seed_id)) return { error: `${name} grant has a malformed seed_id` };

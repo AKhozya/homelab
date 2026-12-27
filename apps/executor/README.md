@@ -18,8 +18,10 @@
 | --- | --- |
 | `EXECUTOR_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET` | SOPS, `executor-env-secret.yaml` |
 | App sources | `executor-apps/` (one wrapper per upstream server) |
-| Scripts | `scripts/deploy-app.mjs` deploys an app; `scripts/check-connection.mjs` proves a connection's tool list |
-| Owner and PercyBot passwords and email addresses; the Exa API key (item `Exa API`); the Context7 API key (item `Context7_API`, field `credential`) | 1Password |
+| Scripts | `scripts/deploy-app.mjs` deploys an app; `scripts/check-connection.mjs` proves a connection's tool list; `scripts/account-health.mjs` is the account-health CronJob; `scripts/seed-monitor-grant.mjs` makes its first grant |
+| The `monitor` bot's grant | SOPS, `monitor-seed-secret.yaml` (the seed), and the Secret `executor-monitor-grant` in the cluster (the rotated grant, never in Git). See "Account alerts" |
+| The Uptime Kuma push tokens and the `monitor` connection UUID | SOPS, `monitor-push-secret.yaml` |
+| Owner, PercyBot and `monitor` passwords and email addresses; the Exa API key (item `Exa API`); the Context7 API key (item `Context7_API`, field `credential`) | 1Password |
 | The Voiceflow key | only in the `voiceflow` app's account. It is a personal key of the owner's Voiceflow account, named `executor-homelab`: all workspaces and projects, read and write, expires 2027-12-27. To replace it, create a new one in Voiceflow (Settings → Personal keys), enter it in the app's account (Apps → voiceflow → Accounts), and run `vf_workspace_list` from the app's Tools tab. If it returns the workspace, delete the old key in Voiceflow |
 | The UUID of each connection | 1Password item `Executor connections` (the owner creates it; not there yet on 2026-12-12), and the client that uses it (below). The repo is public, so this file names connections, not their UUIDs |
 | The VPC Service ID | the Cloudflare account. `wrangler vpc service list` shows it |
@@ -39,6 +41,7 @@ Slug `executor`. The owner created it in the owner setup.
 | --- | --- | --- | --- |
 | the owner | owner | `owners` | owner setup |
 | `PercyBot` | member | `bots` | an invite link: Organization → Add member → email and role Member → Create invite link → Copy link. The recipient opens the link and selects **Join with this invitation** on the sign-in page |
+| `monitor` | member | `monitors` | an invite link, as for `PercyBot` (2026-12-27) |
 
 ### Groups
 
@@ -46,6 +49,7 @@ Slug `executor`. The owner created it in the owner setup.
 | --- | --- | --- |
 | `owners` | the owner | the owner's own clients |
 | `bots` | `PercyBot` | bot accounts (Percy; Otto later) |
+| `monitors` | `monitor` | the account-health CronJob's bot ("Account alerts") |
 
 ### Apps and audiences
 
@@ -54,13 +58,13 @@ An audience is a closed list: if an app is shared only with `bots`, the owner's 
 | App | Source | Audience | Account |
 | --- | --- | --- | --- |
 | `Executor` | built in | everyone in the organization | none |
-| `exa` | `executor-apps/exa` | groups `owners` and `bots` | app-level account with the Exa API key |
-| `voiceflow` | `executor-apps/voiceflow` | groups `owners` and `bots` | app-level account with the Voiceflow key. Voiceflow refuses Executor's OAuth callback URL (`invalid_redirect_uri` at client registration, 2026-12-27), so the app uses a key, which Voiceflow's MCP server accepts as `Authorization: Bearer <secret-key>` |
-| `agentic-coding-school` | `executor-apps/agentic-coding-school` | groups `owners` and `bots` | app-level OAuth account: the owner signs in to Agentic Coding School and approves Executor (2026-12-27) |
-| `superlogical` | `executor-apps/superlogical` | groups `owners` and `bots` | app-level OAuth account: the owner signs in with Discord and approves "Superlogical Beta" (2026-12-27) |
-| `context7` | `executor-apps/context7` | groups `owners` and `bots` | app-level account with the Context7 API key, sent as the header `CONTEXT7_API_KEY` |
+| `exa` | `executor-apps/exa` | groups `owners`, `bots` and `monitors` | app-level account with the Exa API key |
+| `voiceflow` | `executor-apps/voiceflow` | groups `owners`, `bots` and `monitors` | app-level account with the Voiceflow key. Voiceflow refuses Executor's OAuth callback URL (`invalid_redirect_uri` at client registration, 2026-12-27), so the app uses a key, which Voiceflow's MCP server accepts as `Authorization: Bearer <secret-key>` |
+| `agentic-coding-school` | `executor-apps/agentic-coding-school` | groups `owners`, `bots` and `monitors` | app-level OAuth account: the owner signs in to Agentic Coding School and approves Executor (2026-12-27) |
+| `superlogical` | `executor-apps/superlogical` | groups `owners`, `bots` and `monitors` | app-level OAuth account: the owner signs in with Discord and approves "Superlogical Beta" (2026-12-27) |
+| `context7` | `executor-apps/context7` | groups `owners`, `bots` and `monitors` | app-level account with the Context7 API key, sent as the header `CONTEXT7_API_KEY` |
 
-Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, and for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26. Share any other app with `bots` only if a reply over 1 MiB from it carries no key (design spec, section 5).
+Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, and for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26. Share any other app with `bots` or `monitors` only if a reply over 1 MiB from it carries no key (design spec, section 5).
 
 ### Connections
 
@@ -69,6 +73,7 @@ A connection sets the apps and tools one account's clients can use.
 | Connection | Account | Apps and tools | Clients |
 | --- | --- | --- | --- |
 | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: all tools. `Executor` app off | Claude Code and Codex on the Mac |
+| `monitor` | `monitor` | specific tools: the probe tool of each app in `scripts/account-health-probes.json`, nothing else. `Executor` app off | the account-health CronJob, through the Service |
 | `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: specific tools, the names in each app's `percy-tools.txt`. `Executor` app off | Percy's Worker, through the VPC Service, since 2026-12-13 |
 
 A new connection allows all tools of each app. For a bot, select **Specific tools**. `percy` leaves out `agent_run` and `agent_run_status`: an agent run is open-ended research billed per run (owner's decision, 2026-12-12). On `voiceflow`, Percy may change things (owner, 2026-12-26) but not spend money or delete a project or workspace (owner, 2026-12-27).
@@ -206,6 +211,42 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `start_thread` | opens a thread with the course assistant. The school keeps the thread. Opening it counts against the owner's daily limit |
    | `send_message` | sends a message in a thread. It counts against the owner's daily limit |
 4. Give the bot's service the URL `https://executor.h0melab.work/mcp?connection=<UUID>&elicitation_mode=automatic`, or the VPC Service path below. For Percy, select **Gateway → Connect** in Percy's web UI, then approve the grant as `PercyBot`.
+
+## Account alerts
+
+An app's upstream key or sign-in can break while Executor itself stays up, and then the Mac and Percy get errors from that app. The CronJob `executor-account-health` catches this hourly (owner, 2026-12-27). Design: `docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md`.
+
+**How it works.** At minute 17 of each hour (UTC) the Job:
+
+1. picks the `monitor` bot's grant: the seed in `monitor-seed-secret.yaml` if the Secret `executor-monitor-grant` is empty or the seed is newer, otherwise the saved grant;
+2. refreshes it through the Executor Service and saves the rotated refresh token to `executor-monitor-grant` before any call. If the refresh or the save fails, it pushes nothing and exits 1;
+3. makes one read call per app in `scripts/account-health-probes.json`, through the `monitor` connection;
+4. pushes to that app's Uptime Kuma push monitor `executor: <app>`: `up` if the call returned content, `down` if the upstream refused (its result has `isError: true`). For an Executor error (`GrantForbidden` included), a timeout or an unreadable reply it pushes nothing.
+
+**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. A `down` push alerts within the hour. A missing push alerts once the 5400 s heartbeat runs out, so one skipped or failed run also alerts, even if every service is fine. A failed run also fires `KubeJobFailed`. The Job logs the grant source, one line per app and the reason codes, never a token or reply text.
+
+| Part | Where |
+| --- | --- |
+| route | a probe call per app through a bot connection; no owner token in the cluster (owner, 2026-12-27) |
+| credentials | the `monitor` grant (seed in SOPS, rotated copy in `executor-monitor-grant`); the push tokens and connection UUID in `monitor-push-secret.yaml` |
+| monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical` |
+| push monitors | Uptime Kuma, `executor: <app>`, push type, heartbeat 5400 s, 0 retries |
+
+**Accepted gap.** Nobody can break the agentic-coding-school or superlogical sign-in on purpose, so their `down` path is untested (owner, 2026-12-27).
+
+**Add an app to the monitored set.**
+
+1. Add `monitors` to the app's audience.
+2. Signed in as `monitor`, add the app's read tool to the `monitor` connection with **Specific tools**.
+3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 5400 s, 0 retries).
+4. In one PR: add the probe to `scripts/account-health-probes.json` and to the test that pins that list, and add the push token under the app's slug to `monitor-push-secret.yaml` (`sops edit`).
+
+**Re-grant.** Use it after a run logs a failed refresh or save, or after a rebuild:
+
+1. In a worktree, run `node apps/executor/scripts/seed-monitor-grant.mjs --connection <monitor UUID> --out <new file outside the repo>`. The UUID is the `connection` key of `monitor-push-secret.yaml` (`sops -d`).
+2. The owner, signed in to the dashboard as `monitor`, opens the printed link and approves the code with Approvals "Automatic" and Tools "All tools".
+3. Move the file over `apps/executor/monitor-seed-secret.yaml`, run `sops -e -i` on it, and merge it in a PR. The script prints no token, and the plaintext file must not stay on disk.
+4. The next run logs `grant: seed`, the one after it `grant: saved`, and every push monitor comes back up.
 
 ## VPC Service
 
@@ -350,14 +391,20 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
 8. Recreate the state in "State to recreate after a rebuild":
    - Deploy the apps from Git and enter the Exa and Context7 keys ("Deploy an app from Git", step 4; for Context7 put `context7` in place of `exa` in the account path).
    - The owner signs in the `service` account of agentic-coding-school and of superlogical ("Deploy an app from Git", step 4).
-   - Make the groups and audiences, and invite the bot accounts.
+   - Make the groups and audiences, and invite the bot accounts (`monitor` included).
    - The Voiceflow key was only in the lost volume: create a new personal key in Voiceflow ("Where things live"), enter it in the `voiceflow` app's account, and delete the old `executor-homelab` key in Voiceflow. In the quarterly drill, production still uses `executor-homelab`: never delete it there. Use a temporary key, as [`drill/README.md`](drill/README.md) says.
 9. Recreate each connection, signed in as its account. In the dashboard, a new connection gets a new UUID, so each client's URL changes. To keep the old URL, create the connection through the API with the old UUID as its `id`: `POST /api/organizations/<org>/mcp-connections`, with the account's session cookie and the header `Origin: https://executor.h0melab.work`, body `{"id":"<UUID>","name":"<name>","apps":[<one entry per app>]}`, where each entry is `{"app":"<app ID>","runsAs":[{"kind":"app"}],"tools":<tools>}`:
 
    | Connection | Signed in as | Apps and `<tools>` |
    | --- | --- | --- |
    | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`, each `{"kind":"all"}` |
+   | `monitor` | `monitor` | for each app in `scripts/account-health-probes.json`: `{"kind":"selected","names":["<tool>"]}`. A new connection allows every tool, so check the selection before the sign-in in step 10 |
    | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
    The drill on 2026-12-13 created both connections this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the five-app `mac` and `percy` bodies. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
 10. Sign each client in again (Add a Mac client). From each Mac client, run one Exa search and one call each of `vf_workspace_list`, `list_classes` (agentic-coding-school), `list_changelog` (superlogical) and `query-docs` (context7). Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
+11. Account alerts:
+    1. If `monitor` got a new connection UUID, put it in the `connection` key of `monitor-push-secret.yaml`.
+    2. If Uptime Kuma lost its push monitors, remake them ("Account alerts") and put the new tokens in `monitor-push-secret.yaml`.
+    3. Run the re-grant steps in "Account alerts", and merge the new seed with any push Secret change in one PR.
+    4. Check that every `executor: <app>` monitor is up after the next run.
