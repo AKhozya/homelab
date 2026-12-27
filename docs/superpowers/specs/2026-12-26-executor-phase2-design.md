@@ -38,7 +38,8 @@ rather than connecting directly". The owner accepted these differences from toda
 | The alerts run hourly | owner, 2026-12-27: "let's do hourly check I'm not sure if we'll be rate limited" |
 | A probe call through a dedicated bot connection checks Exa and Context7. The probe reads the upstream `isError`. Executor's account health call cannot serve them: it answers `check_failed` whether the key works or not (spike S7) | spike S7, 2026-12-27 |
 | For Voiceflow, agentic-coding-school and superlogical, the owner picks the route when approving the alert design: the same probe call (the author's recommendation), or Executor's account health call with the owner's own token | pending, owner |
-| No failure test for the Voiceflow, agentic-coding-school and superlogical alerts. None of those services offers a page to revoke one client's grant, and no other way to break a sign-in on purpose was found (spike S7) | owner, 2026-12-27: "accept the gap" |
+| Voiceflow's app has used a key since 2026-12-27 (section "Servers"), so its alert gets a failure test like Exa's and Context7's: a wrong key on a throwaway copy of the app. That test is still to run | author, 2026-12-27 |
+| No failure test for the agentic-coding-school and superlogical alerts. Neither service offers a page to revoke one client's grant, and the author found no other way to break a sign-in on purpose (spike S7). The owner accepted this gap for Voiceflow too, but Voiceflow now uses a key and gets the test | owner, 2026-12-27: "accept the gap" |
 
 ## Goals, non-goals, anti-goals
 
@@ -46,7 +47,7 @@ rather than connecting directly". The owner accepted these differences from toda
 | --- | --- |
 | Goal | Each server in the table "Servers" runs as an Executor app, and the Mac and Percy reach it through Executor (the Exa plugin is the one exception, D2) |
 | Goal | On the Mac, the old direct registrations are gone: `exa-key`, `voiceflow`, `docfork` (replaced by Context7), `agentic-coding-school` and `superlogical` in Claude Code, and the last two in Codex. The Exa plugin stays as a second Exa route (D2), so the Mac reaches Exa through Executor first and the plugin second |
-| Goal | An hourly check raises an alert when an app's upstream key or sign-in breaks (D3c). Exa and Context7 use probe calls; the owner picks the route for the three OAuth servers. For those three nobody has seen the check fail (accepted gap, Decisions) |
+| Goal | An hourly check raises an alert when an app's upstream key or sign-in breaks (D3c). Exa and Context7 use probe calls; the owner picks the route for Voiceflow and the two OAuth servers. For the two OAuth servers nobody has seen the check fail (accepted gap, Decisions) |
 | Goal | Percy's connection lists exactly the tools the owner approved |
 | Non-goal | New limits on the Mac clients. The apps set no Executor approval rule (`always()`): with the Mac's `browser` mode, each would add a browser prompt that the owner does not have today |
 | Non-goal | mirroir, Codex `node_repl` and the claude.ai connectors (phase 1 design, section 8) |
@@ -64,7 +65,7 @@ Read on 2026-12-26 from `~/.claude.json`, `~/.codex/config.toml` and the endpoin
 | --- | --- | --- | --- | --- |
 | Exa | Claude Code: `exa-key` (local `npx`) and the Exa plugin. Codex and Percy: Executor already | API key | exists (`executor-apps/exa`) | `web_search_exa` and `web_fetch_exa`, as today |
 | Context7 (replaces docfork) | docfork in Claude Code, local `npx -y docfork@latest`, broken (Intent). Context7's hosted server is `https://mcp.context7.com/mcp` | API key, header `CONTEXT7_API_KEY`. On 2026-12-26 a call with the key returned results, and a call with a wrong key returned "Invalid API key" | new, the same pattern as Exa | `resolve-library-id` and `query-docs` (both marked read-only by the server). The server has nine tools; one, `submit_docs_feedback`, writes |
-| Voiceflow | Claude Code, `https://mcp.voiceflow.com/mcp` | OAuth. The server asks for `universal.workspace.read universal.workspace.write` | new, `oauth2({ discover })` | every tool listed at the move |
+| Voiceflow | Claude Code, `https://mcp.voiceflow.com/mcp` | OAuth or a Voiceflow personal or service key. Voiceflow refuses Executor's OAuth callback URL (`invalid_redirect_uri`, 2026-12-27), so the app uses the owner's personal key | new, a key account like Exa's | the 294 tools in `apps/executor/executor-apps/voiceflow/percy-tools.txt`: every tool listed at the move except three billing writes and the project and workspace deletes (owner, 2026-12-27) |
 | agentic-coding-school | Claude Code and Codex, `https://www.agenticcoding.school/api/mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | read tools only |
 | superlogical | Claude Code and Codex, `https://www.superlogical.com/rex/community-mcp` | OAuth (HTTP 401 with `resource_metadata`) | new, `oauth2({ discover })` | read tools only |
 
@@ -98,7 +99,7 @@ counts as change.
 field that writes. Percy would keep that tool. The author re-reads the tools on Percy's lists
 for those two servers and Context7 at each quarterly rebuild drill. The owner accepts the risk between quarterly re-reads (Decisions).
 
-On Voiceflow, Percy's connection also uses a named list, of every tool at the move. On Context7 it names `resolve-library-id` and `query-docs`. The reason is the same: a new tool reaches Percy only through a PR.
+On Voiceflow, Percy's connection also uses a named list, kept in Git as `apps/executor/executor-apps/voiceflow/percy-tools.txt`. On Context7 it names `resolve-library-id` and `query-docs`. The reason is the same: a new tool reaches Percy only through a PR.
 
 ## How calls are checked
 
@@ -159,11 +160,11 @@ cause and run it again.
 | --- | --- | --- |
 | S1 | Do the `apps` package and the Exa app (pinned `0.0.1-beta.151`) still deploy and run on the live version? | the deploy works and an Exa search returns a result. If not, pin the `apps` version that the live image ships, then run S1 again |
 | S2 | With "All tools" picked at sign-in, which tools does Claude Code list, and which calls skip auto mode's checker under the rules in "How calls are checked"? Use three harmless test apps: A (with `ping` and `other`), B (`ping`), and C (`wait`, which pauses for approval) | with the allow rule on A's `ping` only: A's `ping` runs unchecked; A's `other` and B's `ping` each reach the checker; `call` with A's `ping`, `call` with A's `other` and `execute` with A's `other` each reach the checker; C's `wait` returns a pending approval, and after the owner approves it, `resume` reaches the checker. Each helper on the allow list, given a request that names B's `ping`, runs and B records nothing. Then the final run loads the allow table above instead of A's `ping` rule: the three helpers and Context7's `resolve-library-id` and `query-docs` skip the checker, and B's `ping`, a Voiceflow tool, another Context7 tool, `call`, `execute` and `resume` after C's `wait` each reach it. Passed 2026-12-27 |
-| S3 | Does `oauth2({ discover })` with an app-level account sign in to Voiceflow, agentic-coding-school and superlogical? | for each server, the owner and a `bots` member each make one read call that succeeds |
+| S3 | Does `oauth2({ discover })` with an app-level account sign in to Voiceflow, agentic-coding-school and superlogical? | for each server, the owner and a `bots` member each make one read call that succeeds. The throwaway used a `localhost` callback URL, so a pass does not show that the live instance's callback is accepted: Voiceflow accepts `localhost` and refuses `executor.h0melab.work`. agentic-coding-school and superlogical accepted the live callback at client registration (2026-12-27) |
 | S4 | Does the Context7 app, with the key in an app-level account, return results through Executor? | a `query-docs` call through the `mac` connection and through a `bots` member returns documentation |
 | S5 | Does a connection with **Specific tools** hold on an OAuth app? | a known tool with a valid input succeeds on a connection that allows it. The same call, on a connection that leaves it out, returns `GrantForbidden` (phase 1, evidence rows 1 and 13), and the app records no upstream call. `search` on the limited connection lists exactly the selected tools, on every page |
 | S6 | Which Executor calls make Codex ask for approval, compared with the direct route? | recorded for a per-app tool, `call` and `execute`, next to the same call on the direct registration where Codex has one (agentic-coding-school, superlogical). For apps new to Codex, record whether each Executor call prompts for approval. Any difference goes to the owner (section "Order") |
-| S7 | Can an alert tell a working app account from a broken one, and with which credential? | for each app, a check that reads healthy while it works and broken after its key or sign-in breaks. Result 2026-12-27: a probe call through a bot connection shows a wrong Exa or Context7 key as an upstream `isError`; Executor's account health call accepts only the owner's token and reads `check_failed` for Exa and Context7 in every state. The OAuth half was not run: no service offers a page to revoke the test grant (owner accepted the gap) |
+| S7 | Can an alert tell a working app account from a broken one, and with which credential? | for each app, a check that reads healthy while it works and broken after its key or sign-in breaks. Result 2026-12-27: a probe call through a bot connection shows a wrong Exa or Context7 key as an upstream `isError`; Executor's account health call accepts only the owner's token and reads `check_failed` for Exa and Context7 in every state. The author skipped the OAuth failure tests: no service offers a page to revoke the test grant (owner accepted the gap). Voiceflow moved to a key afterwards, so its wrong-key test is pending |
 
 ## Readers whose meaning changes
 

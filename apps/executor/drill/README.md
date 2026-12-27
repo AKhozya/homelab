@@ -150,7 +150,7 @@ Rebuild steps 8 and 9 in [`../README.md`](../README.md) use the dashboard, which
 
 Then, in this order:
 
-1. Deploy the Exa app, enter its key and set its audience with the token: steps 2–5 of "Deploy an app from Git" in [`../README.md`](../README.md), with `--url http://localhost:14400`.
+1. Deploy the Exa and Voiceflow apps, enter their keys and set their audiences with the token: steps 2–5 of "Deploy an app from Git" in [`../README.md`](../README.md), with `--url http://localhost:14400`. For Voiceflow, the owner creates a temporary personal key in Voiceflow for the drill and deletes it at tear-down. Never use or delete `executor-homelab`, which production uses. The step 4 key calls have run only for Exa. For Voiceflow, put `voiceflow` in place of `exa` in the first path (the app's account is named `voiceflow` in `index.ts`); the field is also `apiKey`.
 2. Create the connections with the call in rebuild step 9, each with the cookie of the connection's account.
 3. Run `check-connection.mjs` on the bot's connection. To approve the device code it prints, send `POST /api/auth/device/decide` with the bot's cookie and the body `{"user_code":"<code>","accept":true}`.
 4. Delete the token: `POST /api/auth/api-key/delete` with the owner's cookie and the body `{"keyId":"<token ID>"}`. Afterwards the token gets 401.
