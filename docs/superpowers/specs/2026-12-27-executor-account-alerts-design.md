@@ -114,7 +114,7 @@ A rebuild loses the `monitor` member, group, audiences, connection and its tool 
 | # | Assumption | State |
 | --- | --- | --- |
 | 1 | Executor rotates the refresh token on each refresh and the old one stops working (A22) | ⚠️ assumed; the Job's design does not depend on the old token staying valid |
-| 2 | Flux honours `kustomize.toolkit.fluxcd.io/ssa: IfNotPresent` on a Secret and never reverts the Job's writes | ✅ for the controller behaviour: on 2026-12-27, on a throwaway k3s v1.37.4 with Flux kustomize-controller v1.10.3 (the live versions), another field manager changed two ConfigMaps; the one with `IfNotPresent` kept the change across reconciles and the control one was reverted. ⚠️ for a Secret: the healthy runs confirm it, when the second run reads the grant the first one saved |
+| 2 | Flux honours `kustomize.toolkit.fluxcd.io/ssa: IfNotPresent` on a Secret and never reverts the Job's writes | ✅ for the controller behaviour: on 2026-12-27, on a throwaway k3s v1.37.4 with Flux kustomize-controller v1.10.3 (the live versions), another field manager changed two ConfigMaps; the one with `IfNotPresent` kept the change across reconciles, and Flux reverted the control ConfigMap. ⚠️ for a Secret: the healthy runs confirm it, when the second run reads the grant the first one saved |
 | 3 | The token and MCP endpoints work through the Service URL with the public URLs rewritten, as in the drill on `localhost` | 🟡 the drill ran it on `localhost:14400`, not on the Service URL |
 | 4 | A refresh token from the device grant lasts at least the gap between two runs, about one hour, unused | ⚠️ to check in the two healthy runs (plan step 5) |
 | 5 | A wrong Voiceflow key gives `isError: true` | ⚠️ not in step 6; a separate check is still to come |

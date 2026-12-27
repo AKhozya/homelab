@@ -229,9 +229,9 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 | --- | --- | --- |
 | the upstream refuses the key or sign-in | at the next successful probe's `down` push: within 85 minutes of the break (a run starts up to 900 s late and lasts up to 600 s) | 5 minutes later |
 | an Executor error, a timeout, a failed push, or a skipped or failed run | for each monitor that got no push, when the 5400 s heartbeat since its last push runs out, even if every service is fine | 5 minutes later |
-| a run exits 1 (a failed step before the probes, a probe with no push, or a failed push) | only the monitors that got no push, as the row above | `JobFailed` also fires after 5 minutes |
+| a run exits 1 (a failed step before the probes, a probe with no push, or a failed push) | monitors that got no push follow the heartbeat rule above; an explicit `down` push still takes effect at once | `JobFailed` also fires after 5 minutes |
 
-The Job logs the grant source and `grant saved`. Once the grant is saved, it logs one line per app: `<app>: up`, `<app>: down` or `<app>: no push (<reason code>)`. If the push itself fails, the line ends `, push failed (<reason>)`, for example `<app>: up, push failed (HTTP 404)`: the probe worked but the monitor got nothing. A failure before that, such as a refused refresh, logs one `FAIL:` line and stops. It never logs a token or reply text.
+The Job logs the grant source and `grant saved`. Once the grant is saved, it logs one line per app: `<app>: up`, `<app>: down` or `<app>: no push (<reason code>)`. If the push itself fails, the line ends `, push failed (<reason>)`, for example `<app>: up, push failed (HTTP 404)`: the probe worked but the Job could not confirm the push. A failure before that, such as a refused refresh, logs one `FAIL:` line and stops. It never logs a token or reply text.
 
 | Part | Where |
 | --- | --- |
