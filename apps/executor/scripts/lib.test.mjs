@@ -48,6 +48,26 @@ test("parseSearch reads bracketed paths of an app slug with a hyphen", () => {
   });
 });
 
+test("parseSearch reads bracketed paths of a tool name with a hyphen", () => {
+  assert.deepEqual(parseSearch(fixture("search-bracketed-tool.json")), {
+    listed: ["context7.diff-code", "context7.find-symbol"],
+    next: { namespace: "context7", limit: 2, offset: 2 },
+  });
+});
+
+test("parseSearch keeps a path of an unknown shape whole, so the check reports it", () => {
+  const reply = JSON.parse(fixture("search-scoped.json"));
+  reply.result.structuredContent.items[0].path = 'tools.exa[web_fetch_exa]';
+  assert.deepEqual(parseSearch(JSON.stringify(reply)).listed, ["tools.exa[web_fetch_exa]", "exa.web_search_exa"]);
+});
+
+test("parseSearch reads two bracketed segments and keeps paths outside tools whole", () => {
+  const reply = JSON.parse(fixture("search-scoped.json"));
+  const paths = ['tools["agentic-coding-school"]["ask-course"]', "exa.web_fetch_exa", "tools"];
+  reply.result.structuredContent.items = paths.map((path) => ({ path }));
+  assert.deepEqual(parseSearch(JSON.stringify(reply)).listed, ["agentic-coding-school.ask-course", "exa.web_fetch_exa", "tools"]);
+});
+
 test("parseSearch returns next on a first page", () => {
   assert.deepEqual(parseSearch(fixture("search-page-1.json")), {
     listed: ["exa.agent_run", "exa.agent_run_status"],
