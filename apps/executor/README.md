@@ -143,6 +143,7 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    ```sh
    node apps/executor/scripts/check-connection.mjs --url https://executor.h0melab.work --connection <percy UUID> \
      --allow exa.web_search_exa,exa.web_fetch_exa \
+     --call exa.web_search_exa,exa.web_fetch_exa \
      --input 'exa.web_search_exa={"query":"executor mcp gateway","objective":"connection check","numResults":1}' \
      --input 'exa.web_fetch_exa={"urls":["https://example.com"],"maxCharacters":300}' \
      --input 'exa.agent_run_status={"runId":"check-connection-none"}' \
@@ -150,6 +151,21 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    ```
 
    Expected: `PASS`. The script revokes its grant at the end.
+
+   | Option | Means |
+   | --- | --- |
+   | `--allow` | the tools the connection must list, no more and no fewer. The script reads every `search` page |
+   | `--call` | the allowed tools the script runs, each with an `--input`, or `none`. Name only tools that are safe to run: a tool that writes stays in `--allow` and out of `--call` |
+   | `--deny` | a tool outside the grant. The script calls it for real if the grant lets it through, so name one that is safe to run |
+
+   If a `--call` tool is not in `--allow`, has no `--input` or is named twice, or if `--call` is given twice, the script exits 2 before it signs in.
+
+   **Percy's tool list.** Each task that adds an app to `percy` adds its rows here and to the check above.
+
+   | App | Tool | Called by the check | `--input` |
+   | --- | --- | --- | --- |
+   | `exa` | `web_search_exa` | yes | `{"query":"executor mcp gateway","objective":"connection check","numResults":1}` |
+   | `exa` | `web_fetch_exa` | yes | `{"urls":["https://example.com"],"maxCharacters":300}` |
 4. Give the bot's service the URL `https://executor.h0melab.work/mcp?connection=<UUID>&elicitation_mode=automatic`, or the VPC Service path below. For Percy, select **Gateway → Connect** in Percy's web UI, then approve the grant as `PercyBot`.
 
 ## VPC Service
@@ -246,6 +262,7 @@ Renovate ignores `executor-apps/`, so pin its `apps` package by hand. The Exa ap
 | beta.92 | `0.0.1-beta.153` | a test app deployed and ran (2026-12-16) |
 | beta.94 | `0.0.1-beta.155` in the [release source](https://github.com/UsefulSoftwareCo/executor/blob/executor%402.0.0-beta.94/packages/apps/package.json) | The existing Exa app returned a search result on 2026-12-17. A fresh deployment remains untested. |
 | beta.100 | `0.0.1-beta.158` in the [release source](https://github.com/UsefulSoftwareCo/executor/blob/executor%402.0.0-beta.100/packages/apps/package.json) | not checked |
+| beta.114 | `0.0.1-beta.165` in the [release source](https://github.com/UsefulSoftwareCo/executor/blob/executor%402.0.0-beta.114/packages/apps/package.json) | a fresh deployment on a throwaway instance returned a search result (2026-12-26) |
 
 `deployment.yaml` holds the running version. The table lists only the versions whose source or behaviour someone checked.
 
