@@ -14,8 +14,7 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["executor-monitor-grant"]
-    # Failure drill. Restore "update" in the same PR as the new seed grant.
-    verbs: ["get"]
+    verbs: ["get", "update"]
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["executor-monitor-seed"]
