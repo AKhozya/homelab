@@ -29,8 +29,8 @@ tests:
             exp_annotations:
               summary: "Uptime Kuma: old executor: exa is down"
               description: "Uptime Kuma has reported old executor: exa (http) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
-  # A manual run (`kubectl create job --from=cronjob/executor-account-health`) fails for the same
-  # reasons as a scheduled one, so it gets the same next step.
+  # A manual run made from the CronJob, named with the same prefix, fails for the same reasons as
+  # a scheduled one, so it gets the same next step.
   - name: a failed account-health Job's summary names the next step, other Jobs' do not
     interval: 1m
     input_series:
