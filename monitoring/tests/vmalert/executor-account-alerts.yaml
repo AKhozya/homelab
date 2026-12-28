@@ -3,12 +3,14 @@ rule_files:
 evaluation_interval: 1m
 tests:
   # Only the Executor account check's alerts carry the next step; Telegram shows only the summary.
-  - name: an executor push monitor's summary names the next step, another monitor's does not
+  - name: an executor push monitor's summary names the next step, other monitors' do not
     interval: 1m
     input_series:
       - series: 'monitor_status{job="uptime-kuma",monitor_name="executor: exa",monitor_type="push"}'
         values: '0x10'
       - series: 'monitor_status{job="uptime-kuma",monitor_name="immich",monitor_type="http"}'
+        values: '0x10'
+      - series: 'monitor_status{job="uptime-kuma",monitor_name="old executor: exa",monitor_type="http"}'
         values: '0x10'
     alert_rule_test:
       - eval_time: 6m
@@ -23,12 +25,22 @@ tests:
             exp_annotations:
               summary: "Uptime Kuma: immich is down"
               description: "Uptime Kuma has reported immich (http) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
-  - name: a failed account-health Job's summary names the next step, another Job's does not
+          - exp_labels: {severity: warning, job: uptime-kuma, monitor_name: "old executor: exa", monitor_type: http}
+            exp_annotations:
+              summary: "Uptime Kuma: old executor: exa is down"
+              description: "Uptime Kuma has reported old executor: exa (http) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
+  # A scheduled run and a manual run in executor get the next step; the same name elsewhere and
+  # another Job in executor do not.
+  - name: a failed account-health Job's summary names the next step, other Jobs' do not
     interval: 1m
     input_series:
       - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-account-health-29974217"}'
         values: '1x10'
-      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-account-health-check"}'
+      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-account-health-manual"}'
+        values: '1x10'
+      - series: 'kube_job_failed{condition="true",namespace="other",job_name="executor-account-health-29974217"}'
+        values: '1x10'
+      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-db-migrate"}'
         values: '1x10'
     alert_rule_test:
       - eval_time: 6m
@@ -39,7 +51,15 @@ tests:
             exp_annotations:
               summary: 'Job executor/executor-account-health-29974217 failed. Next step: apps/executor/README.md, "When an alert fires"'
               description: "Job has failed. Check logs: kubectl logs -n executor job/executor-account-health-29974217"
-          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: executor-account-health-check}
+          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: executor-account-health-manual}
             exp_annotations:
-              summary: "Job executor/executor-account-health-check failed"
-              description: "Job has failed. Check logs: kubectl logs -n executor job/executor-account-health-check"
+              summary: 'Job executor/executor-account-health-manual failed. Next step: apps/executor/README.md, "When an alert fires"'
+              description: "Job has failed. Check logs: kubectl logs -n executor job/executor-account-health-manual"
+          - exp_labels: {severity: warning, condition: "true", namespace: other, job_name: executor-account-health-29974217}
+            exp_annotations:
+              summary: "Job other/executor-account-health-29974217 failed"
+              description: "Job has failed. Check logs: kubectl logs -n other job/executor-account-health-29974217"
+          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: executor-db-migrate}
+            exp_annotations:
+              summary: "Job executor/executor-db-migrate failed"
+              description: "Job has failed. Check logs: kubectl logs -n executor job/executor-db-migrate"

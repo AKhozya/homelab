@@ -154,12 +154,13 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
   const env = { ...process.env, EXECUTOR_URL: origin.replace("127.0.0.1", "localhost"), KUMA_URL: origin, KUBE_API: origin, KUBE_TOKEN_FILE: join(d, "kube-token"), PUSH_DIR: d, PROBES_FILE: join(d, "probes.json") };
   const child = spawn(process.execPath, [new URL("./account-health.mjs", import.meta.url).pathname], { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
+  let err = "";
   child.stdout.on("data", (x) => (out += x));
-  child.stderr.on("data", (x) => (out += x));
+  child.stderr.on("data", (x) => ((out += x), (err += x)));
   const code = await new Promise((r) => child.on("close", r));
   server.close();
   rmSync(d, { recursive: true, force: true });
-  return { code, out, log, put };
+  return { code, out, err, log, put };
 }
 
 test("job: seeds, saves the rotated grant before any call, then pushes up per app", async () => {
@@ -195,7 +196,7 @@ test("job: an upstream error pushes down; an Executor error pushes nothing and f
   assert.ok(r.log.includes("push tok-exa down"));
   assert.ok(!r.log.some((l) => l.startsWith("push tok-c7")));
   assert.match(r.out, /context7: no push \(GrantForbidden\)/);
-  assert.match(r.out, /1 app without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"/);
+  assert.match(r.err, /^1 app without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"$/m);
   assert.equal(r.code, 1);
 });
 
@@ -203,7 +204,7 @@ test("job: a failed save pushes nothing and makes no call", async () => {
   const r = await runJob({ putStatus: 409 });
   assert.equal(r.code, 1);
   assert.ok(!r.log.some((l) => l.startsWith("call") || l.startsWith("push")));
-  assert.match(r.out, /save grant: HTTP 409; pushed nothing\. Next step: apps\/executor\/README\.md, "When an alert fires"/);
+  assert.match(r.err, /^FAIL: save grant: HTTP 409; pushed nothing\. Next step: apps\/executor\/README\.md, "When an alert fires"$/m);
 });
 
 test("job: a failed refresh writes nothing and pushes nothing", async () => {
@@ -223,6 +224,7 @@ test("job: a refused push fails the run", async () => {
   const r = await runJob({ pushStatus: 404 });
   assert.equal(r.code, 1);
   assert.match(r.out, /push failed \(HTTP 404\)/);
+  assert.match(r.err, /^2 apps without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"$/m);
 });
 
 async function runSeed(out, url) {

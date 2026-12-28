@@ -783,7 +783,7 @@ spec:
         severity: warning
       annotations:
         summary: >-
-          Job {{ $labels.namespace }}/{{ $labels.job_name }} failed{{ if match "^executor-account-health-[0-9]+$" $labels.job_name }}.
+          Job {{ $labels.namespace }}/{{ $labels.job_name }} failed{{ if and (eq $labels.namespace "executor") (match "^executor-account-health-" $labels.job_name) }}.
           Next step: apps/executor/README.md, "When an alert fires"{{ end }}
         description: "Job has failed. Check logs: kubectl logs -n {{ $labels.namespace }} job/{{ $labels.job_name }}"
 

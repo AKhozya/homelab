@@ -223,7 +223,7 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 3. makes one read call per app in `scripts/account-health-probes.json`, through the `monitor` connection;
 4. pushes to that app's Uptime Kuma push monitor `executor: <app>`: `up` if the call returned content, `down` if the upstream refused (its result has `isError: true`). For an Executor error (`GrantForbidden` included), a timeout or an unreadable reply it pushes nothing.
 
-**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. Alertmanager sends both alerts below to Telegram, not Slack, and Telegram shows only an alert's summary. For an `executor: <app>` monitor or an `executor-account-health-<n>` Job, the summary ends with `Next step: apps/executor/README.md, "When an alert fires"`, and so do the Job's `FAIL:` line and its count of apps without a push:
+**What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. Alertmanager sends both alerts below to Telegram, not Slack. Telegram shows only an alert's summary. If the alert is about an `executor:` monitor or an `executor-account-health-` Job in `executor`, its summary ends with `Next step: apps/executor/README.md, "When an alert fires"`. The Job's `FAIL:` line and its count of apps without a push end the same way:
 
 | Failure | Monitor goes down | Alert |
 | --- | --- | --- |
@@ -240,17 +240,18 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical` |
 | push monitors | Uptime Kuma, `executor: <app>`, push type, heartbeat 5400 s, 0 retries |
 
-**When an alert fires.** Read the log of the latest Job: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. If a run that passed the grant step left an app without a push, its last line counts them, for example `2 apps without a push`. Then take the first row that fits:
+**When an alert fires.** Read the log of the latest Job: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
 
-| The log or the cluster shows | Cause | Fix |
+| The log or the cluster shows | Likely cause | Fix |
 | --- | --- | --- |
-| no Job in the last two hours | the CronJob is suspended or cannot start. `CronJobNotScheduled` does not fire for a suspended CronJob, because kube-state-metrics drops its next-schedule metric | `kubectl -n executor get cronjob executor-account-health`. If `SUSPEND` is `True`, remove `suspend: true` in a PR. A resume within 900 s of a missed slot runs that slot at once |
-| `FAIL: refresh: HTTP 400 invalid_grant` | the `monitor` grant was revoked, or its refresh token is used up | Re-grant (below) |
-| `FAIL: save grant: HTTP <n>` | the run refreshed the grant but could not store the new token, so the stored one is likely used up. 403 means the Role lacks `update` on `executor-monitor-grant` | fix the cause, then Re-grant. Put both in one PR, as the failed-save drill below did |
-| `FAIL: read Secrets`, `FAIL: config` or `FAIL: metadata` | a Secret, a Role rule or the Executor Service is missing or down | compare `account-health-*.yaml` and the Secrets with Git, and check that the `executor` pod is ready |
-| `<app>: down` | the upstream refused the app's key or sign-in | for a key (Exa, Context7, Voiceflow), enter a new one in the app's account (Apps → `<app>` → Accounts); "Where things live" says where each key comes from. For a sign-in (agentic-coding-school, superlogical), the owner signs the app's account in again: Apps → `<app>` → Accounts. The next run pushes `up` |
-| `<app>: no push (<code>)` | Executor refused or failed the call. `GrantForbidden` means the `monitor` connection cannot reach the app | check steps 1-2 of "Add an app to the monitored set" for that app, then the `executor` pod |
-| `<app>: up, push failed (<reason>)` | the probe worked but Uptime Kuma refused the push | check that the push monitor `executor: <app>` exists and is active, and that its token in `monitor-push-secret.yaml` matches |
+| every `executor:` monitor is down, and the latest Job started more than 75 minutes ago (a run starts at minute 17, at most 900 s late) | the CronJob is suspended or cannot start. `CronJobNotScheduled` does not fire for a suspended CronJob, because kube-state-metrics drops its next-schedule metric | run `kubectl -n executor get cronjob executor-account-health` and `kubectl -n executor get events`. If `SUSPEND` is `True`, remove `suspend: true` in a PR. If a resume lands within 900 s of a missed slot, that slot runs at once |
+| `FAIL: refresh: HTTP 400 invalid_grant` | the `monitor` grant was revoked, or its refresh token is no longer valid | Re-grant (below) |
+| `FAIL: save grant: <reason>` | the run refreshed the grant but could not store the new token, so the stored one may no longer be valid. A 403 means the API server refused the write; in the drill below, the Role lacked `update` on `executor-monitor-grant` | fix the cause, then Re-grant. If the cause is in Git, put both in one PR, as the failed-save drill below did |
+| `FAIL:` with a malformed `seed_id`, an incomplete grant or `no grant` | the seed file or the saved Secret holds a broken grant | Re-grant: a complete seed with a newer `seed_id` replaces the saved grant |
+| another `FAIL:` line (`read Secrets`, `config`, `metadata`, or `refresh` with a timeout) | a Secret, a Role rule or the Executor Service is missing or down | compare `account-health-*.yaml` and the Secrets with Git, and check that the `executor` pod is ready |
+| `<app>: up, push failed (<reason>)` or `<app>: down, push failed (<reason>)` | the Job could not confirm the push: Uptime Kuma refused it or did not answer | check that the push monitor `executor: <app>` exists and is active, that its token in `monitor-push-secret.yaml` matches, and that Uptime Kuma is up. If the probe said `down`, also follow the next row |
+| `<app>: down` | the upstream answered the probe with an error. That is often a refused key or sign-in, but an upstream outage or a probe input it no longer accepts gives the same result | from Claude Code, call the app's probe tool (`scripts/account-health-probes.json`) through Executor and read the error. If it refuses the key, enter a new one in the app's account (Apps → `<app>` → Accounts); "Where things live" says where each key comes from. If it refuses the sign-in (agentic-coding-school, superlogical), the owner signs the app's account in again there |
+| `<app>: no push (<code>)` | Executor refused the call, or the call timed out or gave an unreadable reply. `GrantForbidden` means the `monitor` connection cannot reach the app | for `GrantForbidden`, check steps 1-2 of "Add an app to the monitored set" for that app. Otherwise check the `executor` pod and the app's upstream |
 
 **Accepted gap.** Neither agentic-coding-school nor superlogical offers a way to make its sign-in fail on purpose, so their `down` path is untested (owner, 2026-12-27).
 
@@ -268,15 +269,15 @@ The Job runs the probes one after another. Its worst case is 120 s before the fi
 1. In a worktree, run `node apps/executor/scripts/seed-monitor-grant.mjs --connection <monitor UUID> --out <new file outside the repo>`. The UUID is the `connection` key of `monitor-push-secret.yaml` (`sops -d`).
 2. The owner, signed in to the dashboard as `monitor`, opens the printed link and approves the code with Approvals "Automatic" and Tools "All tools".
 3. Move the file over `apps/executor/monitor-seed-secret.yaml`, run `sops -e -i` on it, and merge it in a PR. The script prints no token, and the plaintext file must not stay on disk.
-4. The next run logs `grant: seed`, the one after it `grant: saved`, and every push monitor comes back up.
+4. The next run logs `grant: seed`, the one after it `grant: saved`, and every push monitor reports `up`.
 
 **Failure drills, 2026-12-27 to 2026-12-28 (UTC).** PR CI runs `scripts/account-health.test.mjs` with `lib.test.mjs` (PR #1956).
 
 | Drill | Result |
 | --- | --- |
 | a missed run: the CronJob suspended after the 23:17 run (PR #1954) | passed. All five monitors went down at 00:48 and `UptimeKumaMonitorDown` fired at 00:53. `CronJobNotScheduled` did not fire (see "When an alert fires"). After the resume (PR #1955) the 01:17 run logged `grant: saved` and the alerts cleared |
-| a wrong key on a copy of an app | waived by the owner as too much work. A spike before this design saw a refused key come back as `isError: true`, the shape that pushes `down`, and the tests replay a live upstream error of that shape. A wrong key on the live instance stays untested |
-| a failed save: `update` removed from the Role (PR #1957) | passed. The 10:17 run logged `FAIL: save grant: HTTP 403; pushed nothing`. `JobFailed` fired at 10:23 and the five monitor alerts at 10:53, 96 minutes after the last push at 09:17. Re-grant, with `update` restored, in PR #1959; resume in PR #1960. The 16:21 run logged `grant: seed`, the 17:17 run `grant: saved`, both with five `up`, and the alerts cleared |
+| a wrong key on a copy of an app | the owner waived this drill as too much work. A spike before this design saw a refused key come back as `isError: true`, the shape that pushes `down`, and the tests replay a live upstream error of that shape. A wrong key on the live instance stays untested |
+| a failed save: `update` removed from the Role (PR #1957) | passed. The 10:17 run logged `FAIL: save grant: HTTP 403; pushed nothing`. `JobFailed` fired at 10:23 and the five monitor alerts at 10:53, 96 minutes after the last push at 09:17. PR #1959 re-granted and restored `update`; PR #1960 resumed the CronJob. The 16:21 run logged `grant: seed`, the 17:17 run `grant: saved`, both with five `up`, and the alerts cleared |
 
 ## VPC Service
 
