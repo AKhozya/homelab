@@ -184,7 +184,7 @@ jobs:
       - name: Offline tests for the Executor scripts
         run: |
           node --version
-          node --test apps/executor/scripts/lib.test.mjs
+          node --test apps/executor/scripts/lib.test.mjs apps/executor/scripts/account-health.test.mjs
 
   alert-rule-tests:
     name: alert rule unit tests (vmalert-tool)
