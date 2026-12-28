@@ -29,8 +29,8 @@ tests:
             exp_annotations:
               summary: "Uptime Kuma: old executor: exa is down"
               description: "Uptime Kuma has reported old executor: exa (http) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
-  # A scheduled run and a manual run in executor get the next step; the same name elsewhere and
-  # another Job in executor do not.
+  # A manual run (`kubectl create job --from=cronjob/executor-account-health`) fails for the same
+  # reasons as a scheduled one, so it gets the same next step.
   - name: a failed account-health Job's summary names the next step, other Jobs' do not
     interval: 1m
     input_series:
@@ -41,6 +41,10 @@ tests:
       - series: 'kube_job_failed{condition="true",namespace="other",job_name="executor-account-health-29974217"}'
         values: '1x10'
       - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-db-migrate"}'
+        values: '1x10'
+      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="old-executor-account-health-check"}'
+        values: '1x10'
+      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-account-healthcheck"}'
         values: '1x10'
     alert_rule_test:
       - eval_time: 6m
@@ -63,3 +67,11 @@ tests:
             exp_annotations:
               summary: "Job executor/executor-db-migrate failed"
               description: "Job has failed. Check logs: kubectl logs -n executor job/executor-db-migrate"
+          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: old-executor-account-health-check}
+            exp_annotations:
+              summary: "Job executor/old-executor-account-health-check failed"
+              description: "Job has failed. Check logs: kubectl logs -n executor job/old-executor-account-health-check"
+          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: executor-account-healthcheck}
+            exp_annotations:
+              summary: "Job executor/executor-account-healthcheck failed"
+              description: "Job has failed. Check logs: kubectl logs -n executor job/executor-account-healthcheck"
