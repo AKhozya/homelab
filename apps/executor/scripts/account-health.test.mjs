@@ -178,6 +178,7 @@ test("job: seeds, saves the rotated grant before any call, then pushes up per ap
   assert.equal(r.put.metadata.managedFields, undefined);
   assert.deepEqual(Object.fromEntries(Object.entries(r.put.data).map(([k, v]) => [k, Buffer.from(v, "base64").toString()])), { client_id: "c", refresh_token: "rotated-rt", seed_id: "2026-12-27T10:00:00Z" });
   assert.match(r.out, /grant: seed/);
+  assert.doesNotMatch(r.out, /Next step/);
   for (const secretText of ["seed-rt", "rotated-rt", "at", "tok-exa"]) assert.doesNotMatch(r.out, new RegExp(`\\b${secretText}\\b`));
 });
 
@@ -194,6 +195,7 @@ test("job: an upstream error pushes down; an Executor error pushes nothing and f
   assert.ok(r.log.includes("push tok-exa down"));
   assert.ok(!r.log.some((l) => l.startsWith("push tok-c7")));
   assert.match(r.out, /context7: no push \(GrantForbidden\)/);
+  assert.match(r.out, /1 app without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"/);
   assert.equal(r.code, 1);
 });
 
@@ -201,7 +203,7 @@ test("job: a failed save pushes nothing and makes no call", async () => {
   const r = await runJob({ putStatus: 409 });
   assert.equal(r.code, 1);
   assert.ok(!r.log.some((l) => l.startsWith("call") || l.startsWith("push")));
-  assert.match(r.out, /save grant: HTTP 409/);
+  assert.match(r.out, /save grant: HTTP 409; pushed nothing\. Next step: apps\/executor\/README\.md, "When an alert fires"/);
 });
 
 test("job: a failed refresh writes nothing and pushes nothing", async () => {

@@ -670,7 +670,11 @@ spec:
       labels:
         severity: warning
       annotations:
-        summary: "Uptime Kuma: {{ $labels.monitor_name }} is down"
+        # Telegram shows only the summary, so the Executor account check's next step goes here.
+        # account-health.mjs logs the same pointer.
+        summary: >-
+          Uptime Kuma: {{ $labels.monitor_name }} is down{{ if match "^executor: " $labels.monitor_name }}.
+          Next step: apps/executor/README.md, "When an alert fires"{{ end }}
         description: "Uptime Kuma has reported {{ $labels.monitor_name }} ({{ $labels.monitor_type }}) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
 
     - alert: UptimeKumaMetricsDown
@@ -778,7 +782,9 @@ spec:
       labels:
         severity: warning
       annotations:
-        summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
+        summary: >-
+          Job {{ $labels.namespace }}/{{ $labels.job_name }} failed{{ if match "^executor-account-health-[0-9]+$" $labels.job_name }}.
+          Next step: apps/executor/README.md, "When an alert fires"{{ end }}
         description: "Job has failed. Check logs: kubectl logs -n {{ $labels.namespace }} job/{{ $labels.job_name }}"
 
     - alert: CronJobNotScheduled

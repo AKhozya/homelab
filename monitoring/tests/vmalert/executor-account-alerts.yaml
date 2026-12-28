@@ -1,0 +1,45 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # Only the Executor account check's alerts carry the next step; Telegram shows only the summary.
+  - name: an executor push monitor's summary names the next step, another monitor's does not
+    interval: 1m
+    input_series:
+      - series: 'monitor_status{job="uptime-kuma",monitor_name="executor: exa",monitor_type="push"}'
+        values: '0x10'
+      - series: 'monitor_status{job="uptime-kuma",monitor_name="immich",monitor_type="http"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: uptime-kuma-alerts
+        alertname: UptimeKumaMonitorDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: uptime-kuma, monitor_name: "executor: exa", monitor_type: push}
+            exp_annotations:
+              summary: 'Uptime Kuma: executor: exa is down. Next step: apps/executor/README.md, "When an alert fires"'
+              description: "Uptime Kuma has reported executor: exa (push) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
+          - exp_labels: {severity: warning, job: uptime-kuma, monitor_name: immich, monitor_type: http}
+            exp_annotations:
+              summary: "Uptime Kuma: immich is down"
+              description: "Uptime Kuma has reported immich (http) down for more than 5 minutes. See https://uptime.h0melab.work/dashboard for the error."
+  - name: a failed account-health Job's summary names the next step, another Job's does not
+    interval: 1m
+    input_series:
+      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-account-health-29974217"}'
+        values: '1x10'
+      - series: 'kube_job_failed{condition="true",namespace="executor",job_name="executor-account-health-check"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: kubernetes-alerts
+        alertname: JobFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: executor-account-health-29974217}
+            exp_annotations:
+              summary: 'Job executor/executor-account-health-29974217 failed. Next step: apps/executor/README.md, "When an alert fires"'
+              description: "Job has failed. Check logs: kubectl logs -n executor job/executor-account-health-29974217"
+          - exp_labels: {severity: warning, condition: "true", namespace: executor, job_name: executor-account-health-check}
+            exp_annotations:
+              summary: "Job executor/executor-account-health-check failed"
+              description: "Job has failed. Check logs: kubectl logs -n executor job/executor-account-health-check"

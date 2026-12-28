@@ -19,8 +19,10 @@ const probesFile = env("PROBES_FILE", "/app/account-health-probes.json");
 const SEED = "executor-monitor-seed";
 const SAVED = "executor-monitor-grant";
 const why = (e) => e.cause?.code ?? e.name ?? "error";
+// The alert text names the same README paragraph.
+const NEXT = 'Next step: apps/executor/README.md, "When an alert fires"';
 const stop = (msg) => {
-  console.error(`FAIL: ${msg}; pushed nothing`);
+  console.error(`FAIL: ${msg}; pushed nothing. ${NEXT}`);
   process.exit(1);
 };
 
@@ -139,4 +141,5 @@ for (const p of probes) {
   if (err) missed++;
   console.log(`${p.app}: ${res.push}${err ? `, push failed (${err})` : ""}`);
 }
+if (missed > 0) console.error(`${missed} app${missed > 1 ? "s" : ""} without a push. ${NEXT}`);
 process.exit(missed > 0 ? 1 : 0);
