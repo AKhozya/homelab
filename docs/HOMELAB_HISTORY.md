@@ -18,6 +18,22 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-29 — Executor serves five MCP servers, with hourly account alerts
+
+Claude Code, Codex and Percy now reach Exa, Context7, Voiceflow, agentic-coding-school and superlogical through Executor (design `3ee2fd45`, #1936; spike results and owner decisions `bb596802`, #1945). Context7 replaced docfork. The Mac's direct registrations of these servers are gone, but the Exa plugin stays as the fallback route.
+
+| Part | Merge |
+|---|---|
+| tooling: `check-connection.mjs` reads every page of a connection's tool list, runs only the allowed tools named in `--call`, and checks that one tool outside the grant is refused | `8ac0e9d7` (#1944) |
+| Exa through Executor first on the Mac; Claude Code signs in with "All tools" | `45ad6f37` (#1946) |
+| Voiceflow by personal key (Voiceflow refused Executor's OAuth callback); Percy gets 294 of its tools, without billing or project and workspace deletes | `68258038` (#1948) |
+| agentic-coding-school and superlogical by the owner's OAuth sign-in; Percy gets all their tools | `c87d05b5` (#1949) |
+| Context7 replaces docfork; Percy gets its two read tools | `84d54121` (#1950) |
+| account alerts: the CronJob `executor-account-health` probes each app hourly through the `monitor` bot and pushes to the Uptime Kuma monitors `executor: <app>` | design `2f14b10a` (#1951), `e5430e2f` (#1953) |
+| drills: a missed run, a failed grant save and a deleted saved grant raised alerts or recovered as the README says; the owner waived the wrong-key drill | #1954–#1960, `1f5841b4` (#1963) |
+
+The alert summaries and the Job's failure lines name the README's "When an alert fires" table. Two limits remain. For a wrong key, a spike showed only that the upstream call refuses it; no alert has fired for one. Nobody has seen the OAuth apps' `down` path, because neither service lets the owner revoke one client's grant; the owner accepted that gap.
+
 ### 2026-12-26 — CI checks its own workflows with zizmor
 
 The `shell lint` job runs zizmor 1.33.1 on `.github/`. The first scan reported 2 high and 15 medium findings.
