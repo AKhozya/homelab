@@ -30,7 +30,7 @@ Claude Code, Codex and Percy now reach Exa, Context7, Voiceflow, agentic-coding-
 | agentic-coding-school and superlogical by the owner's OAuth sign-in; Percy gets all their tools | `c87d05b5` (#1949) |
 | Context7 replaces docfork; Percy gets its two read tools | `84d54121` (#1950) |
 | account alerts: the CronJob `executor-account-health` probes each app hourly through the `monitor` bot and pushes to the Uptime Kuma monitors `executor: <app>` | design `2f14b10a` (#1951), `e5430e2f` (#1953) |
-| drills: a missed run, a failed grant save and a deleted saved grant raised alerts or recovered as the README says; the owner waived the wrong-key drill | #1954–#1960, `1f5841b4` (#1963) |
+| drills: a missed run, a failed grant save and a deleted saved grant raised alerts or recovered as the README says; the owner waived the wrong-key drill | #1954–#1960, `1f5841b4` (#1963), #1970 |
 
 The alert summaries and the Job's failure lines name the README's "When an alert fires" table. Two limits remain. For a wrong key, a spike showed only that the upstream call refuses it; no alert has fired for one. Nobody has seen the OAuth apps' `down` path, because neither service lets the owner revoke one client's grant; the owner accepted that gap.
 
