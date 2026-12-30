@@ -94,7 +94,13 @@ Follow `docs/disaster-recovery/README.md` § Full Recovery on **spare cluster/ha
 Executor's volume has no backup: the recovery is a rebuild from Git, `apps/executor/README.md` and 1Password. Each quarter, rebuild an isolated instance on Rancher Desktop from a fresh checkout of `main`, with no scratchpad file:
 
 1. Bring up an empty instance and set up its owner with `apps/executor/drill/README.md` (this covers rebuild steps 4–6).
-2. Run rebuild steps 8 and 9 of `apps/executor/README.md` against the drill, with a throwaway bot account and the drill's own Exa app. Never touch production in this drill. The dashboard refuses a browser on `localhost`, so use the calls in "Recreate the state by API" in `apps/executor/drill/README.md`. Skip step 10's Mac sign-ins and searches: the Mac clients point at production. Create the bot's connection through the API with a fresh UUID as its `id` (`uuidgen | tr A-Z a-z`), and pass that UUID to `check-connection.mjs --connection` in step 3. A `PASS` confirms that Executor accepts the supplied UUID in the connection URL.
+2. Run rebuild steps 8 and 9 of `apps/executor/README.md` against the drill, with a throwaway bot account and the drill's own copies of all five apps. Never change production in this drill.
+   - The owner enters the Exa and Context7 keys from 1Password, and the temporary key that the drill README asks for. Never use or delete the production key `executor-homelab`.
+   - The owner deletes that temporary key at tear-down.
+   - Deploy agentic-coding-school and superlogical and read their tool lists. If the owner joins the drill, sign their accounts in as the drill README says. Otherwise leave them signed out: each sign-in leaves an upstream grant that neither service lets the owner revoke.
+   - Re-read the tools on Percy's lists for agentic-coding-school, superlogical and Context7 (step 4 of "Recreate the state by API" in `apps/executor/drill/README.md`), and report each tool that can now create, change, delete or send anything. This read is the drill's only contact with production. A change to `percy` that it calls for goes in a separate PR after the drill, never in the production dashboard during it.
+
+   If `BETTER_AUTH_URL` names production, the dashboard refuses a browser on `localhost` (the drill README's OAuth sign-in step is the exception), so use the calls in "Recreate the state by API" in `apps/executor/drill/README.md`. Skip step 10's Mac sign-ins and searches: the Mac clients point at production. Create the bot's connection through the API with a fresh UUID as its `id` (`uuidgen | tr A-Z a-z`), and pass that UUID to `check-connection.mjs --connection` in step 3. A `PASS` confirms that Executor accepts the supplied UUID in the connection URL.
 
    | Production step uses | The drill uses |
    |---|---|

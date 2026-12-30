@@ -11,6 +11,21 @@ The render keeps the production Deployment and NetworkPolicy, with two changes:
 
 The SOPS Secret, the Ingress and the Certificate stay out. Keys come from `drill.env`, which Git ignores.
 
+**If Rancher Desktop's Kubernetes is off,** run the image as a plain container on Rancher's Docker instead (`docker --context rancher-desktop`), as the phase 2 spikes did on 2026-12-26 and 27. Not run as a command from this file.
+
+1. Make the keys: step 2 of "Bring it up". Skip its other steps.
+2. Start the container:
+
+   | Setting | Value |
+   | --- | --- |
+   | image | the `executor` container's image in `deployment.yaml` |
+   | environment | the two keys from `drill.env`, and the `env` values of the `executor` container in `deployment.yaml` |
+   | port | `127.0.0.1:14400` to the container's `4400` |
+   | volumes | two named volumes, at `/app/data` and `/app/motel-data` |
+
+3. Follow the rest of this file against `localhost:14400` with no port-forward. Skip "Check that the pod takes no outside traffic" and "Turn the guard on": a plain container has no NetworkPolicy and no owner guard, so the drill does not test them.
+4. Tear down: remove the container and both volumes, then delete `drill.env` and `owner.pw` as "Tear down" says.
+
 **Every command names `--context rancher-desktop`.** The kubeconfig's `default` context is the homelab cluster. Do not run `kubectl config use-context`: other sessions share the kubeconfig. Run the commands from the repo root.
 
 ## Bring it up
@@ -152,15 +167,21 @@ Then, in this order:
 
 1. Deploy the Exa, Voiceflow and Context7 apps, enter their keys and set their audiences with the token: steps 2–5 of "Deploy an app from Git" in [`../README.md`](../README.md), with `--url http://localhost:14400`. For Voiceflow, the owner creates a temporary personal key in Voiceflow for the drill and deletes it at tear-down. Never use or delete `executor-homelab`, which production uses. The step 4 key calls have run only for Exa. For Voiceflow, put `voiceflow` in place of `exa` in the first path (the app's account is named `voiceflow` in `index.ts`); the field is also `apiKey`. For Context7, put `context7` in place of `exa`; the owner enters the Context7 key from 1Password. The quarterly drill has yet to test Context7.
 
-   Leave agentic-coding-school and superlogical out of the drill. Their accounts sign in through OAuth in the dashboard, and the drill's dashboard refuses a browser on `localhost` (the origin check above).
-2. Create the connections with the call in rebuild step 9, each with the cookie of the connection's account. Give each connection only its `exa`, `voiceflow` and `context7` entries.
+   Deploy agentic-coding-school and superlogical too, set their audiences, and read their tool lists. Sign their accounts in only if the owner joins the drill: each sign-in leaves an upstream grant that neither service lets the owner revoke (phase 2 spike S7, 2026-12-27). Their accounts sign in through OAuth in the dashboard, which refuses a browser on `localhost` while `BETTER_AUTH_URL` names production (the origin check above). If the owner joins:
+
+   1. Set `BETTER_AUTH_URL` to `http://localhost:14400` on the drill's Deployment, or recreate the Docker container with that value, the same keys and the same volumes. Keep the volume. On Kubernetes, wait until the new pod is Ready, then stop the port-forward and start it again (see "Turn the guard on").
+   2. The owner signs in to the dashboard at `http://localhost:14400` and signs in each app's `service` account. Send `Origin: http://localhost:14400` on any API call while this value is set.
+   3. Set `BETTER_AUTH_URL` back to `https://executor.h0melab.work` in the same way. On Kubernetes, wait until the new pod is Ready, then restart the port-forward. Go back to the production `Origin` header. `check-connection.mjs` in step 3 needs it: with a local `--url` it refuses metadata that names any host but production.
+
+   Evidence: on 2026-12-27 a throwaway's sign-ins to agentic-coding-school and superlogical at `http://localhost:14400` accepted the `localhost` redirect, and the owner and bot sign-ins kept working on the same volume after the switch to that value. That spike ran a Docker container (top of this file) and never switched back, so step 3 above and the upstream accounts after it have not run.
+2. Create the connections with the call in rebuild step 9, each with the cookie of the connection's account. Give each connection only its `exa`, `voiceflow` and `context7` entries, plus its agentic-coding-school and superlogical entries if the owner signed those accounts in.
 3. Run `check-connection.mjs` on the bot's connection: the command in "Grant a bot", step 3, with these changes. Not run in this form yet.
    - `--url http://localhost:14400`, so the device sign-in goes to the drill, not production.
    - `--connection` is the UUID of the drill bot's connection.
-   - Take `superlogical` and `agentic-coding-school` out of the `for` loop, and remove their `--call` names and `--input` lines.
+   - If the owner did not sign their accounts in, take `superlogical` and `agentic-coding-school` out of the `for` loop, and remove their `--call` names and `--input` lines.
 
    To approve the device code it prints, send `POST /api/auth/device/decide` with the bot's cookie and the body `{"user_code":"<code>","accept":true}`.
-4. Re-read the tools on Percy's lists for agentic-coding-school, superlogical and Context7 in the production dashboard (Apps → the app → Tools): each tool's description and input fields (phase 2 design, "What a named list does not catch"). If a Context7 tool on Percy's list can now create, change, delete or send anything, take it off `percy` and out of `executor-apps/context7/percy-tools.txt`, and tell the owner. In the same PR, remove it from the bot check in [`../README.md`](../README.md) ("Grant a bot", step 3: its `--call` name and its `--input` line) and from Percy's tool list there; the check refuses a `--call` tool that `--allow` lacks. For the other two apps, tell the owner what changed.
+4. Re-read the tools on Percy's lists for agentic-coding-school, superlogical and Context7 in the production dashboard (Apps → the app → Tools): each tool's description and input fields (phase 2 design, "What a named list does not catch"). If a Context7 tool on Percy's list can now create, change, delete or send anything, tell the owner. After the drill, take it off `percy` in the production dashboard, and in one PR take it out of `executor-apps/context7/percy-tools.txt`. In the same PR, remove it from the bot check in [`../README.md`](../README.md) ("Grant a bot", step 3: its `--call` name and its `--input` line) and from Percy's tool list there; the check refuses a `--call` tool that `--allow` lacks. For the other two apps, tell the owner what changed.
 5. Delete the token: `POST /api/auth/api-key/delete` with the owner's cookie and the body `{"keyId":"<token ID>"}`. Afterwards the token gets 401.
 
 Executor's source (export of 2026-12-11) limits `self-host/setup` and `self-host/register` to 3 requests in 10 s. The drill did not reach the limit.
