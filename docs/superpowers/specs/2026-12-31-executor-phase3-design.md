@@ -1,6 +1,6 @@
 # Executor phase 3: every shared MCP server behind Executor
 
-Date: 2026-12-31. Status: draft for the owner's approval. Builds on
+Date: 2026-12-31. Status: approved by the owner on 2026-12-31 ("yes"). Builds on
 [the phase 2 design](2026-12-26-executor-phase2-design.md),
 [the account alerts design](2026-12-27-executor-account-alerts-design.md) and
 [`apps/executor/README.md`](../../../apps/executor/README.md), which records the live state.
