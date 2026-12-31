@@ -1,4 +1,4 @@
-<!-- Source-sha256: 29fd863840fb4a34a94b10e90053912cc3debd98ba2dfeb1d2d9fdf94c159fd5 -->
+<!-- Source-sha256: 7e117710d255231c36a18fb18ac3721dd630a8ff87785e5bb6dbc829231303b9 -->
 # Claude - Global Settings
 
 This export copies the public sections of the operator's `~/.claude/CLAUDE.md`. The builder inserts this hand-written header.
@@ -122,8 +122,8 @@ Choose the tool for a public file or page before the first try: auto mode's perm
 
   | Operation | Use first | If it is unavailable |
   | --- | --- | --- |
-  | search | `mcp__executor__exa_web_search_exa` | `mcp__plugin_exa_exa__web_search_exa` |
-  | fetch | `mcp__executor__exa_web_fetch_exa` | `mcp__plugin_exa_exa__web_fetch_exa` |
+  | search | `mcp__executor__exa_web_search_exa` | in the claude-telegram pod, `mcp__plugin_exa_exa__web_search_exa`; on the Mac, WebSearch |
+  | fetch | `mcp__executor__exa_web_fetch_exa` | in the claude-telegram pod, `mcp__plugin_exa_exa__web_fetch_exa`; on the Mac, WebFetch |
 
 - Outside a review dispatch, read `~/.claude/reference/tools.md` before you do any of these:
 

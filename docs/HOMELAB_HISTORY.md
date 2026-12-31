@@ -20,7 +20,7 @@ The table summarises the months before the dated entries below.
 
 ### 2026-12-29 — Executor serves five MCP servers, with hourly account alerts
 
-Claude Code, Codex and Percy now reach Exa, Context7, Voiceflow, agentic-coding-school and superlogical through Executor (design `3ee2fd45`, #1936; spike results and owner decisions `bb596802`, #1945). Context7 replaced docfork. The Mac's direct registrations of these servers are gone, but the Exa plugin stays as the fallback route.
+Claude Code, Codex and Percy now reach Exa, Context7, Voiceflow, agentic-coding-school and superlogical through Executor (design `3ee2fd45`, #1936; spike results and owner decisions `bb596802`, #1945). Context7 replaced docfork. The Mac's direct registrations of these servers are gone. On 2026-12-30 the owner turned off the last two plugin routes on the Mac (dotfiles `474d3497`). Claude Code blocks the Exa plugin's MCP server and keeps its skills. Codex turns off its Context7 plugin. The Mac now reaches all five servers only through Executor.
 
 | Part | Merge |
 |---|---|
