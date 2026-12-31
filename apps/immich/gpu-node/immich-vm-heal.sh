@@ -184,4 +184,20 @@ case "$STATE" in
     ;;
 esac
 
+# The NAS has no metrics exporter, so the nas-memory Loki rules
+# (monitoring/controllers/loki-stack/alerting-rules.yaml) parse this line. Keep it after the heal:
+# ConnectTimeout does not bound a session that connects and then hangs, so a hang here fails the Job
+# at its deadline. A read error leaves the Job successful; NASMemoryReadingMissing warns if valid
+# readings stop.
+nas_mem="$(ssh_nas "cat /proc/meminfo" 2>/dev/null | awk '
+  $1 == "MemTotal:" { total = int($2 / 1024) }
+  $1 == "MemAvailable:" { avail = int($2 / 1024) }
+  $1 == "SwapTotal:" { swap_total = $2 }
+  $1 == "SwapFree:" { swap_free = $2 }
+  END {
+    if (total != "" && avail != "")
+      printf "total_mib=%d available_mib=%d swap_used_mib=%d", total, avail, (swap_total - swap_free) / 1024
+  }')" || nas_mem=""
+log "NAS_MEM ${nas_mem:-unreadable}"
+
 log "RESULT=OK"

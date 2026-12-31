@@ -7,8 +7,11 @@
       <libosinfo:os id="http://libosinfo.org/linux/2022"/>
     </libosinfo:libosinfo>
   </metadata>
-  <memory unit='KiB'>12582912</memory>
-  <currentMemory unit='KiB'>12582912</currentMemory>
+  <!-- The NAS cannot use any of this while the VM runs: VFIO passthrough pins guest RAM, and QEMU then
+       ignores the balloon (qemu v7.2.17 hw/vfio/common.c, hw/virtio/virtio-balloon.c). The watchdog does not check this element, so an edit here needs a manual `virsh define`
+       and a cold restart (README.md, Lifecycle rules). -->
+  <memory unit='KiB'>9437184</memory>
+  <currentMemory unit='KiB'>9437184</currentMemory>
   <memoryBacking>
     <source type='memfd'/>
     <access mode='shared'/>
