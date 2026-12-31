@@ -81,3 +81,45 @@ data:
                 the git version and verified it. Expected after a merged route change. Otherwise
                 compare git history with the account audit log ("Update Tunnel configuration")
                 to find who changed the routes; see docs/subsystems/networking.md.
+  nas-memory.yaml: |
+    groups:
+      - name: nas-memory
+        interval: 1m
+        rules:
+          # immich-vm-heal logs one NAS_MEM line every 5 min. The first arm needs every reading in the
+          # window under the limit; the second needs three of them, so one reading after a gap stays silent.
+          - alert: NASMemoryLow
+            expr: |
+              max(
+                max_over_time({namespace="immich", container="heal"} |= "NAS_MEM total_mib=" | logfmt | unwrap available_mib | __error__="" [20m])
+              ) < 3072
+              and
+              sum(
+                count_over_time({namespace="immich", container="heal"} |= "NAS_MEM total_mib=" [20m])
+              ) >= 3
+            for: 0m
+            labels:
+              severity: warning
+            annotations:
+              summary: "The NAS has {{ $value }} MiB of memory available"
+              description: >-
+                Every reading in the last 20 minutes, at least three, was under 3 GiB. If memory runs out,
+                the kernel can kill a VM or a storage service. Run these on the NAS.
+                List the VMs: virsh -c qemu:///system list.
+                Read the size of each: virsh -c qemu:///system dominfo NAME.
+                Find other large processes: ps -eo rss,comm --sort=-rss. History in Loki:
+                {namespace="immich", container="heal"} |= "NAS_MEM".
+          # for: 15m covers the first runs after a deploy, before any NAS_MEM line exists.
+          - alert: NASMemoryReadingMissing
+            expr: |
+              absent_over_time({namespace="immich", container="heal"} |= "NAS_MEM total_mib=" [1h])
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "No NAS memory reading for an hour"
+              description: >-
+                NASMemoryLow cannot fire without readings. If ImmichVMHealStale, ImmichVMHealJobFailing or
+                NASSSHUnreachable also fires, fix that first. Otherwise read
+                {namespace="immich", container="heal"} in Loki. "NAS_MEM unreadable" means the read failed.
+                "SKIP=library_source_not_ready" means the run ended first, because the library is not mounted.

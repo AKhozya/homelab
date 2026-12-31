@@ -41,6 +41,15 @@ Alerts: VMRule group `immich-gpu-node-alerts` → Telegram. `NodeNotReady` (immi
 | `ImmichGPUQSVFailed` | `immich_gpu_qsv_ok` | the hourly `vainfo` probe failed or listed no encoder | 90m | — |
 | `ImmichGPUQSVProbeStuck` | `immich_gpu_qsv_stuck` | a `vainfo` probe still runs after its timeout and kill | 10m | — |
 
+If a run finds the VM healthy or starts it, it also logs the NAS host's memory as a `NAS_MEM` line.
+Memory alerts:
+
+| Alert | Watches | Condition | `for` |
+|---|---|---|---|
+| `NASMemoryLow` (Loki rule) | the NAS host | at least 3 readings in 20 min, all under 3 GiB available | — |
+| `NASMemoryReadingMissing` (Loki rule) | the `NAS_MEM` line | no reading for 1 h | 15m |
+| `NodeHighMemory` | the guest | over 85% used | 5m |
+
 `PodPhaseNotRunning` and `JobFailed` exclude this CronJob's pods and Jobs: a NAS reboot fails some of
 its runs, and `ImmichVMHealJobFailing` and `ImmichVMHealStale` cover it.
 
@@ -53,6 +62,8 @@ is printed at build time and recorded in commit `da6857aa`). Until then the watc
 - `machine='pc-q35-7.2'` + stateless OVMF (`OVMF_CODE_4M.fd`, no nvram)
 - `<hostdev managed='yes'>` slot `0x02` = host `0000:00:02.0` (Meteor Lake iGPU)
 - `<filesystem><driver type='virtiofs'/>` `immich-library` (15T library share)
+- `<memory>` 9 GiB, fixed (12 GiB until 2026-12-31). The GPU passthrough pins all of it on the NAS,
+  so ballooning frees nothing there. The watchdog does not check this element.
 - `<memoryBacking><source type='memfd'/><access mode='shared'/>` (virtiofs requires)
 - `<interface>` MAC `52:54:00:82:be:df` on `vnet-bridge0` (router-reserved `.231`)
 - `<on_crash>preserve</on_crash>` — **intentionally diverges** from the original NAS

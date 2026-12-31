@@ -18,6 +18,15 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2026-12-31 — immich-vm goes from 12 to 9 GiB, and Loki rules watch the NAS's memory
+
+The owner wants room on the NAS for a second VM of 8 GiB. The highest reading of immich-vm's use in 90 days was 5.3 GiB; five of those days have no data. The NAS cannot take unused memory back from the running VM: GPU passthrough pins all of it, and QEMU then ignores the balloon.
+
+| Limit | Detail |
+|---|---|
+| no swap in the guest | the pod limits (server 5 GiB, machine learning 7 GiB) add up to 3 GiB more than the VM. Before, they equalled it. If machine learning holds all three model families (about 5.6 GiB, measured 2026-09-07) while the server is at its peak (2.9 GiB), the guest runs out |
+| alerts | `NodeHighMemory` for the guest over 85%; new Loki rules `NASMemoryLow` and `NASMemoryReadingMissing` for the NAS |
+
 ### 2026-12-29 — Executor serves five MCP servers, with hourly account alerts
 
 Claude Code, Codex and Percy now reach Exa, Context7, Voiceflow, agentic-coding-school and superlogical through Executor (design `3ee2fd45`, #1936; spike results and owner decisions `bb596802`, #1945). Context7 replaced docfork. The Mac's direct registrations of these servers are gone. On 2026-12-30 the owner turned off the last two plugin routes on the Mac (dotfiles `474d3497`). Claude Code blocks the Exa plugin's MCP server and keeps its skills. Codex turns off its Context7 plugin. The Mac now reaches all five servers only through Executor.
