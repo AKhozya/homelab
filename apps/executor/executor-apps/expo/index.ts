@@ -11,7 +11,9 @@ const headers = (account: { fields: { access_token: string } }) => ({
 export const service = defineProvider({
   name: "Expo",
   hosts: ["mcp.expo.dev"],
-  auth: { oauth: oauth2({ discover: url }) },
+  // A secret client makes Executor register by RFC 7591: the service cannot fetch a client
+  // metadata document from this LAN-only host ("invalid_client: The client is not registered").
+  auth: { oauth: oauth2({ discover: url, tokenEndpointAuthMethod: "client_secret_basic" }) },
   health: (check) => mcpHealth(check, { url, headers: headers(check.account) }),
 });
 
