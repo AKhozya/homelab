@@ -30,22 +30,22 @@ read 2026-12-31).
 | Claude Code on the Mac stops loading the claude.ai connectors that duplicate a moved server | owner, 2026-12-31: "I'd have universal ones so any ai can use those (claude, codex, in future gemini, etc)" |
 | Those connectors stay in the owner's claude.ai account, for claude.ai on the web and the phone | author's call |
 | The builder switches Executor back on for the Optivide project in Claude Code. The cause of the switch-off is unknown. If it turns off again, the builder looks for the cause | owner, 2026-12-31: "not sure - seems like a bug" |
-| RevenueCat, Expo and koji reach every project on the Mac, not only Optivide | owner, 2026-12-31: "universal ones" |
-| koji moves too, though it is switched off in Optivide today. Optivide's `disabledMcpServers` list also held Executor, which the owner thinks is a mistake. The owner may drop koji | author's call |
+| RevenueCat and Expo reach every project on the Mac, not only Optivide | owner, 2026-12-31: "universal ones" |
+| koji stays out. On the owner's request, the author removed its Optivide registration and its allow rule `mcp__koji__koji_publish_study` on 2026-12-31 | owner, 2026-12-31: "turn off", "delete koji", "remove it from plan" |
 | One Executor app for all Google services, with one sign-in | author's call: one Google client and one consent cover every Google MCP server |
 | Each future worker host gets its own connection, so the owner can revoke one host alone | author's call |
 | Phase 2's D3c covers the new servers: Claude Code and Codex lose them while Executor is down, and the alerts report it. The Mac stays on the home network. claude.ai on the web and the phone keeps its own connectors | author's reading of D3c and of the owner's "Mac is always at home"; for the owner to confirm |
 | The builder records Codex's approval behaviour on each new app (spike N6). The owner accepts it before the app joins `mac`. Claude Code and Codex share `mac`, so an app joins both or neither | phase 2 rule |
-| The account alerts get one probe per new app. With one Google app and one Slack workspace that makes ten probes, and `activeDeadlineSeconds` goes from 600 to 850 (section "Alerts") | author's proposal, an amendment to the approved alert design; for the owner to approve |
+| The account alerts get one probe per new app. With one Google app and one Slack workspace that makes nine probes, and `activeDeadlineSeconds` goes from 600 to 850 (section "Alerts") | author's proposal, an amendment to the approved alert design; for the owner to approve |
 | For each new app and each of the audiences `bots` and `monitors`, the owner accepts the README's 1 MiB rule before that audience joins (section "Audiences") | phase 2 rule |
-| Which Slack workspace the Slack app serves, and whether it is the one Percy answers in. An app-level account covers one workspace, so a second workspace needs a second app | pending, owner. Phase 3 covers one workspace: a second Slack app needs another timing review of the alerts |
+| The Slack app serves one workspace: the one Percy answers in. Percy's Slack tools would therefore read and post as the owner in the workspace where Percy's users are, so the owner approves each one with its scope (section "Percy's lists"). A second workspace would need a second app and another timing review of the alerts | owner, 2026-12-31: "only current one where bot is" |
 
 ## Goals, non-goals, anti-goals
 
 | Kind | Item |
 | --- | --- |
 | Goal | Each server in "Servers" runs as an Executor app on the `mac` connection with all tools. Claude Code and Codex on the Mac call it through Executor |
-| Goal | The Mac's direct routes to those servers are gone: Optivide's `revenuecat` and `koji` registrations, the Expo plugin's MCP server, and the claude.ai connectors Slack, Gmail, Google Calendar and Google Drive in Claude Code |
+| Goal | The Mac's direct routes to those servers are gone: Optivide's `revenuecat` registration, the Expo plugin's MCP server, and the claude.ai connectors Slack, Gmail, Google Calendar and Google Drive in Claude Code |
 | Goal | Executor works in the Optivide project again |
 | Goal | Each new app has an hourly probe in the account alerts |
 | Goal | Percy's connection lists exactly the tools the owner approved |
@@ -76,7 +76,6 @@ OAuth metadata.
 | --- | --- | --- | --- |
 | RevenueCat, `https://mcp.revenuecat.ai/mcp` | Claude Code, Optivide project | OAuth. The server's metadata lists a registration endpoint, so Executor can try to register itself. Spike N1 checks that the server accepts Executor's callback: Voiceflow refused it in phase 2 | sign in once |
 | Expo, `https://mcp.expo.dev/mcp` | the Claude Code Expo plugin | OAuth with a registration endpoint | sign in once |
-| koji, `https://www.koji.so/api/mcp/mcp` | Claude Code, Optivide project, switched off there | OAuth with a registration endpoint | sign in once |
 | Slack, `https://mcp.slack.com/mcp` | claude.ai connector in Claude Code | OAuth. Slack's metadata lists no registration endpoint. Slack serves its MCP server only to an internal or published Slack app with the MCP feature on, the callback as a redirect URL, and the user scopes for the tools (Slack docs, "Connect the Slack MCP server to agent harnesses"). Executor's docs name Slack among the services that need the user's own client | create the app, enter its client ID and secret on Executor's connect page, sign in |
 | Google: Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks (hosts `*mcp.googleapis.com`) | claude.ai connectors for Gmail, Calendar and Drive in Claude Code | OAuth with the owner's own client: Executor's docs name Google among the services that need one. Google's "personal mode" creates a client that works only for the owner's account and needs no app verification (Google docs, "Configure the Google Workspace MCP servers", 2026-12-18) | create the client with Executor's callback, enter its ID and secret, sign in |
 
@@ -126,12 +125,12 @@ nothing recalls what Percy already showed.
 ## Alerts
 
 The Job runs its probes one after another. Its worst case is 120 s plus 70 s per app (README,
-"Account alerts"). Ten probes give 820 s, so `activeDeadlineSeconds` goes to 850. The CronJob may
+"Account alerts"). Nine probes give 750 s. `activeDeadlineSeconds` goes to 850, which also leaves room for a tenth (820 s). The CronJob may
 start up to 900 s late (`startingDeadlineSeconds`), so a healthy monitor can wait 3600 + 900 +
 850 = 5350 s between pushes. That fits inside the 5400 s heartbeat with 50 s to spare. The
 README's detection bound becomes 89 min 10 s before the 5-minute alert delay.
 
-If N2 fails and Google splits into seven apps, sixteen probes take 1240 s, and serial probes no
+If N2 fails and Google splits into seven apps, fourteen probes take 1100 s, and serial probes no
 longer fit. The builder then stops before any split Google app joins an audience, and brings the
 owner an alert change that probes every Google app, for example probes that run at the same time.
 Every Google grant needs a probe, because N3 reads its result from the probes.
@@ -152,13 +151,12 @@ Each probe calls one read tool that changes nothing.
 | --- | --- | --- |
 | dotfiles `dot_claude/private_settings.json.tmpl`, the darwin `deniedMcpServers` | blocks the Exa plugin's server | also blocks `https://mcp.expo.dev/*`, then the claude.ai connectors, in the order of "Connector stages". The Expo plugin keeps its skills; none names an Expo MCP tool (checked 2026-12-31). The claude-telegram pod cannot reach Executor, so the denies stay inside the darwin block |
 | dotfiles `tests/bash-migration/test-settings.sh` | expects a darwin deny list with only the Exa entry | expects the new list |
-| `~/.claude.json`, Optivide project | `revenuecat` and `koji` registrations; `executor` in `disabledMcpServers` | no `revenuecat` or `koji`; Executor on |
-| Optivide's allow rule `mcp__koji__koji_publish_study` | lets that tool run unchecked | matches nothing. Auto mode checks the Executor tool unless the owner asks to allow it |
+| `~/.claude.json`, Optivide project | `revenuecat` registration; `executor` in `disabledMcpServers` | no `revenuecat`; Executor on |
 | `apps/executor/README.md`: "Apps and audiences", "Connections", "Rebuild" | five apps | the new apps, their audiences, Percy's lists, and the rebuild steps for the Slack and Google clients from 1Password |
 | `apps/executor/README.md`, "Grant a bot", step 3: the `--allow`, `--call` and `--input` lists, and Percy's tool table | five apps | each new app's approved list, one safe call and its input. Without them the exact-list check fails on a correctly extended `percy` |
 | `apps/executor/scripts/account-health-probes.json` and the test that pins it (`scripts/account-health.test.mjs`) | five probes | one probe per new app, in the same PR as the test change |
 | `apps/executor/monitor-push-secret.yaml` and the Uptime Kuma push monitors | five | one push token and one `executor: <app>` monitor per new app ("Add an app to the monitored set") |
-| `apps/executor/account-health-cronjob.yaml`: `activeDeadlineSeconds` and its comment; the README's "six apps fit" and the 85-minute bound | 600 s, six apps, 85 min | 850 s, ten apps, 89 min 10 s |
+| `apps/executor/account-health-cronjob.yaml`: `activeDeadlineSeconds` and its comment; the README's "six apps fit" and the 85-minute bound | 600 s, six apps, 85 min | 850 s, nine apps (room for ten), 89 min 10 s |
 | Percy's tool lists, `executor-apps/<app>/percy-tools.txt` | five apps | one per new app |
 | `docs/HOMELAB_ANALYSIS.md`, `docs/HOMELAB_HISTORY.md`, `docs/subsystems/apps.md` | five servers | the new servers |
 | claude.ai on the web and the phone | has the connectors | unchanged |
@@ -166,7 +164,7 @@ Each probe calls one read tool that changes nothing.
 ## Order
 
 1. Rerun phase 2's spikes S1, S2, S3 and S5 on a throwaway at the image tag in `apps/executor/deployment.yaml` (beta.123 on 2026-12-31; phase 2 ran on beta.114). Phase 2 requires the rerun, and requires it again if the image or the pinned `apps` package changes before the next step.
-2. RevenueCat, Expo and koji, one PR.
+2. RevenueCat and Expo, one PR.
 3. Google, after the owner creates the client. One PR.
 4. Slack, after the owner creates the app. One PR.
 5. Percy: per app, the builder proposes the list, the owner approves, `bots` joins.
@@ -191,7 +189,7 @@ If a check fails after the app joined `mac`, remove it from `mac` and keep the d
 
 **Before a direct route goes**, compare its tool list with the Executor app's list. If the
 direct route is active, also make one harmless call through both routes from each client that has
-it. If the owner has switched the route off (koji in Optivide), compare the lists only: the
+it. If the owner has switched the route off, compare the lists only: the
 builder does not switch it on to test it. If a tool is missing or differs (another description or input schema), keep the direct route until the
 owner accepts the difference.
 
@@ -203,7 +201,7 @@ comparison.
 | # | Question | Passes only if | Status |
 | --- | --- | --- | --- |
 | S1, S2, S3, S5 | Do phase 2's results hold on the deployed image? | each passes as phase 2 defines it, on a throwaway | ⚠️ not run |
-| N1 | Do RevenueCat, Expo and koji accept Executor's live callback at client registration? And does adding `owners` leave `mac` unchanged until the builder adds the app? | the owner's sign-in completes, a read call through the check connection returns data, and `mac`'s app list is unchanged | ⚠️ not run. All three list a registration endpoint (✅ 2026-12-31) |
+| N1 | Do RevenueCat and Expo accept Executor's live callback at client registration? And does adding `owners` leave `mac` unchanged until the builder adds the app? | the owner's sign-in completes, a read call through the check connection returns data, and `mac`'s app list is unchanged | ⚠️ not run. All three list a registration endpoint (✅ 2026-12-31) |
 | N2 | Can one Executor app join the tools of several Google MCP servers under one `oauth2` account with the owner's client? | one read call to each of the seven Google services returns data through the check connection. If any fails, the builder fixes the shared app or takes the split fallback before any audience but `owners` joins | ⚠️ not run |
 | N3 | Does a Google personal-mode grant keep refreshing past 7 days? Google's testing mode stops refresh tokens after 7 days, and the docs do not say whether personal mode does | see "N3" below | ⚠️ not run |
 | N4 | Does Executor's `oauth2` work with Slack's user-token endpoints (`/oauth/v2_user/authorize`, `oauth.v2.user.access`) and its user scopes? | a Slack read call returns data through the check connection | ⚠️ not run |
