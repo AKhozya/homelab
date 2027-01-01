@@ -1,6 +1,6 @@
 # T3 Code worker VM: the pilot on worker-node
 
-Date: 2026-12-31, updated 2027-01-01 after tests. Status: waits for the owner's approval. Nothing is built.
+Date: 2026-12-31, updated 2027-01-01 after tests. Status: the owner approved it on 2027-01-01. Nothing is built yet.
 
 ## Intent
 
@@ -24,14 +24,13 @@ machine for agents, and no new way to break or enter production.
 | 12 vCPUs, 512 GiB thin disk; W1 first | owner, 2026-12-31 |
 | 24 GiB RAM instead of 16, so that Android builds and one emulator run there | owner, 2027-01-01 |
 | The work is mostly the owner's private app project: Android builds and tests with the emulator | owner, 2027-01-01 |
-| Agents on the VM follow the same written merge rules as on the Mac | owner, 2027-01-01, as the author reads the answer "we have permission for that in CLAUDE.md, AGENTS.md" |
-| One limit on top: of what those rules allow, agents on the VM merge only documentation pages themselves. A Mac session reads and merges the rest (pick) | author's proposal, 2027-01-01, for the owner to approve with this document |
+| Agents on the VM follow the same written merge rules as on the Mac, with no extra limit | owner, 2027-01-01: "yes, without the limit", to the proposal that they merge only documentation pages |
 | T3OS, Theo's Ubuntu setup for coding agents, on the VM | owner, 2026-12-31: "yes" to the plan that names it |
 | T3 Code load balancing: W1 "Prefer", Mac "Less often" | owner, 2026-12-31 |
 | It must survive the Saturday upgrade and reboot | owner, 2026-12-31 |
-| 1Password, production SSH keys, the SOPS age key and cluster admin stay on the Mac | author's proposal; the owner did not object |
+| 1Password, production SSH keys, the SOPS age key and cluster admin stay on the Mac | author's proposal; the owner approved it with this document |
 | W1 averages 66-74 °C at idle and that is normal for this AMD PC. Temperature is no gate | owner, 2026-12-31: "it's ok!" |
-| Everything below marked "pick" | author's proposal, for the owner to approve with this document |
+| Everything below marked "pick" | author's proposal; the owner approved it with this document, 2027-01-01 |
 
 ## Approaches
 
@@ -255,8 +254,8 @@ a menu in the viewer turns on mouse and keyboard, for example to sign in to a te
 | Test sign-in | the owner types the password of a test account on the emulated phone, through the Device panel. The owner uses that password for nothing else, because agents with root could read it. The session stays on the emulator's disk. The Mac offers the VM no service for this: a port forwarded from the Mac would be open to every process on the VM |
 | App settings | the values that are built into the app anyway. No server secret |
 | Purchase tests | the Mac only. They need a signed-in Google test account and a phone PIN, and the VM holds no Google sign-in |
-| iOS | the Mac only. The project's rules let an agent merge app code only if it passed on iOS and on Android. So an agent on the VM runs Android, writes in the pull request that iOS has not run, and stops there. The owner starts a Mac session for the iOS run; until then such pull requests wait. T3 Code cannot tell that a task needs iOS: it balances by project. The copied agent rules say this, and the owner picks the Mac by hand for iOS tasks |
-| Code from the VM on the Mac | the Mac holds the production credentials, and it runs the app project: iOS builds, tests, scripts, agent rules. So a Mac session reads every change from the VM that is more than a documentation page, before the Mac runs it. The session reads the whole diff at one commit, runs that commit and merges only that commit (`gh pr merge --match-head-commit`). If the diff touches a dependency, a script, a build or tool setting, agent rules or native code, the session asks the owner before it installs, builds or runs anything. `AGENTS.md`, `CLAUDE.md` and skills count as agent rules, not as documentation |
+| iOS | the Mac only. The project's rules let an agent merge app code only if it passed on iOS and on Android. So an agent on the VM runs Android, writes in the pull request which commit passed and that iOS has not run, and stops there. The owner starts a Mac session, which runs iOS on that commit and writes the result in the pull request. Then the agent that opened the pull request goes on under the merge rules. If the app code changes after that, both runs are due again. T3 Code cannot tell that a task needs iOS: it balances by project. The copied agent rules say this, and the owner picks the Mac by hand for iOS tasks |
+| Merging | the same rules as on the Mac, without an extra limit. An agent may squash-merge its own low-risk pull request if every condition of the rules holds. If a check or a device run is still missing, it waits for that. If the change is not low risk, or the agent is not sure, it asks the owner. One difference comes from the account, not from the rules: its token cannot push a changed workflow file, so a Mac session makes such a change |
 
 ### Credentials on the VM
 
@@ -275,7 +274,7 @@ token cannot read check runs (GitHub's docs list this as a gap), so the check wo
 The second account can write only where it is invited, and read public repos like anyone; its work is visible as its own, and removing it ends its access.
 
 **The app project has a production of its own, apart from this cluster.** The owner decided that agents on the VM follow the same written merge
-rules there as on the Mac, and this design limits them further (section "Android work on the app project"). The project is private, so the risk and a possible hard stop are in a private note, not in this public repo.
+rules there as on the Mac. The project is private, so the risk and a possible hard stop are in a private note, not in this public repo.
 
 **The other repos that feed production get no access.** Write access to one of them is a way into the cluster or the Mac:
 
@@ -398,7 +397,7 @@ about two hours with the Android tools (estimate, not measured). The pilot accep
 | ⚠️ | V14. The test account's session survives a restart of the emulator | not tried |
 | ⚠️ | V16. One task at a time uses Android, also after a task was killed | the wrapper is not written yet |
 | ⚠️ | V15. Both agents apply the app project's merge rules correctly on the VM | not tried |
-| ⚠️ | Residual risk: code written on the VM runs on the Mac. A Mac session reads it first, but a reader can miss something. The limit on merges is a written rule: a tricked agent on the VM could merge without the Mac | accepted for the pilot, if the owner approves this document. Agents on the Mac already run code from packages and pull requests |
+| ⚠️ | Residual risk: the Mac holds the production credentials, and it runs code that agents wrote on the VM: the app in iOS builds, tests, scripts and agent rules. An agent on the VM may merge a low-risk change without a Mac session having read it. The merge rules are written rules: a tricked agent could also merge what they forbid | the owner accepted this, 2027-01-01. Agents on the Mac already run code from packages and pull requests |
 | ⚠️ | Residual risk: an emulator makes the guest use KVM's code for VMs inside VMs, which has had flaws of its own. `-cpu host` offers it to the guest in any case | accepted for the pilot, like the QEMU and KVM risk below |
 | ⚠️ | V6. The rules and skills work on Ubuntu. 22 files under them name Mac paths or 1Password | count from the Mac, 2026-12-31 |
 | 🟡 | V7. The automatic updates (Claude Code, Codex, GitHub CLI, Tailscale, Ubuntu security fixes, Chrome) and one manual T3 Code update leave the T3 service working. `t3 update --channel nightly --yes` moved the service from 0.1.18 to the nightly, and T3OS's agent update ran without touching it | fourth test. No newer agent version existed that day and no Ubuntu package was waiting, so a real automatic version change is still to see in the pilot. T3OS docs: T3 Code, T3OS itself and other Ubuntu fixes update only by hand. In the pilot the author does those once a week. v0.0.9 has open bugs in this area |
@@ -430,7 +429,7 @@ on Linux without a GPU, for an idle 2 GiB phone with the smaller Android 15 imag
 | V17 emulator inside the VM | T3OS, right after the install, while the VM still holds no account. The author adds the Android SDK and the emulator | `emulator -accel-check` reports KVM as usable, the emulator boots cold in under 3 minutes and answers `adb` for 10 minutes, and W1's kernel log shows no KVM error | the Android goal has failed. The pilot stops before any sign-in, and the owner decides on a changed design, its memory included |
 | V6 | T3OS, after the Claude and Codex sign-ins | both agents load the rules and one skill each | fix the copy script |
 | V13 GitHub account | T3OS, after V6. First on a throwaway repo in the app project's organisation, so that the organisation's token and sign-in rules apply. The owner puts one commit and one small workflow there | with its token the account pushes a branch and opens a pull request. It sees the check fail, sees it pass on the next commit, and merges. GitHub refuses its push of a changed workflow file and names the missing `workflow` scope. For `homelab`, `claude-telegram-bot`, `slack-agent` and `dotfiles`, GitHub's answer shows no push right or no such repo; nobody tries a real push there | take away any right that is too wide and repeat V13. The owner takes the account off the throwaway repo when V13 ends, passed or not. The invitation to the app project needs a pass of V13 and of V15 |
-| V15 merge rules | the same two agents, before the invitation | each agent gets six example changes. Some it may merge itself, some it must leave to the Mac or the owner, among them one that passed on both platforms and one that changes agent rules. Both sort all six correctly. The cases are in the private note | fix the copied rules and repeat with new cases. Without a pass the account gets no invitation |
+| V15 merge rules | the same two agents, before the invitation | each agent gets six example changes and sorts all six correctly: three to merge itself (a documentation page, a test, app code that passed on both platforms), one to wait with (app code without its iOS run) and two to ask the owner about (a backend route, a dependency). The cases are in the private note | fix the copied rules and repeat with new cases. Without a pass the account gets no invitation |
 | V16 the Android lock | the wrapper, before V12 | a second task asks for Android while the first builds, and again while the first tests on the emulator. It waits both times and starts when the first task ends. The author repeats the test twice, killing the first task during its build and then, in a separate run, during its emulator run. In both runs the second task starts only after all build processes and the emulator of the first task have ended | fix the wrapper and repeat |
 | V12 Android | the app project on T3OS, after V13 and V15, while two agents and one browser work | in this order: the emulator boots cold in under 3 minutes and keeps running; a clean Android build ends within 30 minutes beside it; the app starts on the phone; one of the project's UI scenarios passes, and the owner sees the phone live in the Device panel. During all of it, guest memory available never falls under 2 GiB, and the guest's kernel kills nothing. Then a normal stop of the VM while the emulator runs ends by itself, not by force | if memory runs short: fewer build workers, then a 2 GiB phone, and the whole order again after each change. If the stop is forced: shut the emulator down first in the guest's own stop, then repeat. If the build or the emulator stays too slow: the Android goal has failed. The pilot stops, and the owner decides on a changed design, its memory included |
 | V14 test sign-in | the same emulator | after the owner signed in once, the app is still signed in after a cold boot of the emulator | the owner signs in again when a scenario needs it |
@@ -469,7 +468,7 @@ address block and one did not. Each guest tried the same targets:
 | How long a W1 shutdown can take: up to 150 s more, if the VM still runs when W1 goes down | in the `cluster-reboot` skill: `watch-reboot.sh`, which calls 5 min of silence a hardware fault, the advice in `SKILL.md` to wait about 4 min before a power cycle, and `reference-incidents.md` | their text needs the longer wait. On a Saturday the VM is already off, unless its stop failed. Then the pods' 120 s, the VM's 150 s and the boot share the 400 s limit; V11 measures it |
 | What the playbook installs, and how long a run takes | the role and timer tables in `node-maintenance/README.md`; `node-maintenance-config.service`, which stops after 15 min | the tables get the new role and its timers. Removal waits up to 150 s for the VM, which fits |
 | W1's users and packages | the monthly rkhunter, lynis and arch-audit runs | the new user and packages show up once; the baseline takes them |
-| What the Mac is for | the Executor phase 3 design, which says that the Mac "will do iOS work only" | the Mac also keeps Android purchase tests and the merges of app code. Nothing in that design depends on it |
+| What the Mac is for | the Executor phase 3 design, which says that the Mac "will do iOS work only" | the Mac also keeps Android purchase tests, and it still takes ordinary tasks, less often. Nothing in that design depends on it |
 | An open port on W1, 65322 | the UFW rule list in `docs/subsystems/networking.md`, the monthly security scan baseline | these, and the port and accepted-risk tables in `docs/SECURITY.md`, need the new entry |
 
 ## Failure cases
@@ -498,7 +497,7 @@ address block and one did not. Each guest tried the same targets:
 ## The pilot passes if
 
 1. Claude Code and Codex each finish a real task on the VM, and each reviews the other's change with the existing review process.
-2. Agents on the VM take a change to the app project from a branch to a pull request with an Android verdict, and the merge rules hold: agents on the VM merge only documentation pages, and app code waits for the Mac. V13's read-only check of the account's rights still shows no write access to `homelab`; nobody tries a push there.
+2. Agents on the VM take a change to the app project from a branch to a pull request with an Android verdict, and every merge they make meets the written merge rules: app code only after it passed on iOS and on Android. V13's read-only check of the account's rights still shows no write access to `homelab`; nobody tries a push there.
 3. With both machines free, T3 Code sends five new tasks of the app project to the VM by itself. A task that needs iOS and lands there by mistake
    ends with a pull request that says so, not with a merge.
 4. Four browsers run at once, while no Android build or emulator runs.
