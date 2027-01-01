@@ -139,8 +139,14 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
 
 ## Deploy an app from Git
 
-1. In the dashboard, at `/account/tokens`, create a personal access token with the organization scope. "Full account" is not needed. If you cannot use a browser, use the token call in [`drill/README.md`](drill/README.md), "Recreate the state by API", with `https://executor.h0melab.work` in place of `localhost:14400`. These calls have run only against the drill.
-2. Read the organization ID with `GET /api/auth/organization/list` and the owner's session cookie: it is `[0].id`, as in the drill's "Recreate the state by API" table. Do not use `GET /api/context`: on beta.124 it answers `OrganizationForbidden` to an organization token.
+1. Get the organization ID and a token. Do not read the ID from `GET /api/context`: on beta.124 it answers `OrganizationForbidden` to an organization token.
+
+   | Route | Steps |
+   | --- | --- |
+   | With a browser | In the dashboard, at `/account/tokens`, create a personal access token with the organization scope ("Full account" is not needed). For the ID, open `https://executor.h0melab.work/api/auth/organization/list` in the same signed-in browser: it is `[0].id` |
+   | Without a browser | Follow [`drill/README.md`](drill/README.md), "Recreate the state by API", in its order, with `https://executor.h0melab.work` in place of `localhost:14400`: sign in for a session cookie, read the ID from `GET /api/auth/organization/list` (`[0].id`), then create the token with that ID. These calls have run only against the drill (beta.84), not against production on beta.124 |
+
+2. Check the token: `GET /api/organizations/<org>/apps` with it answers 200. The organization list itself answers 401 to a token (beta.124, 2027-01-01), so it needs the session cookie.
 3. Deploy. Run it from the repo root, with the token in `EXECUTOR_TOKEN`:
 
    ```sh
@@ -155,9 +161,9 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `POST /api/organizations/<org>/apps/<app>/accounts/app/exa/connections` | `{}`. The reply's `id` is the account request |
    | `POST /api/organizations/<org>/connections/<request id>/submit` | `{"method":"apiKey","fields":{"apiKey":"<Exa key>"}}` |
 
-   For Context7 and RevenueCat, put the app's provider name in place of `exa` in the first path: `accounts/app/context7/connections` or `accounts/app/revenuecat/connections`. The owner enters the RevenueCat key with a script that reads it from 1Password (item `RevenueCat Executor key`, field `credential`) and sends both calls, so the key never reaches an agent.
+   For Context7 and RevenueCat, put the app's provider name in place of `exa` in the first path: `accounts/app/context7/connections` or `accounts/app/revenuecat/connections`. The owner runs a script that reads the RevenueCat key from 1Password (item `RevenueCat Executor key`, field `credential`) and sends both calls. No agent sees the key.
 
-   For an OAuth app (`agentic-coding-school`, `superlogical`, `expo`), no key goes in. The owner opens the app in the production dashboard and signs in its account, named `service` in the app's `index.ts`, through the upstream sign-in page.
+   For an OAuth app (`agentic-coding-school`, `superlogical`, `expo`), skip the calls. The owner opens the app in the production dashboard and signs in its account, named `service` in the app's `index.ts`, through the upstream sign-in page.
 
    The `expo` app sets `tokenEndpointAuthMethod: "client_secret_basic"`. That makes Executor register a client with a secret (RFC 7591 dynamic registration). Without it, Executor names its client by a metadata document URL, which Expo must fetch. Expo cannot reach this LAN-only host, so it answers `invalid_client`, "The client is not registered".
 
@@ -197,7 +203,7 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
 
    If a `--call` tool is not in `--allow`, has no `--input` or is named twice, or if `--call` is given twice, the script exits 2 before it signs in.
 
-   The script expects the `--deny` call to fail with `GrantForbidden`. For a tool of an app that is not in the connection, Executor answers `UnknownTool` instead, and the script prints `FAIL: deny call failed with UnknownTool, not GrantForbidden`. On a connection with all tools of each app, such as `mac` or a check connection, every possible `--deny` tool is of that kind (beta.124, 2027-01-01). There, read the result as a pass if that is the only reason after `FAIL:`.
+   The script expects the `--deny` call to fail with `GrantForbidden`. For a tool of an app that is not in the connection, Executor answers `UnknownTool` instead, and the script prints `FAIL: deny call failed with UnknownTool, not GrantForbidden`. On a connection with all tools of each app, such as `mac` or a check connection, every possible `--deny` tool is of that kind (beta.124, 2027-01-01). If the connection holds all tools, pick as `--deny` a real, safe tool of an app outside the connection, and confirm its name from another connection's tool list first. A misspelled name also gives `UnknownTool`. Then, if `UnknownTool` is the only reason after `FAIL:`, read the result as a pass. The exact-list and revocation checks still must pass.
 
    **Percy's tool list.** Each task that adds an app to `percy` adds its rows here and to the check above.
 
@@ -263,7 +269,7 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | `<app>: down` | the upstream answered the probe with an error. That is often a refused key or sign-in, but an upstream outage or a probe input it no longer accepts gives the same result | from Claude Code, call the app's probe tool (`scripts/account-health-probes.json`) through Executor and read the error. If it refuses the key, enter a new one in the app's account (Apps → `<app>` → Accounts); "Where things live" says where each key comes from. If it refuses the sign-in (agentic-coding-school, superlogical, expo), the owner signs the app's account in again there |
 | `<app>: no push (<code>)` | Executor refused the call, or the call timed out or gave an unreadable reply. `GrantForbidden` means the `monitor` connection cannot reach the app | for `GrantForbidden`, check steps 1-2 of "Add an app to the monitored set" for that app. Otherwise check the `executor` pod and the app's upstream |
 
-**Accepted gap.** Neither agentic-coding-school nor superlogical offers a way to make its sign-in fail on purpose, so their `down` path is untested (owner, 2026-12-27). The `down` path of `revenuecat` and `expo` is untested until the owner revokes each at the provider in a failure drill, or waives the drill.
+**Accepted gap.** Neither agentic-coding-school nor superlogical offers a way to make its sign-in fail on purpose, so their `down` path is untested (owner, 2026-12-27). The `down` path of `revenuecat` and `expo` is untested: the owner has not yet run either failure drill (revoke at the provider, see the alert, reconnect). A waiver would accept that gap; it would not test the path.
 
 **Add an app to the monitored set.**
 
@@ -460,7 +466,19 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
    The drill on 2026-12-13 created `mac` and `percy` this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the seven-app `mac` body or the five-app `percy` body. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
-10. Sign each client in again (Add a Mac client). On the sign-in screen, set **Tools** to "All tools" for Claude Code and leave "Legacy" for Codex. The grant keeps that choice. Claude Code's allow list names `<app>_<tool>` tools, which a Legacy grant does not list. From each Mac client, run one Exa search and one call each of `vf_workspace_list`, `list_classes` (agentic-coding-school), `list_changelog` (superlogical), `query-docs` (context7), `list-projects` (revenuecat) and `simulator_list` (expo, with the input in `scripts/account-health-probes.json`). Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
+10. Sign each client in again (Add a Mac client). On the sign-in screen, set **Tools** to "All tools" for Claude Code and leave "Legacy" for Codex. The grant keeps that choice. Claude Code's allow list names `<app>_<tool>` tools, which a Legacy grant does not list. From each Mac client, run one call per app:
+
+    | App | Tool | Input |
+    | --- | --- | --- |
+    | `exa` | `web_search_exa` | any search |
+    | `voiceflow` | `vf_workspace_list` | `{}` |
+    | `agentic-coding-school` | `list_classes` | `{}` |
+    | `superlogical` | `list_changelog` | `{}` |
+    | `context7` | `query-docs` | any library |
+    | `revenuecat` | `list-projects` | `{}` |
+    | `expo` | `simulator_list` | as in `scripts/account-health-probes.json` |
+
+    Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
 11. Account alerts:
     1. If `monitor` got a new connection UUID, put it in the `connection` key of `monitor-push-secret.yaml`.
     2. If Uptime Kuma lost its push monitors, remake them ("Account alerts") and put the new tokens in `monitor-push-secret.yaml`.
