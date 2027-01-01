@@ -1545,9 +1545,9 @@ spec:
 
     - alert: TraefikHighLatency
       # The code filter drops WebSocket connections (code="0"); they are long-lived by design.
-      # Executor is left out (owner, 2027-01-01): its tool calls wait on outside APIs, so at its
-      # 10-100 requests per 5 minutes a few 1-5 s calls set p99. All 5 firings in December were that.
-      # Its account-health probes (60 s call timeout) alert through Uptime Kuma if it stalls.
+      # No Executor (owner, 2027-01-01). Its tool calls wait on outside APIs. Its 5 firings in the 30
+      # days to 2027-01-01 each had 1-5 requests over 1.2 s among 10-62 in the window.
+      # If it stalls, its account-health probes (60 s call timeout) alert through Uptime Kuma.
       expr: |
         histogram_quantile(0.99, sum(rate(traefik_service_request_duration_seconds_bucket{
           code=~"[1-5]..", exported_service!~"executor-executor-[0-9]+@kubernetes"
