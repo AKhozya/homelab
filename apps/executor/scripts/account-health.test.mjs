@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { endpoint, isLocal, pickGrant, probeResult } from "./lib.mjs";
+import { dueProbes, endpoint, isLocal, pickGrant, probeResult } from "./lib.mjs";
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
@@ -80,8 +80,8 @@ test("probeResult: an error code that is not an identifier is not logged", () =>
 test("the deployed probe list is exactly the approved probes", () => {
   const deployed = JSON.parse(readFileSync(new URL("./account-health-probes.json", import.meta.url), "utf8"));
   assert.deepEqual(deployed, [
-    { app: "exa", tool: "web_search_exa", input: { query: "executor health probe", objective: "connection check", numResults: 1 } },
-    { app: "context7", tool: "resolve-library-id", input: { query: "Kustomization dependsOn", libraryName: "flux" } },
+    { app: "exa", tool: "web_search_exa", input: { query: "executor health probe", objective: "connection check", numResults: 1 }, everyMinutes: 60 },
+    { app: "context7", tool: "resolve-library-id", input: { query: "Kustomization dependsOn", libraryName: "flux" }, everyMinutes: 60 },
     { app: "voiceflow", tool: "vf_workspace_list", input: {} },
     { app: "agentic-coding-school", tool: "list_classes", input: {} },
     { app: "superlogical", tool: "list_changelog", input: {} },
@@ -93,15 +93,18 @@ test("the deployed probe list is exactly the approved probes", () => {
 
 // A whole run against one fake server that plays Executor, the Kubernetes API and Uptime Kuma.
 const probes = [
-  { app: "exa", tool: "web_search_exa", input: { query: "q", objective: "o" } },
+  { app: "exa", tool: "web_search_exa", input: { query: "q", objective: "o" }, everyMinutes: 60 },
   { app: "context7", tool: "resolve-library-id", input: { query: "q", libraryName: "flux" } },
 ];
 const b64 = (s) => Buffer.from(s).toString("base64");
 const secret = (name, d) => ({ apiVersion: "v1", kind: "Secret", metadata: { name, resourceVersion: "7", annotations: { a: "kept" }, managedFields: [{ manager: "kustomize-controller" }] }, data: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, b64(v)])) });
 
-async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, refreshError = "invalid_grant", putStatus = 200, replies = {}, pushStatus = 200 } = {}) {
+async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, holdFirstCall = false, seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, refreshError = "invalid_grant", putStatus = 200, replies = {}, pushStatus = 200 } = {}) {
   const log = [];
   let put;
+  // holdFirstCall: the first probe call waits up to 2 s for a second one, so a serial run fails.
+  let releaseFirst;
+  let calls = 0;
   const json = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -133,8 +136,12 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
     if (url.pathname === "/mcp") {
       const { params } = JSON.parse(body);
       const call = params.arguments.calls[0];
-      const probe = probes.find((p) => `tools.${p.app}.${p.tool}` === call.path);
+      const probe = list.find((p) => `tools.${p.app}.${p.tool}` === call.path);
       log.push(`call ${call.path}`);
+      if (holdFirstCall && ++calls === 1) {
+        const second = await new Promise((r) => ((releaseFirst = r), setTimeout(() => r(false), 2000)));
+        if (!second) return json(res, 500, {});
+      } else if (holdFirstCall && calls === 2) releaseFirst(true);
       if (req.headers.authorization !== "Bearer at" || url.searchParams.get("connection") !== "conn1") return json(res, 401, {});
       if (params.name !== "call" || params.arguments.calls.length !== 1 || !probe || JSON.stringify(call.input) !== JSON.stringify(probe.input)) return json(res, 400, {});
       return json(res, 200, fixture(replies[call.path] ?? "call-ok.json"));
@@ -148,13 +155,16 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const d = mkdtempSync(join(tmpdir(), "health-"));
-  writeFileSync(join(d, "probes.json"), JSON.stringify(probes));
+  writeFileSync(join(d, "probes.json"), JSON.stringify(list));
   writeFileSync(join(d, "connection"), "conn1\n");
-  writeFileSync(join(d, "exa"), "tok-exa");
-  writeFileSync(join(d, "context7"), "tok-c7");
+  for (const p of list) writeFileSync(join(d, p.app), { exa: "tok-exa", context7: "tok-c7" }[p.app] ?? `tok-${p.app}`);
   writeFileSync(join(d, "kube-token"), "kt");
   const origin = `http://127.0.0.1:${server.address().port}`;
   const env = { ...process.env, EXECUTOR_URL: origin.replace("127.0.0.1", "localhost"), KUMA_URL: origin, KUBE_API: origin, KUBE_TOKEN_FILE: join(d, "kube-token"), PUSH_DIR: d, PROBES_FILE: join(d, "probes.json") };
+  delete env.NOW;
+  delete env.JOB_NAME;
+  if (now !== null) env.NOW = now;
+  if (jobName) env.JOB_NAME = jobName;
   const child = spawn(process.execPath, [new URL("./account-health.mjs", import.meta.url).pathname], { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let err = "";
@@ -167,16 +177,13 @@ async function runJob({ seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = emp
 }
 
 test("job: seeds, saves the rotated grant before any call, then pushes up per app", async () => {
-  const r = await runJob();
+  const r = await runJob({ holdFirstCall: true });
   assert.equal(r.code, 0);
-  assert.deepEqual(r.log.filter((l) => !l.startsWith("GET")), [
-    "refresh c seed-rt",
-    "PUT executor-monitor-grant",
-    "call tools.exa.web_search_exa",
-    "push tok-exa up",
-    "call tools.context7.resolve-library-id",
-    "push tok-c7 up",
-  ]);
+  const rest = r.log.filter((l) => !l.startsWith("GET"));
+  assert.deepEqual(rest.slice(0, 2), ["refresh c seed-rt", "PUT executor-monitor-grant"]);
+  // The probes run in parallel: each app's push follows its own call.
+  assert.deepEqual([...rest.slice(2)].sort(), ["call tools.context7.resolve-library-id", "call tools.exa.web_search_exa", "push tok-c7 up", "push tok-exa up"]);
+  for (const [call, push] of [["call tools.exa.web_search_exa", "push tok-exa up"], ["call tools.context7.resolve-library-id", "push tok-c7 up"]]) assert.ok(rest.indexOf(call) < rest.indexOf(push));
   assert.equal(r.put.metadata.resourceVersion, "7");
   assert.deepEqual(r.put.metadata.annotations, { a: "kept" });
   assert.equal(r.put.metadata.managedFields, undefined);
@@ -228,6 +235,83 @@ test("job: a refused push fails the run", async () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /push failed \(HTTP 404\)/);
   assert.match(r.err, /^2 apps without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"$/m);
+});
+
+test("dueProbes: every-5 probes run on every start; an hourly probe only in the first 5 minutes of the hour", () => {
+  const ps = [{ app: "a" }, { app: "h", everyMinutes: 60 }, { app: "d", everyMinutes: 1440 }];
+  const at = (iso) => dueProbes(ps, new Date(iso)).map((p) => p.app);
+  assert.deepEqual(at("2027-01-01T00:02:30Z"), ["a", "h", "d"]);
+  assert.deepEqual(at("2027-01-01T13:04:59Z"), ["a", "h"]);
+  assert.deepEqual(at("2027-01-01T13:05:00Z"), ["a"]);
+  assert.deepEqual(at("2027-01-01T13:57:00Z"), ["a"]);
+  assert.deepEqual(at("2027-01-01T23:57:00Z"), ["a"]);
+  assert.deepEqual(dueProbes([{ app: "half", everyMinutes: 30 }], new Date("2027-01-01T13:32:00Z")).map((p) => p.app), ["half"]);
+  assert.deepEqual(dueProbes([{ app: "q", everyMinutes: 15 }], new Date("2027-01-01T13:07:00Z")), []);
+});
+
+test("dueProbes: blocks follow the UTC day, whatever the process time zone", () => {
+  const tz = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    assert.deepEqual(dueProbes([{ app: "d", everyMinutes: 1440 }], new Date("2027-01-01T00:02:00Z")).map((p) => p.app), ["d"]);
+  } finally {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
+});
+
+test("dueProbes: an everyMinutes that is not a multiple of 5 dividing 1440 stops the run", () => {
+  for (const m of [0, 3, 7, 35, 2880, 12.5, "60", null]) assert.throws(() => dueProbes([{ app: "x", everyMinutes: m }], new Date()), /everyMinutes/);
+});
+
+test("job: a start that is not in the hour's first 5 minutes skips the hourly probe and pushes the rest", async () => {
+  const r = await runJob({ now: "2027-01-01T17:07:10Z" });
+  assert.equal(r.code, 0);
+  assert.ok(!r.log.some((l) => l.includes("exa")));
+  assert.ok(r.log.includes("push tok-c7 up"));
+  assert.doesNotMatch(r.out, /exa/);
+});
+
+test("job: the Job name's scheduled minute picks the probes, not the clock", async () => {
+  const hourly = await runJob({ now: null, jobName: "executor-account-health-29980382" });
+  assert.ok(hourly.log.includes("push tok-exa up"));
+  assert.match(hourly.out, /slot: 2027-01-01T17:02:00\.000Z from the job name/);
+  const five = await runJob({ now: null, jobName: "executor-account-health-29980387" });
+  assert.ok(!five.log.some((l) => l.includes("exa")));
+  assert.ok(five.log.includes("push tok-c7 up"));
+  const march = await runJob({ now: null, jobName: "executor-account-health-30077762" });
+  assert.match(march.out, /slot: 2027-03-10T08:02:00\.000Z from the job name/);
+  assert.ok(march.log.includes("push tok-exa up"));
+});
+
+test("job: NOW wins over a CronJob Job name", async () => {
+  const r = await runJob({ now: "2027-03-10T08:12:00Z", jobName: "executor-account-health-30077762" });
+  assert.match(r.out, /slot: 2027-03-10T08:12:00\.000Z from the NOW/);
+  assert.ok(!r.log.some((l) => l.includes("exa")));
+});
+
+test("job: without NOW or a CronJob Job name, the clock picks the probes", async () => {
+  for (const jobName of ["manual-run", "manual-29980382", "executor-account-health-manual", "manual-executor-account-health-29980382", "executor-account-health-29980382-retry"]) {
+    const r = await runJob({ now: null, jobName });
+    assert.match(r.out, /slot: \S+ from the clock/);
+    const slot = new Date(/slot: (\S+)/.exec(r.out)[1]);
+    assert.ok(Math.abs(slot.getTime() - Date.now()) < 60_000);
+    assert.equal(r.log.some((l) => l.includes("exa")), slot.getUTCMinutes() < 5);
+  }
+});
+
+test("job: every due app of eight gets a push", async () => {
+  const eight = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"].map((app) => ({ app, tool: "t", input: {} }));
+  const r = await runJob({ list: eight });
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.log.filter((l) => l.startsWith("push")).sort(), eight.map((p) => `push tok-${p.app} up`));
+});
+
+test("job: an unreadable NOW stops the run before the refresh", async () => {
+  const r = await runJob({ now: "yesterday" });
+  assert.equal(r.code, 1);
+  assert.ok(!r.log.some((l) => l.startsWith("refresh")));
+  assert.match(r.err, /config: NOW is not a date/);
 });
 
 async function runSeed(out, url) {

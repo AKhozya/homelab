@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Hourly CronJob executor-account-health: refreshes the monitor bot's grant, saves the rotated
-// refresh token, then makes one read call per app and pushes up or down to that app's Uptime
-// Kuma push monitor. Design: docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md.
+// CronJob executor-account-health, every 5 minutes: refreshes the monitor bot's grant, saves the
+// rotated refresh token, then makes one read call per due app (dueProbes) and pushes up or down
+// to that app's Uptime Kuma push monitor. Design: docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md.
 // Exit codes: 0 every app pushed, 1 any app without a push or the grant step failed.
 // Never logs a token or a reply text: an upstream reply can echo a key.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { endpoint, pickGrant, probeResult } from "./lib.mjs";
+import { dueProbes, endpoint, pickGrant, probeResult } from "./lib.mjs";
 
 const env = (k, d) => process.env[k] ?? d;
 const base = env("EXECUTOR_URL", "http://executor.executor.svc.cluster.local:4400").replace(/\/$/, "");
@@ -16,6 +16,10 @@ const kubeTokenFile = env("KUBE_TOKEN_FILE", "/var/run/secrets/kubernetes.io/ser
 const namespace = env("NAMESPACE", "executor");
 const pushDir = env("PUSH_DIR", "/etc/executor-monitor-push");
 const probesFile = env("PROBES_FILE", "/app/account-health-probes.json");
+// The scheduled slot picks the due probes, not the pod's start: a slow pod start must not skip the
+// hourly ones. A CronJob names each Job <cronjob>-<scheduled time in minutes since the epoch>.
+const slot = /^executor-account-health-(\d{8,})$/.exec(process.env.JOB_NAME ?? "");
+const [now, nowFrom] = process.env.NOW ? [new Date(process.env.NOW), "NOW"] : slot ? [new Date(Number(slot[1]) * 60_000), "job name"] : [new Date(), "clock"];
 const SEED = "executor-monitor-seed";
 const SAVED = "executor-monitor-grant";
 const why = (e) => e.cause?.code ?? e.name ?? "error";
@@ -26,9 +30,12 @@ const stop = (msg) => {
   process.exit(1);
 };
 
-let probes, connection, pushTokens, kubeToken;
+let probes, due, connection, pushTokens, kubeToken;
 try {
   probes = JSON.parse(readFileSync(probesFile, "utf8"));
+  if (Number.isNaN(now.getTime())) throw new Error("NOW is not a date");
+  due = dueProbes(probes, now);
+  console.log(`slot: ${now.toISOString()} from the ${nowFrom}`);
   connection = readFileSync(join(pushDir, "connection"), "utf8").trim();
   pushTokens = Object.fromEntries(probes.map((p) => [p.app, readFileSync(join(pushDir, p.app), "utf8").trim()]));
   kubeToken = readFileSync(kubeTokenFile, "utf8").trim();
@@ -129,15 +136,20 @@ async function push(app, status, msg) {
   }
 }
 
+// In parallel, so one slow upstream cannot push the run past the next 5-minute start.
+const results = await Promise.all(
+  due.map(async (p) => {
+    const res = await probe(p);
+    return { p, res, err: res.push === null ? "" : await push(p.app, res.push, res.reason) };
+  }),
+);
 let missed = 0;
-for (const p of probes) {
-  const res = await probe(p);
+for (const { p, res, err } of results) {
   if (res.push === null) {
     missed++;
     console.log(`${p.app}: no push (${res.reason})`);
     continue;
   }
-  const err = await push(p.app, res.push, res.reason);
   if (err) missed++;
   console.log(`${p.app}: ${res.push}${err ? `, push failed (${err})` : ""}`);
 }

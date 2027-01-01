@@ -1,24 +1,29 @@
-# Hourly probe of each Executor app's upstream key or sign-in; pushes to Uptime Kuma.
+# Probes each Executor app's upstream key or sign-in every 5 minutes (metered apps hourly, see
+# everyMinutes in scripts/account-health-probes.json); pushes to Uptime Kuma.
 # Design: docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: executor-account-health
 spec:
-  schedule: "17 * * * *"
+  # Minute 2, 7, ... 57. dueProbes runs an hourly probe on the minute-2 start only.
+  schedule: "2-57/5 * * * *"
   timeZone: "Etc/UTC"
   # Two runs at once would both refresh the grant, and one would save a rotated-away token.
   concurrencyPolicy: Forbid
-  # The push monitors' 5400 s heartbeat assumes a run starts within 900 s and ends within 850 s.
-  startingDeadlineSeconds: 900
+  # Kubernetes skips a Job whose scheduled start is more than 120 s late: a later start could
+  # delay the next run, which concurrencyPolicy Forbid holds back until this one ends.
+  startingDeadlineSeconds: 120
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       # No retry: a retry would refresh again, and a failed save means the grant may be gone.
       backoffLimit: 0
-      # Serial probes: 120 s + 70 s per app, so ten apps fit. 3600 + 900 + 850 = 5350 s < 5400 s heartbeat.
-      activeDeadlineSeconds: 850
+      # Parallel probes: 120 s before the probes + 60 s call + 10 s push = 190 s, under the 300 s period.
+      # Heartbeats: 1200 s for five-minute monitors (one missed run: 300 + 300 + 120 + 240 = 960 s),
+      # 5400 s for hourly ones (3600 + 120 + 240 = 3960 s).
+      activeDeadlineSeconds: 240
       ttlSecondsAfterFinished: 86400
       template:
         metadata:
@@ -41,6 +46,10 @@ spec:
               image: node:26.15.1-alpine
               command: ["node", "/app/account-health.mjs"]
               env:
+                - name: JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
                 - name: NODE_EXTRA_CA_CERTS
                   value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
               securityContext:
