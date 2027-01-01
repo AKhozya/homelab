@@ -180,3 +180,15 @@ export function probeResult({ status, text }) {
   if (Array.isArray(v.value?.content)) return { push: "up", reason: "OK" };
   return { push: null, reason: "unrecognised call result" };
 }
+
+// The CronJob runs every 5 minutes at minute 2, 7, ... A probe with everyMinutes m (default 5) is
+// due on the run that starts in the first 5 minutes of each m-minute block of the UTC day, so a
+// start delayed past minute 4 of the block skips it. m must be a multiple of 5 that divides 1440.
+export function dueProbes(probes, now) {
+  const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
+  return probes.filter((p) => {
+    const m = p.everyMinutes ?? 5;
+    if (!Number.isInteger(m) || m < 5 || m % 5 !== 0 || 1440 % m !== 0) throw new Error(`${p.app}: everyMinutes must be a multiple of 5 that divides 1440`);
+    return minute % m < 5;
+  });
+}
