@@ -125,7 +125,7 @@ async function probe({ app, tool, input }) {
     return { push: null, reason: why(e) };
   }
 }
-async function push(app, status, msg) {
+async function pushOnce(app, status, msg) {
   const q = new URLSearchParams({ status, msg, ping: "" });
   try {
     const r = await fetch(`${kuma}/api/push/${encodeURIComponent(pushTokens[app])}?${q}`, { signal: AbortSignal.timeout(10_000) });
@@ -135,23 +135,31 @@ async function push(app, status, msg) {
     return why(e);
   }
 }
+// One retry after 1 s: a single refused connection (2027-01-01) otherwise failed the run and
+// kept JobFailed firing for 24 h. Worst case 60 s probe + 2 x 10 s push + 1 s fits the 240 s deadline.
+async function push(app, status, msg) {
+  const first = await pushOnce(app, status, msg);
+  if (!first) return { err: "", retried: "" };
+  await new Promise((r) => setTimeout(r, 1000));
+  return { err: await pushOnce(app, status, msg), retried: first };
+}
 
 // In parallel, so one slow upstream cannot push the run past the next 5-minute start.
 const results = await Promise.all(
   due.map(async (p) => {
     const res = await probe(p);
-    return { p, res, err: res.push === null ? "" : await push(p.app, res.push, res.reason) };
+    return { p, res, ...(res.push === null ? { err: "", retried: "" } : await push(p.app, res.push, res.reason)) };
   }),
 );
 let missed = 0;
-for (const { p, res, err } of results) {
+for (const { p, res, err, retried } of results) {
   if (res.push === null) {
     missed++;
     console.log(`${p.app}: no push (${res.reason})`);
     continue;
   }
   if (err) missed++;
-  console.log(`${p.app}: ${res.push}${err ? `, push failed (${err})` : ""}`);
+  console.log(`${p.app}: ${res.push}${err ? `, push failed (${err})` : retried ? `, push retried (${retried})` : ""}`);
 }
 if (missed > 0) console.error(`${missed} app${missed > 1 ? "s" : ""} without a push. ${NEXT}`);
 process.exit(missed > 0 ? 1 : 0);
