@@ -16,7 +16,10 @@ const kubeTokenFile = env("KUBE_TOKEN_FILE", "/var/run/secrets/kubernetes.io/ser
 const namespace = env("NAMESPACE", "executor");
 const pushDir = env("PUSH_DIR", "/etc/executor-monitor-push");
 const probesFile = env("PROBES_FILE", "/app/account-health-probes.json");
-const now = process.env.NOW ? new Date(process.env.NOW) : new Date();
+// The scheduled slot picks the due probes, not the pod's start: a slow pod start must not skip the
+// hourly ones. A CronJob names each Job <cronjob>-<scheduled time in minutes since the epoch>.
+const slot = /-(\d{8,})$/.exec(process.env.JOB_NAME ?? "");
+const [now, nowFrom] = process.env.NOW ? [new Date(process.env.NOW), "NOW"] : slot ? [new Date(Number(slot[1]) * 60_000), "job name"] : [new Date(), "clock"];
 const SEED = "executor-monitor-seed";
 const SAVED = "executor-monitor-grant";
 const why = (e) => e.cause?.code ?? e.name ?? "error";
@@ -32,6 +35,7 @@ try {
   probes = JSON.parse(readFileSync(probesFile, "utf8"));
   if (Number.isNaN(now.getTime())) throw new Error("NOW is not a date");
   due = dueProbes(probes, now);
+  console.log(`slot: ${now.toISOString()} from the ${nowFrom}`);
   connection = readFileSync(join(pushDir, "connection"), "utf8").trim();
   pushTokens = Object.fromEntries(probes.map((p) => [p.app, readFileSync(join(pushDir, p.app), "utf8").trim()]));
   kubeToken = readFileSync(kubeTokenFile, "utf8").trim();

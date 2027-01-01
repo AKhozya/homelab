@@ -11,7 +11,7 @@ spec:
   timeZone: "Etc/UTC"
   # Two runs at once would both refresh the grant, and one would save a rotated-away token.
   concurrencyPolicy: Forbid
-  # A start later than minute 4 of the hour would skip the hourly probes, so a late run is dropped.
+  # Kubernetes skips a Job whose scheduled start is more than 120 s late.
   startingDeadlineSeconds: 120
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -20,7 +20,8 @@ spec:
       # No retry: a retry would refresh again, and a failed save means the grant may be gone.
       backoffLimit: 0
       # Parallel probes: 120 s before the probes + 60 s call + 10 s push = 190 s, under the 300 s period.
-      # Heartbeats: 900 s for every-5 monitors (300 + 240 + one missed run), 5400 s for hourly ones.
+      # Heartbeats: 1200 s for five-minute monitors (one missed run: 300 + 300 + 120 + 240 = 960 s),
+      # 5400 s for hourly ones (3600 + 120 + 240 = 3960 s).
       activeDeadlineSeconds: 240
       ttlSecondsAfterFinished: 86400
       template:
@@ -44,6 +45,10 @@ spec:
               image: node:26.15.1-alpine
               command: ["node", "/app/account-health.mjs"]
               env:
+                - name: JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
                 - name: NODE_EXTRA_CA_CERTS
                   value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
               securityContext:

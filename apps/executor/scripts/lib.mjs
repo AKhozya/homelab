@@ -187,7 +187,7 @@ export function probeResult({ status, text }) {
 export function dueProbes(probes, now) {
   const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
   return probes.filter((p) => {
-    const m = p.everyMinutes ?? 5;
+    const m = "everyMinutes" in p ? p.everyMinutes : 5;
     if (!Number.isInteger(m) || m < 5 || m % 5 !== 0 || 1440 % m !== 0) throw new Error(`${p.app}: everyMinutes must be a multiple of 5 that divides 1440`);
     return minute % m < 5;
   });

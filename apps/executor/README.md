@@ -231,21 +231,22 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
 
 ## Account alerts
 
-An app's upstream key or sign-in can break while Executor itself stays up, and then the Mac and Percy get errors from that app. The CronJob `executor-account-health` catches this: every 5 minutes for most apps (owner, 2027-01-01), hourly for Exa and Context7, which bill or count each call (Exa charges per search; Context7's free plan allows 1,000 calls a month). Design: `docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md`.
+An app's upstream key or sign-in can break while Executor itself stays up, and then the Mac and Percy get errors from that app. The CronJob `executor-account-health` catches this (schedules in the table under "What alerts"). Design: `docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md`.
 
 **How it works.** At minutes 2, 7, ... 57 of each hour (UTC) the Job:
 
 1. picks the `monitor` bot's grant: the seed in `monitor-seed-secret.yaml` if the Secret `executor-monitor-grant` is empty or the seed is newer, otherwise the saved grant;
 2. refreshes it through the Executor Service and saves the rotated refresh token to `executor-monitor-grant` before any call. If the refresh or the save fails, it pushes nothing and exits 1;
-3. makes one read call per due app in `scripts/account-health-probes.json`, all at once, through the `monitor` connection. An app is due on every run, or, if it sets `everyMinutes` (60 for `exa` and `context7`), only on the run in the first 5 minutes of each such block of the UTC day;
-4. pushes to that app's Uptime Kuma push monitor `executor: <app>`: `up` if the call returned content, `down` if the upstream refused (its result has `isError: true`). For an Executor error (`GrantForbidden` included), a timeout or an unreadable reply it pushes nothing.
+3. picks the due apps in `scripts/account-health-probes.json`. An app without `everyMinutes` is due on every run. An app with `everyMinutes: 60` is due only on the run scheduled at minute 2. The Job reads its scheduled minute from its own name, so a slow pod start does not skip an app;
+4. makes one read call per due app, all at once, through the `monitor` connection;
+5. pushes to that app's Uptime Kuma push monitor `executor: <app>`: `up` if the call returned content, `down` if the upstream refused (its result has `isError: true`). For an Executor error (`GrantForbidden` included), a timeout or an unreadable reply it pushes nothing.
 
 **What alerts.** `UptimeKumaMonitorDown` fires after a monitor is down for 5 minutes. Alertmanager sends both alerts below to Telegram, not Slack. Telegram shows only an alert's summary. If the alert is about an `executor:` monitor or an `executor-account-health-` Job in `executor`, its summary ends with `Next step: apps/executor/README.md, "When an alert fires"`. The Job's `FAIL:` line and its count of apps without a push end the same way:
 
 | Failure | Monitor goes down | Alert |
 | --- | --- | --- |
-| the upstream refuses the key or sign-in | at the next successful probe's `down` push: within 11 minutes of the break for an every-5 app, 66 minutes for an hourly one (a run starts up to 120 s late and lasts up to 240 s) | 5 minutes later |
-| an Executor error, a timeout, a failed push, or a skipped or failed run | for each monitor that got no push, when its heartbeat since its last push runs out (900 s for an every-5 app, so one missed run does not alert; 5400 s for an hourly one), even if every service is fine | 5 minutes later |
+| the upstream refuses the key or sign-in | at the next successful probe's `down` push: within 11 minutes of the break for a five-minute app, 66 minutes for an hourly one (a run starts up to 120 s late and lasts up to 240 s) | 5 minutes later |
+| an Executor error, a timeout, a failed push, or a skipped or failed run | for each monitor that got no push, when its heartbeat since its last push runs out (1200 s for a five-minute app, so one missed run does not expire it; 5400 s for an hourly one), even if every service is fine | 5 minutes later |
 | a run exits 1 (a failed step before the probes, a probe with no push, or a failed push) | monitors that got no push follow the heartbeat rule above; an explicit `down` push still takes effect at once | `JobFailed` also fires after 5 minutes |
 
 The Job logs the grant source and `grant saved`. Once the grant is saved, it logs one line per app: `<app>: up`, `<app>: down` or `<app>: no push (<reason code>)`. If the push itself fails, the line ends `, push failed (<reason>)`, for example `<app>: up, push failed (HTTP 404)`: the probe worked but the Job could not confirm the push. A failure before that, such as a refused refresh, logs one `FAIL:` line and stops. It never logs a token or reply text.
@@ -255,13 +256,14 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | route | a probe call per app through a bot connection; no owner token in the cluster (owner, 2026-12-27) |
 | credentials | the `monitor` grant (seed in SOPS, rotated copy in `executor-monitor-grant`); the push tokens and connection UUID in `monitor-push-secret.yaml` |
 | monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo`, `homeassistant` |
-| push monitors | Uptime Kuma, `executor: <app>`, push type, 0 retries; heartbeat 900 s, or 5400 s for an app with `everyMinutes: 60` |
+| schedules | every 5 minutes: `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo`, `homeassistant` (owner, 2027-01-01). Hourly (`everyMinutes: 60`): `exa`, which charges per search, and `context7`, whose free plan allows 1,000 calls a month |
+| push monitors | Uptime Kuma, `executor: <app>`, push type, 0 retries; heartbeat 1200 s, or 5400 s for an hourly app |
 
 **When an alert fires.** Read the log of the latest Job: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
 
 | The log or the cluster shows | Likely cause | Fix |
 | --- | --- | --- |
-| every every-5 `executor:` monitor is down, and the latest Job started more than 10 minutes ago, or no account-health Job is left (the cluster deletes a finished Job after 24 hours) | the CronJob is suspended or cannot start. `CronJobNotScheduled` does not fire for a suspended CronJob, because kube-state-metrics drops its next-schedule metric | run `kubectl -n executor get cronjob executor-account-health` and `kubectl -n executor get events`. If `SUSPEND` is `True`, remove `suspend: true` in a PR. If a resume lands within 120 s of a missed slot, that slot runs at once |
+| all six five-minute `executor:` monitors are down, and the latest Job started more than 10 minutes ago, or no account-health Job is left (the cluster deletes a finished Job after 24 hours) | the CronJob is suspended or cannot start. `CronJobNotScheduled` does not fire for a suspended CronJob, because kube-state-metrics drops its next-schedule metric | run `kubectl -n executor get cronjob executor-account-health` and `kubectl -n executor get events`. If `SUSPEND` is `True`, remove `suspend: true` in a PR. If a resume lands within 120 s of a missed slot, that slot runs at once |
 | `FAIL: refresh: HTTP 400 invalid_grant` | the `monitor` grant was revoked, or its refresh token is no longer valid | Re-grant (below) |
 | `FAIL: save grant: <reason>` | the run refreshed the grant but could not store the new token, so the stored one may no longer be valid. A 403 means the API server refused the write; in the drill below, the Role lacked `update` on `executor-monitor-grant` | fix the cause, then Re-grant. If the cause is in Git, put both in one PR, as the failed-save drill below did |
 | `FAIL: seed grant has a malformed seed_id` or `FAIL: no grant: …` | the seed file holds a broken grant | Re-grant |
@@ -280,14 +282,20 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 
 1. Add `monitors` to the app's audience.
 2. Signed in as `monitor`, add the app's read tool to the `monitor` connection with **Specific tools**.
-3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 0 retries, heartbeat 900 s, or 5400 s if the probe sets `everyMinutes: 60`), and check that it is active, not paused. If the upstream bills or counts each call, set `everyMinutes: 60` on the probe.
+3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 0 retries, heartbeat 1200 s, or 5400 s if the probe sets `everyMinutes: 60`), and check that it is active, not paused. If the upstream bills or counts each call, set `everyMinutes: 60` on the probe.
 4. In one PR: add the probe to `scripts/account-health-probes.json` and to the test that pins that list, and add the push token under the app's slug to `monitor-push-secret.yaml` (`sops edit`).
 
-The Job runs the due probes in parallel. Its worst case is 120 s before the probes (four stages with 30 s timeouts; the two Secret reads run together) plus 70 s (60 s call, 10 s push), whatever the number of apps, and it must end within `activeDeadlineSeconds: 240`, under the 300 s period. Heartbeats:
+The Job runs the due probes in parallel, so its length does not grow with the number of apps. Its worst case is 190 s:
+
+- 120 s before the probes: four stages with 30 s timeouts; the two Secret reads run together;
+- 60 s for the calls;
+- 10 s for the pushes.
+
+`activeDeadlineSeconds: 240` stops a run before the next one is due. Heartbeats:
 
 | Monitor | Longest gap between two pushes of a healthy app | Heartbeat |
 | --- | --- | --- |
-| every-5 app | 300 s period + 120 s late start + 240 s run = 660 s | 900 s |
+| five-minute app | one missed run: 300 + 300 s periods + 120 s late start + 240 s run = 960 s | 1200 s |
 | hourly app | 3600 + 120 + 240 = 3960 s | 5400 s |
 
 The Job reads a push token for every app in `scripts/account-health-probes.json` before it refreshes the grant. If the Secret lacks one, the run logs `FAIL: config: ENOENT` and pushes nothing for any app. So the probe and its push token must reach the cluster in the same PR.
