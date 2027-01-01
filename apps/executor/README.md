@@ -259,7 +259,7 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | schedules | every 5 minutes: `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo`, `homeassistant` (owner, 2027-01-01). Hourly (`everyMinutes: 60`): `exa`, which charges per search. Every 6 hours (`everyMinutes: 360`, owner, 2027-01-01): `context7`, whose free plan allows 1,000 calls a month; hourly would use about 720 of them |
 | push monitors | Uptime Kuma, `executor: <app>`, push type, 0 retries; heartbeat 1200 s, 5400 s for an hourly app, 23400 s for a 6-hourly app |
 
-**When an alert fires.** Read the log of the latest Job: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
+**When an alert fires.** Read the log of the latest Job that probed the app: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. For `exa`, that is the latest Job scheduled at minute 2; for `context7`, the latest one scheduled at 00:02, 06:02, 12:02 or 18:02 UTC. Each log's first line gives the Job's scheduled time (`slot:`). If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
 
 | The log or the cluster shows | Likely cause | Fix |
 | --- | --- | --- |
@@ -282,7 +282,7 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 
 1. Add `monitors` to the app's audience.
 2. Signed in as `monitor`, add the app's read tool to the `monitor` connection with **Specific tools**.
-3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 0 retries, heartbeat 1200 s, 5400 s if the probe sets `everyMinutes: 60`, 23400 s for `everyMinutes: 360`), and check that it is active, not paused. If the upstream bills or counts each call, set `everyMinutes: 60` on the probe.
+3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 0 retries, heartbeat 1200 s, 5400 s if the probe sets `everyMinutes: 60`, 23400 s for `everyMinutes: 360`), and check that it is active, not paused. If the upstream bills or counts each call, set `everyMinutes` to an interval its quota or cost allows, and the matching heartbeat from the table below.
 4. In one PR: add the probe to `scripts/account-health-probes.json` and to the test that pins that list, and add the push token under the app's slug to `monitor-push-secret.yaml` (`sops edit`).
 
 The Job runs the due probes in parallel, so its length does not grow with the number of apps. Its worst case is 190 s:
