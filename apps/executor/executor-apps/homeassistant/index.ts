@@ -1,6 +1,5 @@
-// Home Assistant's built-in MCP server as an Executor app, with a long-lived access token of the
-// admin account. ha.h0melab.work is LAN-only: CoreDNS points it at Traefik, and the name must stay
-// in EXECUTOR_APPS_ALLOW_PRIVATE_ORIGINS (deployment.yaml), or Executor refuses the private address.
+// ha.h0melab.work is LAN-only: CoreDNS points it at Traefik, and the name must stay in
+// EXECUTOR_APPS_ALLOW_PRIVATE_ORIGINS (deployment.yaml), or Executor refuses the private address.
 import { defineApp, defineProvider, header, object, secrets, string, t } from "apps";
 import { mcpHealth, mcpRouter } from "apps/mcp";
 

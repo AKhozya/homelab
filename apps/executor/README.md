@@ -271,7 +271,10 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | `<app>: down` | the upstream answered the probe with an error. That is often a refused key or sign-in, but an upstream outage or a probe input it no longer accepts gives the same result | from Claude Code, call the app's probe tool (`scripts/account-health-probes.json`) through Executor and read the error. If it refuses the key, enter a new one in the app's account (Apps → `<app>` → Accounts); "Where things live" says where each key comes from. If it refuses the sign-in (agentic-coding-school, superlogical, expo), the owner signs the app's account in again there |
 | `<app>: no push (<code>)` | Executor refused the call, or the call timed out or gave an unreadable reply. `GrantForbidden` means the `monitor` connection cannot reach the app | for `GrantForbidden`, check steps 1-2 of "Add an app to the monitored set" for that app. Otherwise check the `executor` pod and the app's upstream |
 
-**Accepted gap.** Neither agentic-coding-school nor superlogical offers a way to make its sign-in fail on purpose, so their `down` path is untested (owner, 2026-12-27). The `down` path of `revenuecat` and `expo` is untested: the owner has not yet run either failure drill (revoke at the provider, see the alert, reconnect). A waiver would accept that gap; it would not test the path.
+| App | `down` path |
+| --- | --- |
+| `agentic-coding-school`, `superlogical` | untested, accepted by the owner (2026-12-27): neither offers a way to make its sign-in fail on purpose |
+| `revenuecat`, `expo`, `homeassistant` | untested, not waived: the owner has not yet run the failure drill (revoke the key, token or sign-in at the provider, see the alert, reconnect) |
 
 **Add an app to the monitored set.**
 
@@ -455,7 +458,7 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    - the ready endpoint in the EndpointSlice (Upgrade step 4) has `targetRef.uid` equal to that pod's UID.
 7. Merge a PR that restores the `ingress:` rules. Sign in to the dashboard from the Mac.
 8. Recreate the state in "State to recreate after a rebuild":
-   - Deploy the apps from Git and enter the Exa, Context7 and RevenueCat keys ("Deploy an app from Git", step 4). The owner enters the RevenueCat key.
+   - Deploy the apps from Git and enter the Exa, Context7 and RevenueCat keys and the Home Assistant token ("Deploy an app from Git", step 4). The owner enters the RevenueCat key and the Home Assistant token with a script that reads them from 1Password ("Where things live").
    - The owner signs in the `service` account of agentic-coding-school, superlogical and expo ("Deploy an app from Git", step 4).
    - Make the groups and audiences, and invite the bot accounts (`monitor` included).
    - The Voiceflow key was only in the lost volume: create a new personal key in Voiceflow ("Where things live"), enter it in the `voiceflow` app's account, and delete the old `executor-homelab` key in Voiceflow. In the quarterly drill, production still uses `executor-homelab`: never delete it there. Use a temporary key, as [`drill/README.md`](drill/README.md) says.
@@ -467,7 +470,7 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    | `monitor` | `monitor` | for each app in `scripts/account-health-probes.json`: `{"kind":"selected","names":["<tool>"]}`. A new connection allows every tool, so check the selection before the sign-in in step 11 |
    | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
-   The drill on 2026-12-13 created `mac` and `percy` this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the seven-app `mac` body or the five-app `percy` body. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
+   The drill on 2026-12-13 created `mac` and `percy` this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the eight-app `mac` body or the five-app `percy` body. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
 10. Sign each client in again (Add a Mac client). On the sign-in screen, set **Tools** to "All tools" for Claude Code and leave "Legacy" for Codex. The grant keeps that choice. Claude Code's allow list names `<app>_<tool>` tools, which a Legacy grant does not list. From each Mac client, run one call per app:
 
     | App | Tool | Input |

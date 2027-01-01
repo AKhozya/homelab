@@ -1,4 +1,3 @@
-// Expo's hosted MCP server as an Executor app, signed in once with an app-level account.
 import { defineApp, defineProvider, oauth2 } from "apps";
 import { mcpHealth, mcpRouter } from "apps/mcp";
 
