@@ -259,7 +259,14 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | schedules | every 5 minutes: `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo`, `homeassistant` (owner, 2027-01-01). Hourly (`everyMinutes: 60`): `exa`, which charges per search. Every 6 hours (`everyMinutes: 360`, owner, 2027-01-01): `context7`, whose free plan allows 1,000 calls a month; hourly would use about 720 of them |
 | push monitors | Uptime Kuma, `executor: <app>`, push type, 0 retries; heartbeat 1200 s, 5400 s for an hourly app, 23400 s for a 6-hourly app |
 
-**When an alert fires.** Read the log of the latest Job that probed the app: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. For `exa`, that is the latest Job scheduled at minute 2; for `context7`, the latest one scheduled at 00:02, 06:02, 12:02 or 18:02 UTC. Each log's first line gives the Job's scheduled time (`slot:`). If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
+**When an alert fires.** Read the log of the latest Job that probed the app: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. For `exa` and `context7`, find it by the schedule in the table above ("schedules"); each log's first line gives the Job's scheduled time (`slot:`).
+
+The cluster keeps only the last 3 successful and 3 failed Jobs, so with a run every 5 minutes the one you need may be gone:
+
+| Alert | Where the result is if the Job is gone |
+| --- | --- |
+| the app's monitor went down on a `down` push | the monitor's last heartbeat message in Uptime Kuma gives the reason, for example `upstream error`. The run succeeded, so its Job is deleted after 15 minutes |
+| the heartbeat ran out (no push) | a run that leaves an app without a push fails, so it stays among the 3 failed Jobs. If newer failures replaced it, or no run started, read the pod logs in Loki (`{namespace="executor"}` around the alert time) and the CronJob's events | If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
 
 | The log or the cluster shows | Likely cause | Fix |
 | --- | --- | --- |
