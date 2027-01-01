@@ -105,8 +105,8 @@ async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, ho
   // holdFirstCall: the first probe call waits up to 2 s for a second one, so a serial run fails.
   let releaseFirst;
   let calls = 0;
-  // pushFirst: the first push per token gets this status, or "reset" drops the connection.
   const pushed = new Set();
+  const pushes = [];
   const json = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -151,6 +151,7 @@ async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, ho
     const push = url.pathname.match(/^\/api\/push\/(.+)$/);
     if (push) {
       log.push(`push ${push[1]} ${url.searchParams.get("status")}`);
+      pushes.push({ token: push[1], status: url.searchParams.get("status"), msg: url.searchParams.get("msg"), at: Date.now() });
       if (pushFirst !== undefined && !pushed.has(push[1])) {
         pushed.add(push[1]);
         if (pushFirst === "reset") return req.socket.destroy();
@@ -180,7 +181,7 @@ async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, ho
   const code = await new Promise((r) => child.on("close", r));
   server.close();
   rmSync(d, { recursive: true, force: true });
-  return { code, out, err, log, put };
+  return { code, out, err, log, put, pushes };
 }
 
 test("job: seeds, saves the rotated grant before any call, then pushes up per app", async () => {
@@ -258,6 +259,22 @@ test("job: a refused first push (HTTP 503) is retried once and the run passes", 
   const r = await runJob({ pushFirst: 503 });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^context7: up, push retried \(HTTP 503\)$/m);
+});
+
+test("job: the retry waits about 1 s and resends the same down status and message", async () => {
+  const r = await runJob({ pushFirst: 503, replies: { "tools.exa.web_search_exa": "call-upstream-error.json" } });
+  assert.equal(r.code, 0, r.out);
+  const exa = r.pushes.filter((x) => x.token === "tok-exa");
+  assert.equal(exa.length, 2);
+  for (const x of exa) assert.deepEqual([x.status, x.msg], ["down", "upstream error"]);
+  assert.ok(exa[1].at - exa[0].at >= 900, `retry after ${exa[1].at - exa[0].at} ms`);
+  assert.match(r.out, /^exa: down, push retried \(HTTP 503\)$/m);
+});
+
+test("job: when both tries fail, the log gives the second reason", async () => {
+  const r = await runJob({ pushFirst: 503, pushStatus: 404 });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /^exa: up, push failed \(HTTP 404\)$/m);
 });
 
 test("job: a push that works first time is sent once", async () => {

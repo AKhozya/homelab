@@ -135,8 +135,8 @@ async function pushOnce(app, status, msg) {
     return why(e);
   }
 }
-// One retry after 1 s: a single refused connection (2027-01-01) otherwise failed the run and
-// kept JobFailed firing for 24 h. Worst case 60 s probe + 2 x 10 s push + 1 s fits the 240 s deadline.
+// One retry after 1 s: without it, a single refused connection fails the run, and JobFailed
+// can keep firing for up to 24 h.
 async function push(app, status, msg) {
   const first = await pushOnce(app, status, msg);
   if (!first) return { err: "", retried: "" };
