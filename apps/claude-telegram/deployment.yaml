@@ -377,6 +377,12 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            # Managed settings empty BASH_ENV and ENV, so a project's settings cannot make bash
+            # run a script before each hook. Same content as ~/.config/claude-managed/ in dotfiles.
+            - name: claude-managed-settings
+              mountPath: /etc/claude-code/managed-settings.json
+              subPath: managed-settings.json
+              readOnly: true
       containers:
         - name: claude-telegram
           image: ghcr.io/akhozya/claude-telegram-bot:1.32.48
@@ -510,6 +516,12 @@ spec:
               mountPath: /home/akhozya
             - name: tmp
               mountPath: /tmp
+            # Managed settings empty BASH_ENV and ENV, so a project's settings cannot make bash
+            # run a script before each hook. Same content as ~/.config/claude-managed/ in dotfiles.
+            - name: claude-managed-settings
+              mountPath: /etc/claude-code/managed-settings.json
+              subPath: managed-settings.json
+              readOnly: true
         - name: sync
           image: ghcr.io/akhozya/claude-telegram-bot:1.32.48
           command:
@@ -663,6 +675,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: claude-managed-settings
+          configMap:
+            name: claude-managed-settings
         - name: home
           persistentVolumeClaim:
             claimName: claude-telegram-home-pvc

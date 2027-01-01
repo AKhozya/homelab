@@ -18,6 +18,18 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2027-01-01 — The bot's Claude Code ignores a project's BASH_ENV
+
+A project's `.claude/settings.json` can set `BASH_ENV` in its `env` block. Claude Code runs hook commands through bash, and bash runs the file that `BASH_ENV` names before each hook. So a trusted project could skip any hook that bash runs. A throwaway project on the Mac proved it: the file ran before 9 hooks and helpers.
+
+Managed settings outrank project settings and merge `env` one variable at a time. A managed file that sets `BASH_ENV` and `ENV` to empty strings prevents project settings from overriding either variable:
+
+| Machine | File | Status |
+|---|---|---|
+| claude-telegram pod | `apps/claude-telegram/managed-settings.json`, mounted at `/etc/claude-code/managed-settings.json` in `chezmoi-init` and `claude-telegram`, the two containers that run `claude` | this change |
+| the Mac | `~/.config/claude-managed/` in dotfiles, installed with sudo | separate change |
+| T3 worker VMs | the setup inside each VM (the `t3_worker_vm` role configures only the host) | noted for that later step, not started |
+
 ### 2027-01-01 — CI reports two ways a script hides a failed command
 
 A search of 30 days of review findings showed one mistake more than any other in this repo's scripts: a command fails, and the script goes on. Two forms of it now fail CI through ast-grep rules in `scripts/ci/ast-grep/`.
