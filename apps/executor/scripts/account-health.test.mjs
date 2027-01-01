@@ -246,7 +246,7 @@ test("job: a refused push fails the run after one retry", async () => {
   assert.match(r.err, /^2 apps without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"$/m);
 });
 
-test("job: a dropped connection on the first push is retried once and the run passes", async () => {
+test("job: retries a dropped connection once and passes", async () => {
   const r = await runJob({ pushFirst: "reset" });
   assert.equal(r.code, 0, r.out);
   assert.equal(r.log.filter((l) => l === "push tok-exa up").length, 2);
@@ -255,7 +255,7 @@ test("job: a dropped connection on the first push is retried once and the run pa
   assert.doesNotMatch(r.out, /push failed|without a push/);
 });
 
-test("job: a refused first push (HTTP 503) is retried once and the run passes", async () => {
+test("job: retries a refused first push (HTTP 503) once and passes", async () => {
   const r = await runJob({ pushFirst: 503 });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^context7: up, push retried \(HTTP 503\)$/m);
@@ -271,13 +271,13 @@ test("job: the retry waits about 1 s and resends the same down status and messag
   assert.match(r.out, /^exa: down, push retried \(HTTP 503\)$/m);
 });
 
-test("job: when both tries fail, the log gives the second reason", async () => {
+test("job: if both tries fail, the log gives the second reason", async () => {
   const r = await runJob({ pushFirst: 503, pushStatus: 404 });
   assert.equal(r.code, 1);
   assert.match(r.out, /^exa: up, push failed \(HTTP 404\)$/m);
 });
 
-test("job: a push that works first time is sent once", async () => {
+test("job: sends a push that works first time once", async () => {
   const r = await runJob();
   assert.equal(r.log.filter((l) => l.startsWith("push tok-exa")).length, 1);
   assert.doesNotMatch(r.out, /retried/);
