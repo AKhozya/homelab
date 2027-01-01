@@ -273,8 +273,8 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 
 | App | `down` path |
 | --- | --- |
-| `agentic-coding-school`, `superlogical` | untested, accepted by the owner (2026-12-27): neither offers a way to make its sign-in fail on purpose |
-| `revenuecat`, `expo`, `homeassistant` | untested, not waived: the owner has not yet run the failure drill (revoke the key, token or sign-in at the provider, see the alert, reconnect) |
+| `agentic-coding-school`, `superlogical` | untested. The owner accepted this gap (2026-12-27): neither service offers a way to make its sign-in fail on purpose |
+| `revenuecat`, `expo`, `homeassistant` | untested. The owner has neither run nor waived the failure drill: revoke the key, token or sign-in at the provider, see the alert, reconnect |
 
 **Add an app to the monitored set.**
 
