@@ -150,11 +150,14 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
      with the serve token;
    - Codex: the same entry in its config.
 
-   The builder makes the switch. Before it, the builder records both clients' entries: Claude
-   Code's `mirroir` entry, and the fact that Codex has none. If either client fails its M3 check, or
+   The builder also removes `mirroir` from the `disabledMcpServers` of the three projects that
+   switch it off today (career-ops, religious_youtube, the home folder), unless the owner asks to
+   keep one. Before the switch, the builder records both clients' entries (Claude Code's `mirroir`
+   entry, and the fact that Codex has none) and each project's `disabledMcpServers`. After it, the
+   builder checks that a new session in each of the three projects lists mirroir. If either client fails its M3 check, or
    mirroir must go back to the old path for another reason:
    1. the builder restores both clients to the recorded state (Claude Code's entry back, Codex's
-      entry removed);
+      entry removed) and each project's recorded `disabledMcpServers`;
    2. if M3 has not shown that the two servers run together safely, the owner stops the LaunchAgent
       before any session starts the old server;
    3. the builder confirms that a new Claude Code session drives the phone through the old entry.
@@ -239,7 +242,7 @@ step 2 merges.
 
 | Reader | Today | After |
 | --- | --- | --- |
-| CoreDNS | `ha.h0melab.work` and `iphone.h0melab.work` do not resolve in the cluster | PR 1 adds two exact rewrites: both names resolve to Traefik's ClusterIP, for every pod. Other names resolve as before |
+| CoreDNS | `ha.h0melab.work` and `iphone.h0melab.work` do not resolve in the cluster | PR 1 adds two exact rewrites: for every pod that uses the cluster's CoreDNS Service, both names resolve to Traefik's ClusterIP. Other names resolve as before |
 | Executor egress rule | public 443 only | also Traefik's pods on 443. Every Executor app can call any host that Traefik serves |
 | Traefik egress rule | in-cluster backends and the CP API | also the Mac on 8443 |
 | `mirroir` in `~/.claude.json` (user scope) and Codex's config | each Claude Code session starts its own `npx mirroir-mcp`; Codex has none | an HTTP entry to the LaunchAgent on loopback with the serve token, in both clients. The serve token is a standing credential with no expiry |
@@ -256,8 +259,10 @@ step 2 merges.
 2. Home Assistant: H1, then G1–G9 from the phase 3 plan. G9's removal gate compares tool names,
    descriptions and schemas. The lists differ by design, so the owner accepts each difference by name.
 3. mirroir, Mac steps 1–3. Before step 4, the builder messages the Optivide session and the
-   owner closes or restarts every session that runs the old stdio mirroir, so only one server exists
-   during the switch.
+   owner closes every session that runs the old stdio mirroir and confirms that no `mirroir-mcp`
+   process is left (`pgrep -fl mirroir-mcp`). No session starts until step 6 has changed the
+   registrations, so only one server exists during the switch. M3 alone starts an old server next
+   to the LaunchAgent, on purpose.
 4. mirroir, Mac step 4 with M0, then at once step 6 with M3, then step 5. M3 decides whether the old stdio
    server and the LaunchAgent can run together; until it passes, no session may start the old server.
 5. mirroir, PR 2 and PR 2b with M1, then M2 and M4 on `p3-check`, then M5 and M6 (the viewer).
@@ -279,7 +284,7 @@ If a step fails, the builder reverts only that step's change:
 | Home Assistant, before G9 (the Mac's `ha-mcp` still works) | remove the app from every connection; revert the probe, its push token and the monitor grant in one PR; delete the push monitor and the app; the owner deletes the `executor` token and, if no other client uses it, the integration |
 | Home Assistant, after G9 | first the owner creates a new token for `ha-mcp`, the builder re-adds the direct `homeassistant` entry, and a new session proves it reads states. Only then the builder takes the steps of the row above |
 | PR 2, PR 2b | revert the PRs. The LaunchAgent keeps serving the Mac's clients on loopback. If it must stop too, follow the recovery in Mac step 6 first |
-| Mac step 6 | the recovery in Mac step 6: the builder restores both clients, the owner stops the LaunchAgent if the servers clash, and the builder proves the old path |
+| Mac step 6 | the full recovery procedure in Mac step 6 |
 
 ## Spikes
 
