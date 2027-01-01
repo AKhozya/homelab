@@ -204,7 +204,7 @@ spec:
               # makes the next init throw, and the pod never starts.
               # `[]`, `5`, `"oops"` and `true` all parse, but setting hooks on them is lost on write,
               # so anything that is not a plain object becomes {}.
-              node -e 'const fs=require("fs"),d=process.env.HOME+"/.claude",p=d+"/settings.json";let s={};try{s=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e){if(e.code!=="ENOENT")throw e}if(typeof s!=="object"||s===null||Array.isArray(s))s={};s.model="claude-opus-5";s.effortLevel="xhigh";s.hooks={PostToolUse:[{matcher:"Bash",hooks:[{type:"command",command:"/app/hooks/flux-push-reminder.sh"}]}],SessionStart:[{hooks:[{type:"command",command:"/app/hooks/session-pull.sh"}]}]};fs.mkdirSync(d,{recursive:true});fs.writeFileSync(p+".tmp",JSON.stringify(s,null,2)+"\n");fs.renameSync(p+".tmp",p)'
+              node -e 'const fs=require("fs"),d=process.env.HOME+"/.claude",p=d+"/settings.json";let s={};try{s=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e){if(e.code!=="ENOENT")throw e}if(typeof s!=="object"||s===null||Array.isArray(s))s={};s.model="claude-opus-5-6";s.effortLevel="medium";s.hooks={PostToolUse:[{matcher:"Bash",hooks:[{type:"command",command:"/app/hooks/flux-push-reminder.sh"}]}],SessionStart:[{hooks:[{type:"command",command:"/app/hooks/session-pull.sh"}]}]};fs.mkdirSync(d,{recursive:true});fs.writeFileSync(p+".tmp",JSON.stringify(s,null,2)+"\n");fs.renameSync(p+".tmp",p)'
 
               # Nothing references the PVC copies now. Left in place they invite an edit that
               # silently does nothing, and they stay writable while the image copies do not.
@@ -445,9 +445,9 @@ spec:
             # in the CLI, SDK or bot. ANTHROPIC_MODEL overrides ~/.claude/settings.json
             # (verified against CLI 2.1.220).
             - name: ANTHROPIC_MODEL
-              value: "claude-opus-5"
+              value: "claude-opus-5-6"
             - name: CLAUDE_CODE_EFFORT_LEVEL
-              value: "xhigh"
+              value: "medium"
             - name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
               value: "1"
             - name: DISABLE_AUTO_UPDATES
