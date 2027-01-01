@@ -114,10 +114,12 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
    is the one install to keep: it updates itself and its agent ("Update to" in its menu), and its
    Permissions window edits `permissions.json`. The `npx` copies serve only the command line
    (`auth approve`, `auth access`).
-   Before replacing it, the builder saves a copy of `~/Library/LaunchAgents/dev.mirroir.serve.plist`
-   and records that the job is loaded and running. The owner then unloads it
-   (`launchctl bootout gui/$(id -u)/dev.mirroir.serve`) and checks that nothing listens on those
-   ports, so the new configuration cannot start before the firewall check.
+   Before replacing it:
+   - the builder saves a copy of `~/Library/LaunchAgents/dev.mirroir.serve.plist`;
+   - the builder records that the job is loaded and running;
+   - the owner unloads it (`launchctl bootout gui/$(id -u)/dev.mirroir.serve`);
+   - the owner checks that nothing listens on those ports, so the new configuration cannot start
+     before the firewall check.
    The owner runs `mirroir-mcp install-agent --public-url https://iphone.h0melab.work --public-port 8443 --viewer`. Instead of the
    `launchctl bootstrap` command it prints, the owner installs the builder's start mechanism (M0). Grant Screen Recording and Accessibility to "mirroir serve".
    Port 8443 keeps 443 free and needs no root.
@@ -149,7 +151,7 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
      with `RunAtLoad` is gone or disabled);
    - the app's own start at login, and its "Update to", which replaces the app and its background
      agent, do not start a listener around the mechanism or drop `--public-url`. The builder reads
-     what an update writes before trusting it. If an update bypasses the mechanism, the builder sets
+     what an update writes before trusting it. If an update bypasses the mechanism or drops `--public-url`, the builder sets
      `updateCheck` to `false` in mirroir's configuration, and the README gives the update steps by
      hand through the mechanism.
 
@@ -167,9 +169,9 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
 
    mirroir reads `allow` and `deny` when it starts, and `blockedApps` and `askApps` on every call.
 6. The builder switches the Mac's clients to the LaunchAgent (spike M3). The app's **Connect**
-   adds a `mirroir` entry to a client that has none; the builder removes the old entry first and
-   uses Connect if M3 shows that its entry reaches the LaunchAgent on loopback. Otherwise the builder
-   writes the entries by hand:
+   adds a `mirroir` entry to a client that has none, so the builder removes the old entry first. If
+   M3 shows that Connect's entry reaches the LaunchAgent on loopback, the builder uses Connect.
+   Otherwise the builder writes the entries by hand:
    - Claude Code: the user-scope `mirroir` entry becomes an HTTP server at `http://127.0.0.1:8765/mcp`
      with the serve token;
    - Codex: the same entry in its config.
@@ -183,10 +185,13 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
    mirroir must go back to the old path for another reason:
    1. the builder restores both clients to the recorded state (Claude Code's entry back, Codex's
       entry removed) and each project's recorded `disabledMcpServers`;
-   2. if M3 has not shown that the two servers run together safely, the owner stops the LaunchAgent
-      before any session starts the old server;
-   3. the builder confirms that a new Claude Code session drives the phone through the old entry;
-   4. if the public configuration replaced the owner's loopback job, and M3 showed that it runs
+   2. the owner removes or disables the public start mechanism, so nothing restarts the public
+      listener after a reboot or a firewall recovery;
+   3. if M3 has not shown that the two servers run together safely, the owner stops the LaunchAgent
+      before any session starts the old server, and keeps the saved loopback job unloaded. The viewer
+      then stays off until the owner chooses which server to keep;
+   4. the builder confirms that a new Claude Code session drives the phone through the old entry;
+   5. if the public configuration replaced the owner's loopback job, and M3 showed that it runs
       safely beside the old server, the owner restores the saved loopback plist and checks its
       listeners and viewer, as in M0's failure path.
 
@@ -287,8 +292,9 @@ step 2 merges.
 2. Home Assistant: H1, then G1–G9 from the phase 3 plan. G9's removal gate compares tool names,
    descriptions and schemas. The lists differ by design, so the owner accepts each difference by name.
 3. mirroir, Mac steps 1–3. Before step 4, the builder messages the Optivide session and the
-   owner closes every session that runs the old stdio mirroir and confirms that no `mirroir-mcp`
-   process is left (`pgrep -fl mirroir-mcp`). No session starts until step 6 has changed the
+   owner closes every session that runs the old stdio mirroir. The owner then confirms that no
+   stdio server is left: every remaining mirroir process must be the LaunchAgent's
+   (`mirroir serve.app`), which step 4 unloads. No session starts until step 6 has changed the
    registrations, so only one server exists during the switch. M3 alone starts an old server next
    to the LaunchAgent, on purpose.
 4. mirroir, Mac step 4 with M0, then at once step 6 with M3, then step 5. M3 decides whether the old stdio
@@ -300,7 +306,8 @@ step 2 merges.
 The builder adds each app to `p3-check` when its first authenticated spike starts (H1, M2) and removes it at the end of G5, or at once if a spike or gate fails. M6 is the exception: if the viewer fails, agent steps may go on once no viewer can show the phone:
 1. the owner revokes every viewer grant (`mirroir-mcp auth revoke`);
 2. the owner checks that each open viewer page stopped within 5 seconds;
-3. if a page still streams, the owner stops the LaunchAgent, reinstalls it without `--viewer`, and
+3. if a page still streams, or any of M6's limits failed (a watch-only click acted, or a click acted
+   during an agent's call), the owner stops the LaunchAgent, reinstalls it without `--viewer`, and
    checks that the old page stays dead and a new viewer sign-in fails;
 4. the builder records the failure and the mirroir version.
 
@@ -321,7 +328,7 @@ If a step fails, the builder reverts only that step's change:
 | N7 | Does PR 1 let Executor reach the two names through Traefik, and still not reach three unrelated private destinations? | From the Executor pod (`kubectl exec`, which the owner approves): name lookups, one HTTPS fetch, and TCP connection attempts with a 5-second timeout. Before the merge: both names fail to resolve; the negative controls below fail. After it: both names resolve to Traefik's ClusterIP; `https://ha.h0melab.work` answers with a valid certificate; the negative controls still fail. Negative controls, each a TCP connection attempt: a node's SSH port (`192.168.1.129:65300`), the NAS (`192.168.1.136:443`), and vmsingle's ClusterIP on its service port. A control fails only if the connection times out or is refused; a completed TCP handshake counts as an answer, even if the application then rejects the request. If a control answers before the merge, the baseline is wrong and the builder stops to find why. If one answers only after, the builder reverts PR 1. N7 does not test isolation between Traefik hosts: any host Traefik serves is reachable, which the Risks table accepts |
 | M1 | Does `serve` start with the self-signed EC certificate, and does Traefik verify it? | After PR 2, with the test certificate: `curl https://iphone.h0melab.work/mcp` from the LAN fails, and Traefik's log names a certificate verification error for this backend (not a refused or timed-out connection). After PR 2b: the same request gets mirroir's 401 with its `WWW-Authenticate` |
 | M2 | Does mirroir accept Executor's dynamic registration with `client_secret_basic` and its callback, does `auth approve` work in the owner's browser, and do screenshots come through? | the Executor account shows connected; `auth list` shows the grant with `everything`; `describe_screen` returns the screen text; `screenshot` returns an image content block of the expected size; one input, `press_home` on the Home Screen, succeeds. If Executor omits or truncates the image, or mirroir refuses the input, the builder stops and the owner decides |
-| M0 | Does the firewall mechanism meet Mac step 4's rules? | all four acceptance checks in Mac step 4 pass. If one fails, the owner stops the listener and the builder goes no further with mirroir |
+| M0 | Does the firewall mechanism meet Mac step 4's rules? | every acceptance check in Mac step 4 passes. If any fails, the owner stops the public listener, removes the start mechanism, and restores the saved loopback configuration (M0's failure path); the builder goes no further with mirroir |
 | M3 | Do Claude Code and Codex on the Mac work against the LaunchAgent on loopback, and does the old stdio server clash with it? | each client runs `describe_screen` and `press_home` through loopback. Then the builder starts one old stdio server next to the LaunchAgent and runs one `describe_screen` through each. The builder records whether either fails. If they clash, the README says the old server must never run while the LaunchAgent does |
 | M4 | What do agents see of mirroir's instructions through Executor? | the builder records it and adds the missing instructions to the README |
 | M6 | Does the viewer work through Traefik, and do its limits hold? | From a LAN machine other than the Mac, the owner opens `https://iphone.h0melab.work/viewer/`, approves the sign-in on the Mac, and sees the live screen. Before `auth access`, a click has no effect and the page says why. After `auth access <id> everything`, one click on the Home Screen acts. While an agent's call runs, the page shows that an agent is driving, and mirroir drops a click. After `auth revoke <id>`, the stream stops within 5 seconds. The builder records each result |
@@ -339,7 +346,7 @@ If a step fails, the builder reverts only that step's change:
 | A mirroir app update rewrites the LaunchAgent | the listener starts without the firewall check, or loses the public address | M0 checks the update path; if it bypasses the mechanism, updates stay manual (`updateCheck: false`) |
 | The firewall is off while the LaunchAgent listens | any LAN device reaches the sign-in page | a root process starts the listener only after the firewall loads, and stops it within 60 seconds if the rules go (Mac step 4, M0) |
 | mirroir's author has not tested `auth approve` with a real browser or the LaunchAgent on a public port | the sign-in may fail | spike M2 runs after PR 2 and PR 2b; if it fails, the builder reverts PR 2 and PR 2b (PR 1 stays, since Home Assistant uses it) |
-| Executor's egress now reaches Traefik | the policy lets Executor reach every route Traefik serves; a compromised Executor app could call any of them | protection is route by route: some routes sign users in at Traefik (the Authentik middleware, for example `apps/homepage/ingress.yaml`), others rely on the application's own sign-in. N7 checks neither. The policy's selectors limit the new egress to Traefik's pods on 443; the two CoreDNS rewrites are name configuration, not a limit. N7 checks three unrelated destinations stay unreachable |
+| Executor's egress now reaches Traefik | the policy lets Executor reach every route Traefik serves; a compromised Executor app could call any of them | protection is route by route: some routes sign users in at Traefik (the Authentik middleware, for example `apps/homepage/ingress.yaml`), others rely on the application's own sign-in. The policy's selectors limit the new egress to Traefik's pods on 443; the two CoreDNS rewrites are name configuration, not a limit. N7 checks that three unrelated destinations stay unreachable. It does not check authentication on Traefik routes |
 
 Who holds phone access:
 
