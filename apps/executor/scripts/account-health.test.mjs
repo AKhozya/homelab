@@ -246,6 +246,7 @@ test("dueProbes: every-5 probes run on every start; an hourly probe only in the 
   assert.deepEqual(at("2027-01-01T13:57:00Z"), ["a"]);
   assert.deepEqual(at("2027-01-01T23:57:00Z"), ["a"]);
   assert.deepEqual(dueProbes([{ app: "half", everyMinutes: 30 }], new Date("2027-01-01T13:32:00Z")).map((p) => p.app), ["half"]);
+  assert.deepEqual(dueProbes([{ app: "q", everyMinutes: 15 }], new Date("2027-01-01T13:07:00Z")), []);
 });
 
 test("dueProbes: blocks follow the UTC day, whatever the process time zone", () => {
@@ -278,14 +279,25 @@ test("job: the Job name's scheduled minute picks the probes, not the clock", asy
   const five = await runJob({ now: null, jobName: "executor-account-health-29980387" });
   assert.ok(!five.log.some((l) => l.includes("exa")));
   assert.ok(five.log.includes("push tok-c7 up"));
+  const march = await runJob({ now: null, jobName: "executor-account-health-30077762" });
+  assert.match(march.out, /slot: 2027-03-10T08:02:00\.000Z from the job name/);
+  assert.ok(march.log.includes("push tok-exa up"));
+});
+
+test("job: NOW wins over a CronJob Job name", async () => {
+  const r = await runJob({ now: "2027-03-10T08:12:00Z", jobName: "executor-account-health-30077762" });
+  assert.match(r.out, /slot: 2027-03-10T08:12:00\.000Z from the NOW/);
+  assert.ok(!r.log.some((l) => l.includes("exa")));
 });
 
 test("job: without NOW or a CronJob Job name, the clock picks the probes", async () => {
-  const r = await runJob({ now: null, jobName: "manual-run" });
-  const hourlyDue = new Date().getUTCMinutes() % 60 < 5;
-  assert.equal(r.log.some((l) => l.includes("exa")), hourlyDue);
-  assert.match(r.out, /slot: \S+ from the clock/);
-  assert.ok(Math.abs(Date.parse(/slot: (\S+)/.exec(r.out)[1]) - Date.now()) < 60_000);
+  for (const jobName of ["manual-run", "manual-29980382", "executor-account-health-manual"]) {
+    const r = await runJob({ now: null, jobName });
+    assert.match(r.out, /slot: \S+ from the clock/);
+    const slot = new Date(/slot: (\S+)/.exec(r.out)[1]);
+    assert.ok(Math.abs(slot.getTime() - Date.now()) < 60_000);
+    assert.equal(r.log.some((l) => l.includes("exa")), slot.getUTCMinutes() < 5);
+  }
 });
 
 test("job: every due app of eight gets a push", async () => {

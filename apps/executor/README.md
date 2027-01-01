@@ -291,7 +291,7 @@ The Job runs the due probes in parallel, so its length does not grow with the nu
 - 60 s for the calls;
 - 10 s for the pushes.
 
-`activeDeadlineSeconds: 240` stops a run before the next one is due. Heartbeats:
+`activeDeadlineSeconds: 240` stops a run that hangs. A run that starts 120 s late and hits that deadline still overlaps the next start by 60 s. `concurrencyPolicy: Forbid` then delays the next run until it ends, so two runs never overlap. Heartbeats:
 
 | Monitor | Longest gap between two pushes of a healthy app | Heartbeat |
 | --- | --- | --- |

@@ -18,7 +18,7 @@ const pushDir = env("PUSH_DIR", "/etc/executor-monitor-push");
 const probesFile = env("PROBES_FILE", "/app/account-health-probes.json");
 // The scheduled slot picks the due probes, not the pod's start: a slow pod start must not skip the
 // hourly ones. A CronJob names each Job <cronjob>-<scheduled time in minutes since the epoch>.
-const slot = /-(\d{8,})$/.exec(process.env.JOB_NAME ?? "");
+const slot = /^executor-account-health-(\d{8,})$/.exec(process.env.JOB_NAME ?? "");
 const [now, nowFrom] = process.env.NOW ? [new Date(process.env.NOW), "NOW"] : slot ? [new Date(Number(slot[1]) * 60_000), "job name"] : [new Date(), "clock"];
 const SEED = "executor-monitor-seed";
 const SAVED = "executor-monitor-grant";
