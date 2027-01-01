@@ -18,6 +18,9 @@ configMapGenerator:
   - name: claude-telegram-git-exec
     envs:
       - git-exec-re.properties
+  - name: claude-managed-settings
+    files:
+      - managed-settings.json
 
 components:
   - ../components/allow-dns-egress
