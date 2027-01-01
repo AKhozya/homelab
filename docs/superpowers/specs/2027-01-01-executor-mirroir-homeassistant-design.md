@@ -1,6 +1,6 @@
 # Executor phase 3 addendum: mirroir and Home Assistant behind Executor
 
-Date: 2027-01-01. Status: draft, for the owner's approval. Extends
+Date: 2027-01-01. Status: approved by the owner 2027-01-01 ("approve"). Extends
 [the phase 3 design](2026-12-31-executor-phase3-design.md), whose rules apply here. If this addendum changes a rule, follow the addendum. The phase 3 plan defines the gates G1–G9, N5, N6 and the removal gate,
 in `~/.claude/project-plans/homelab/2026-12-31-executor-phase3.md`
 (dotfiles), section "Gate procedures"; that copy is authoritative.
