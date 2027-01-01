@@ -9,7 +9,7 @@ spec:
   timeZone: "Etc/UTC"
   # Two runs at once would both refresh the grant, and one would save a rotated-away token.
   concurrencyPolicy: Forbid
-  # The push monitors' 5400 s heartbeat assumes a run starts within 900 s and ends within 600 s.
+  # The push monitors' 5400 s heartbeat assumes a run starts within 900 s and ends within 850 s.
   startingDeadlineSeconds: 900
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -17,7 +17,8 @@ spec:
     spec:
       # No retry: a retry would refresh again, and a failed save means the grant may be gone.
       backoffLimit: 0
-      activeDeadlineSeconds: 600
+      # Serial probes: 120 s + 70 s per app, so ten apps fit. 3600 + 900 + 850 = 5350 s < 5400 s heartbeat.
+      activeDeadlineSeconds: 850
       ttlSecondsAfterFinished: 86400
       template:
         metadata:

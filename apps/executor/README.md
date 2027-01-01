@@ -21,7 +21,9 @@
 | Scripts | `scripts/deploy-app.mjs` deploys an app; `scripts/check-connection.mjs` proves a connection's tool list; `scripts/account-health.mjs` is the account-health CronJob; `scripts/seed-monitor-grant.mjs` makes its first grant |
 | The `monitor` bot's grant | SOPS, `monitor-seed-secret.yaml` (the seed), and the Secret `executor-monitor-grant` in the cluster (the rotated grant, never in Git). See "Account alerts" |
 | The Uptime Kuma push tokens and the `monitor` connection UUID | SOPS, `monitor-push-secret.yaml` |
-| Owner, PercyBot and `monitor` passwords and email addresses; the Exa API key (item `Exa API`); the Context7 API key (item `Context7_API`, field `credential`) | 1Password |
+| Owner, PercyBot and `monitor` passwords and email addresses; the Exa API key (item `Exa API`); the Context7 API key (item `Context7_API`, field `credential`); the RevenueCat key (item `RevenueCat Executor key`, field `credential`); the Home Assistant token (item `Home Assistant Executor token`, field `credential`) | 1Password |
+| The Home Assistant token | a long-lived access token named `executor` on Home Assistant's admin account (2027-01-01), entered in the `homeassistant` app's account. Home Assistant logs every call through Executor as that account |
+| The RevenueCat key's scope | a RevenueCat API v2 secret key, read-only, limited to the Optivide project. The owner made it and entered it in the `revenuecat` app's account (2026-12-31) |
 | The Voiceflow key | only in the `voiceflow` app's account. It is a personal key of the owner's Voiceflow account, named `executor-homelab`: all workspaces and projects, read and write, expires 2027-12-27. To replace it, create a new one in Voiceflow (Settings → Personal keys), enter it in the app's account (Apps → voiceflow → Accounts), and run `vf_workspace_list` from the app's Tools tab. If it returns the workspace, delete the old key in Voiceflow |
 | The UUID of each connection | 1Password item `Executor connections` (the owner creates it; not there yet on 2026-12-12), and the client that uses it (below). The repo is public, so this file names connections, not their UUIDs |
 | The VPC Service ID | the Cloudflare account. `wrangler vpc service list` shows it |
@@ -63,8 +65,11 @@ An audience is a closed list: if an app is shared only with `bots`, the owner's 
 | `agentic-coding-school` | `executor-apps/agentic-coding-school` | groups `owners`, `bots` and `monitors` | app-level OAuth account: the owner signs in to Agentic Coding School and approves Executor (2026-12-27) |
 | `superlogical` | `executor-apps/superlogical` | groups `owners`, `bots` and `monitors` | app-level OAuth account: the owner signs in with Discord and approves "Superlogical Beta" (2026-12-27) |
 | `context7` | `executor-apps/context7` | groups `owners`, `bots` and `monitors` | app-level account with the Context7 API key, sent as the header `CONTEXT7_API_KEY` |
+| `revenuecat` | `executor-apps/revenuecat` | groups `owners` and `monitors`. Not `bots`: Percy does not get it | app-level account with the RevenueCat key ("Where things live"), sent as `Authorization: Bearer <key>`. RevenueCat's OAuth accepts only clients it has allowlisted: Executor's sign-in got `invalid_client`, "The client is not registered" (2026-12-31) |
+| `expo` | `executor-apps/expo` | groups `owners` and `monitors`. Not `bots` | app-level OAuth account `service`: the owner signs in to Expo and, on Expo's consent page, sets the role limit to All accounts / Developer (2026-12-31). The app registers its own secret client ("Deploy an app from Git", step 4) |
+| `homeassistant` | `executor-apps/homeassistant` | groups `owners` and `monitors`. Not `bots` | app-level account with the Home Assistant token ("Where things live"), sent as `Authorization: Bearer <token>`. Home Assistant's built-in "Model Context Protocol" server, with all AI tools exposed, administrator account required and read-only off. `ha.h0melab.work` is LAN-only ("Network") |
 
-Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, and for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26. Share any other app with `bots` or `monitors` only if a reply over 1 MiB from it carries no key (design spec, section 5).
+Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26, and for RevenueCat and Expo with `monitors` on 2027-01-01, and for Home Assistant with `monitors` on 2027-01-01. Share any other app with `bots` or `monitors` only if a reply over 1 MiB from it carries no key (design spec, section 5).
 
 ### Connections
 
@@ -72,7 +77,7 @@ A connection sets the apps and tools one account's clients can use.
 
 | Connection | Account | Apps and tools | Clients |
 | --- | --- | --- | --- |
-| `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: all tools. `Executor` app off | Claude Code and Codex on the Mac |
+| `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical`, `context7`, `revenuecat`, `expo` and `homeassistant`: all tools. `Executor` app off | Claude Code and Codex on the Mac. Claude Code allows `mcp__executor__homeassistant_*` without asking (owner, 2027-01-01). Claude Code has no direct RevenueCat server left, and dotfiles deny the Expo plugin's server (`deniedMcpServers`, `serverUrl` `https://mcp.expo.dev/*`), so both go through Executor |
 | `monitor` | `monitor` | specific tools: the probe tool of each app in `scripts/account-health-probes.json`, nothing else. `Executor` app off | the account-health CronJob, through the Service |
 | `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: specific tools, the names in each app's `percy-tools.txt`. `Executor` app off | Percy's Worker, through the VPC Service, since 2026-12-13 |
 
@@ -136,8 +141,14 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
 
 ## Deploy an app from Git
 
-1. In the dashboard, at `/account/tokens`, create a personal access token with the organization scope. "Full account" is not needed. If you cannot use a browser, use the token call in [`drill/README.md`](drill/README.md), "Recreate the state by API", with `https://executor.h0melab.work` in place of `localhost:14400`. These calls have run only against the drill.
-2. Read the organization ID: `GET /api/context` with the token returns it as `organization`.
+1. Get the organization ID and a token. Do not read the ID from `GET /api/context`: on beta.124 it answers `OrganizationForbidden` to an organization token.
+
+   | Route | Steps |
+   | --- | --- |
+   | With a browser | In the dashboard, at `/account/tokens`, create a personal access token with the organization scope ("Full account" is not needed). For the ID, open `https://executor.h0melab.work/api/auth/organization/list` in the same signed-in browser: it is `[0].id` |
+   | Without a browser | Follow [`drill/README.md`](drill/README.md), "Recreate the state by API", in its order, with `https://executor.h0melab.work` in place of `localhost:14400`: sign in for a session cookie, read the ID from `GET /api/auth/organization/list` (`[0].id`), then create the token with that ID. These calls have run only against the drill (beta.84), not against production on beta.124 |
+
+2. Check the token: `GET /api/organizations/<org>/apps` with it answers 200. The organization list itself answers 401 to a token (beta.124, 2027-01-01), so it needs the session cookie.
 3. Deploy. Run it from the repo root, with the token in `EXECUTOR_TOKEN`:
 
    ```sh
@@ -152,7 +163,11 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `POST /api/organizations/<org>/apps/<app>/accounts/app/exa/connections` | `{}`. The reply's `id` is the account request |
    | `POST /api/organizations/<org>/connections/<request id>/submit` | `{"method":"apiKey","fields":{"apiKey":"<Exa key>"}}` |
 
-   For an OAuth app (`agentic-coding-school`, `superlogical`), no key goes in. The owner opens the app in the production dashboard and signs in its account, named `service` in the app's `index.ts`, through the upstream sign-in page.
+   For Context7, RevenueCat and Home Assistant, put the app's provider name in place of `exa` in the first path: `accounts/app/context7/connections`, `accounts/app/revenuecat/connections` or `accounts/app/homeassistant/connections`; Home Assistant's submit body is `{"method":"token","fields":{"token":"<token>"}}`. The owner runs a script that reads the RevenueCat key from 1Password (item `RevenueCat Executor key`, field `credential`) and sends both calls. No agent sees the key.
+
+   For an OAuth app (`agentic-coding-school`, `superlogical`, `expo`), skip the calls. The owner opens the app in the production dashboard and signs in its account, named `service` in the app's `index.ts`, through the upstream sign-in page.
+
+   The `expo` app sets `tokenEndpointAuthMethod: "client_secret_basic"`. That makes Executor register a client with a secret (RFC 7591 dynamic registration). Without it, Executor names its client by a metadata document URL, which Expo must fetch. Expo cannot reach this LAN-only host, so it answers `invalid_client`, "The client is not registered".
 
 5. Set the audience (the table above), in the dashboard or with `GET` and then `PATCH /api/organizations/<org>/apps/<app>/access`, body `{"audience":{"kind":"groups","groups":[<group IDs>]},"revision":<revision from the GET>}`.
 6. Delete the token.
@@ -189,6 +204,8 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `--deny` | a tool outside the grant. The script calls it for real if the grant lets it through, so name one that is safe to run |
 
    If a `--call` tool is not in `--allow`, has no `--input` or is named twice, or if `--call` is given twice, the script exits 2 before it signs in.
+
+   The script expects the `--deny` call to fail with `GrantForbidden`. For a tool of an app that is not in the connection, Executor answers `UnknownTool` instead, and the script prints `FAIL: deny call failed with UnknownTool, not GrantForbidden`. On a connection with all tools of each app, such as `mac` or a check connection, every possible `--deny` tool is of that kind (beta.124, 2027-01-01). If the connection holds all tools, pick as `--deny` a real, safe tool of an app outside the connection, and confirm its name from another connection's tool list first. A misspelled name also gives `UnknownTool`. Then, if `UnknownTool` is the only reason after `FAIL:`, read the result as a pass. The exact-list and revocation checks still must pass.
 
    **Percy's tool list.** Each task that adds an app to `percy` adds its rows here and to the check above.
 
@@ -227,7 +244,7 @@ An app's upstream key or sign-in can break while Executor itself stays up, and t
 
 | Failure | Monitor goes down | Alert |
 | --- | --- | --- |
-| the upstream refuses the key or sign-in | at the next successful probe's `down` push: within 85 minutes of the break (a run starts up to 900 s late and lasts up to 600 s) | 5 minutes later |
+| the upstream refuses the key or sign-in | at the next successful probe's `down` push: within 89 minutes 10 seconds of the break (a run starts up to 900 s late and lasts up to 850 s) | 5 minutes later |
 | an Executor error, a timeout, a failed push, or a skipped or failed run | for each monitor that got no push, when the 5400 s heartbeat since its last push runs out, even if every service is fine | 5 minutes later |
 | a run exits 1 (a failed step before the probes, a probe with no push, or a failed push) | monitors that got no push follow the heartbeat rule above; an explicit `down` push still takes effect at once | `JobFailed` also fires after 5 minutes |
 
@@ -237,7 +254,7 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | --- | --- |
 | route | a probe call per app through a bot connection; no owner token in the cluster (owner, 2026-12-27) |
 | credentials | the `monitor` grant (seed in SOPS, rotated copy in `executor-monitor-grant`); the push tokens and connection UUID in `monitor-push-secret.yaml` |
-| monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical` |
+| monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo`, `homeassistant` |
 | push monitors | Uptime Kuma, `executor: <app>`, push type, heartbeat 5400 s, 0 retries |
 
 **When an alert fires.** Read the log of the latest Job: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
@@ -251,10 +268,13 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | `FAIL: saved grant has a malformed seed_id` or `FAIL: the saved grant is incomplete …` | the Secret `executor-monitor-grant` holds a broken grant. A new seed cannot replace a saved grant whose `seed_id` is malformed or empty, and Flux never overwrites this Secret (`IfNotPresent`) | first run `kubectl -n executor delete secret executor-monitor-grant`, then `fr`: Flux recreates the Secret empty. Then Re-grant; the next run takes the new seed. Delete the Secret before you re-grant. The Job cannot use the broken grant. If you delete the Secret after the new seed goes live, you may discard a token the Job has already rotated and saved. The drill below confirmed recovery when Flux recreated the Secret before the new seed went live. |
 | another `FAIL:` line (`read Secrets`, `config`, `metadata`, or `refresh` with a timeout) | a Secret, a Role rule or the Executor Service is missing or down | compare `account-health-*.yaml` and the Secrets with Git, and check that the `executor` pod is ready |
 | `<app>: up, push failed (<reason>)` or `<app>: down, push failed (<reason>)` | the Job could not confirm the push: Uptime Kuma refused it or did not answer | check that the push monitor `executor: <app>` exists and is active, that its token in `monitor-push-secret.yaml` matches, and that Uptime Kuma is up. If the probe said `down`, also follow the next row |
-| `<app>: down` | the upstream answered the probe with an error. That is often a refused key or sign-in, but an upstream outage or a probe input it no longer accepts gives the same result | from Claude Code, call the app's probe tool (`scripts/account-health-probes.json`) through Executor and read the error. If it refuses the key, enter a new one in the app's account (Apps → `<app>` → Accounts); "Where things live" says where each key comes from. If it refuses the sign-in (agentic-coding-school, superlogical), the owner signs the app's account in again there |
+| `<app>: down` | the upstream answered the probe with an error. That is often a refused key or sign-in, but an upstream outage or a probe input it no longer accepts gives the same result | from Claude Code, call the app's probe tool (`scripts/account-health-probes.json`) through Executor and read the error. If it refuses the key, enter a new one in the app's account (Apps → `<app>` → Accounts); "Where things live" says where each key comes from. If it refuses the sign-in (agentic-coding-school, superlogical, expo), the owner signs the app's account in again there |
 | `<app>: no push (<code>)` | Executor refused the call, or the call timed out or gave an unreadable reply. `GrantForbidden` means the `monitor` connection cannot reach the app | for `GrantForbidden`, check steps 1-2 of "Add an app to the monitored set" for that app. Otherwise check the `executor` pod and the app's upstream |
 
-**Accepted gap.** Neither agentic-coding-school nor superlogical offers a way to make its sign-in fail on purpose, so their `down` path is untested (owner, 2026-12-27).
+| App | `down` path |
+| --- | --- |
+| `agentic-coding-school`, `superlogical` | untested. The owner accepted this gap (2026-12-27): neither service offers a way to make its sign-in fail on purpose |
+| `revenuecat`, `expo`, `homeassistant` | untested. The owner has neither run nor waived the failure drill: revoke the key, token or sign-in at the provider, see the alert, reconnect |
 
 **Add an app to the monitored set.**
 
@@ -263,7 +283,9 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 3. Add a push monitor `executor: <app>` in Uptime Kuma (push type, 5400 s, 0 retries), and check that it is active, not paused.
 4. In one PR: add the probe to `scripts/account-health-probes.json` and to the test that pins that list, and add the push token under the app's slug to `monitor-push-secret.yaml` (`sops edit`).
 
-The Job runs the probes one after another. Its worst case is 120 s before the first probe (four stages with 30 s timeouts; the two Secret reads run together) plus 70 s per app (60 s call, 10 s push), and it must end within `activeDeadlineSeconds: 600`. So six apps fit. A seventh needs a higher deadline, and 3600 + 900 + the deadline must stay under the 5400 s heartbeat, or a healthy monitor can go down between runs.
+The Job runs the probes one after another. Its worst case is 120 s before the first probe (four stages with 30 s timeouts; the two Secret reads run together) plus 70 s per app (60 s call, 10 s push), and it must end within `activeDeadlineSeconds: 850`. So ten apps fit. An eleventh needs a higher deadline, and 3600 + 900 + the deadline must stay under the 5400 s heartbeat, or a healthy monitor can go down between runs. At 850 that sum is 5350 s, 50 s under the heartbeat.
+
+The Job reads a push token for every app in `scripts/account-health-probes.json` before it refreshes the grant. If the Secret lacks one, the run logs `FAIL: config: ENOENT` and pushes nothing for any app. So the probe and its push token must reach the cluster in the same PR.
 
 **Re-grant.** Use it after a run logs a failed refresh or save, or after a rebuild:
 
@@ -436,20 +458,33 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
    - the ready endpoint in the EndpointSlice (Upgrade step 4) has `targetRef.uid` equal to that pod's UID.
 7. Merge a PR that restores the `ingress:` rules. Sign in to the dashboard from the Mac.
 8. Recreate the state in "State to recreate after a rebuild":
-   - Deploy the apps from Git and enter the Exa and Context7 keys ("Deploy an app from Git", step 4; for Context7 put `context7` in place of `exa` in the account path).
-   - The owner signs in the `service` account of agentic-coding-school and of superlogical ("Deploy an app from Git", step 4).
+   - Deploy the apps from Git and enter the Exa, Context7 and RevenueCat keys and the Home Assistant token ("Deploy an app from Git", step 4). The owner enters the RevenueCat key and the Home Assistant token with a script that reads them from 1Password ("Where things live").
+   - The owner signs in the `service` account of agentic-coding-school, superlogical and expo ("Deploy an app from Git", step 4).
    - Make the groups and audiences, and invite the bot accounts (`monitor` included).
    - The Voiceflow key was only in the lost volume: create a new personal key in Voiceflow ("Where things live"), enter it in the `voiceflow` app's account, and delete the old `executor-homelab` key in Voiceflow. In the quarterly drill, production still uses `executor-homelab`: never delete it there. Use a temporary key, as [`drill/README.md`](drill/README.md) says.
-9. Recreate each connection, signed in as its account. In the dashboard, a new connection gets a new UUID, so each client's URL changes. To keep the old URL, create the connection through the API with the old UUID as its `id`: `POST /api/organizations/<org>/mcp-connections`, with the account's session cookie and the header `Origin: https://executor.h0melab.work`, body `{"id":"<UUID>","name":"<name>","apps":[<one entry per app>]}`, where each entry is `{"app":"<app ID>","runsAs":[{"kind":"app"}],"tools":<tools>}`:
+9. Recreate each connection, signed in as its account. In the dashboard, a new connection gets a new UUID, so each client's URL changes. To keep the old URL, create the connection through the API with the old UUID as its `id`: `POST /api/organizations/<org>/mcp-connections`, with the account's session cookie (a personal access token gets 401 on beta.124) and the header `Origin: https://executor.h0melab.work`, body `{"id":"<UUID>","name":"<name>","apps":[<one entry per app>]}`, where each entry is `{"app":"<app ID>","runsAs":[{"kind":"app"}],"tools":<tools>}`:
 
    | Connection | Signed in as | Apps and `<tools>` |
    | --- | --- | --- |
-   | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`, each `{"kind":"all"}` |
+   | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical`, `context7`, `revenuecat`, `expo` and `homeassistant`, each `{"kind":"all"}` |
    | `monitor` | `monitor` | for each app in `scripts/account-health-probes.json`: `{"kind":"selected","names":["<tool>"]}`. A new connection allows every tool, so check the selection before the sign-in in step 11 |
    | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
-   The drill on 2026-12-13 created `mac` and `percy` this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the five-app `mac` and `percy` bodies. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
-10. Sign each client in again (Add a Mac client). On the sign-in screen, set **Tools** to "All tools" for Claude Code and leave "Legacy" for Codex. The grant keeps that choice. Claude Code's allow list names `<app>_<tool>` tools, which a Legacy grant does not list. From each Mac client, run one Exa search and one call each of `vf_workspace_list`, `list_classes` (agentic-coding-school), `list_changelog` (superlogical) and `query-docs` (context7). Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
+   The drill on 2026-12-13 created `mac` and `percy` this way, with `exa` only, each with a fresh UUID as its `id`. `check-connection.mjs` passed on the bot's UUID, with Exa only. Nobody has run the eight-app `mac` body or the five-app `percy` body. If the drill finds `percy` granting a tool not in that app's `percy-tools.txt`, remove it and rerun the bot check.
+10. Sign each client in again (Add a Mac client). On the sign-in screen, set **Tools** to "All tools" for Claude Code and leave "Legacy" for Codex. The grant keeps that choice. Claude Code's allow list names `<app>_<tool>` tools, which a Legacy grant does not list. From each Mac client, run one call per app:
+
+    | App | Tool | Input |
+    | --- | --- | --- |
+    | `exa` | `web_search_exa` | any search |
+    | `voiceflow` | `vf_workspace_list` | `{}` |
+    | `agentic-coding-school` | `list_classes` | `{}` |
+    | `superlogical` | `list_changelog` | `{}` |
+    | `context7` | `query-docs` | any library |
+    | `revenuecat` | `list-projects` | `{}` |
+    | `expo` | `simulator_list` | as in `scripts/account-health-probes.json` |
+    | `homeassistant` | `llm__GetDateTime` | `{}` |
+
+    Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
 11. Account alerts:
     1. If `monitor` got a new connection UUID, put it in the `connection` key of `monitor-push-secret.yaml`.
     2. If Uptime Kuma lost its push monitors, remake them ("Account alerts") and put the new tokens in `monitor-push-secret.yaml`.
