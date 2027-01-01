@@ -30,6 +30,7 @@ and the house through the same Executor URL the Mac uses.
 | On the Mac, Claude Code and Codex talk to mirroir's LaunchAgent directly on loopback (`http://127.0.0.1:8765/mcp`, serve token), so the phone keeps working on the Mac while Executor is down. Other machines reach mirroir through Executor. `mac` does not get mirroir | owner, 2027-01-01: "Q1: yes" |
 | After its gates, the Mac drops its direct `homeassistant` registration and uses Executor | author's reading of "hub for all MCPs" and of the phase 3 removal gate |
 | Every project on the Mac, in Claude Code and Codex, gets Home Assistant through `mac`. The projects that switch mirroir off today (career-ops, religious_youtube, the home folder) get the loopback mirroir, unless their switch is kept | owner, 2027-01-01: "Q2: yes" |
+| mirroir's live viewer is on, reached through the same Traefik route | owner, 2027-01-01: "yes" (to: include the live viewer) |
 | mirroir gets no account-health probe; Home Assistant gets one | author's call: mirroir fails whenever the Mac sleeps, locks or closes iPhone Mirroring, so an hourly probe would alert on normal use |
 
 ## Goals, non-goals, anti-goals
@@ -40,7 +41,8 @@ and the house through the same Executor URL the Mac uses.
 | Goal | Later, each worker host reaches both through its Executor connection |
 | Goal | One process on the Mac, mirroir's LaunchAgent, controls the phone, not one process per agent session |
 | Non-goal | Reaching the phone or the house from outside the LAN. Nothing new goes into the Cloudflare Tunnel |
-| Non-goal | mirroir's viewer (`--viewer`) and its relay |
+| Goal | The owner watches and drives the phone from any LAN machine's browser at `https://iphone.h0melab.work/viewer/` (mirroir's live viewer) |
+| Non-goal | mirroir's relay, and its VNC port from other machines (it stays on the Mac's loopback) |
 | Anti-goal | A LAN device other than the four cluster nodes reaching mirroir's port |
 | Anti-goal | Losing a Home Assistant capability the Mac has today without the owner knowing (removal gate) |
 | Anti-goal | A mirroir or Home Assistant grant that the owner did not approve |
@@ -106,7 +108,7 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
    - the rule is still active after a reboot.
 3. Create an EC P-256 key and a self-signed certificate with the DNS SAN `iphone.h0melab.work`, valid
    10 years, in `~/.mirroir-mcp/tls/` (key mode 0600). The builder writes the script; the owner runs it.
-4. Run `mirroir-mcp install-agent --public-url https://iphone.h0melab.work --public-port 8443`, then the
+4. Run `mirroir-mcp install-agent --public-url https://iphone.h0melab.work --public-port 8443 --viewer`, then the
    `launchctl bootstrap` command it prints. Grant Screen Recording and Accessibility to "mirroir serve".
    Port 8443 keeps 443 free and needs no root.
 
@@ -144,7 +146,7 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
 | Namespace `mirroir-proxy` | `apps/mirroir-proxy/` | holds only routing objects, no pods |
 | Service (no selector) + EndpointSlice | same | `192.168.1.39:8443`. The Service carries Traefik's annotations for `https` as the backend scheme and for the ServersTransport below |
 | ServersTransport | same | `serverName: iphone.h0melab.work`, root CA from a ConfigMap. No `insecureSkipVerify`. The builder checks the installed CRD's field for a ConfigMap root and that Traefik may read ConfigMaps in this namespace. PR 2 first ships a test certificate that is not the Mac's, for M1; PR 2b replaces it with the Mac's certificate (public material) |
-| Certificate + Ingress | same | `iphone.h0melab.work`, `letsencrypt-prod`, the usual middlewares except the CSP and rate limit, which break MCP; `passHostHeader` stays on, because mirroir answers 421 to any other Host |
+| Certificate + Ingress | same | `iphone.h0melab.work`, `letsencrypt-prod`, the usual middlewares except the CSP and rate limit, which break MCP; `passHostHeader` stays on, because mirroir answers 421 to any other Host. The one route covers `/mcp`, OAuth, `/viewer/` and the viewer's WebSocket `/rfb`. mirroir requires the WebSocket's `Origin` to equal `https://iphone.h0melab.work`, so no middleware may rewrite it |
 | Traefik NetworkPolicy | `infrastructure/controllers/traefik/networkpolicy.yaml` | egress to `192.168.1.39/32` TCP 8443 |
 
 Kyverno's NetworkPolicy rule matches pods and workload controllers, so a namespace without pods needs no
@@ -233,7 +235,7 @@ step 2 merges.
 2. Home Assistant: H1, then G1–G9 from the phase 3 plan. G9's removal gate compares tool names,
    descriptions and schemas. The lists differ by design, so the owner accepts each difference by name.
 3. mirroir, Mac steps 1–5, then PR 2 and PR 2b with M1, then M2 on `p3-check`.
-4. mirroir, Mac step 6 with M3 and M5.
+4. mirroir, Mac step 6 with M3 and M5, then M6 (the viewer).
 5. mirroir, G1–G5 on `p3-check`. G6–G9 wait for the worker-host design, because no connection gets
    mirroir until a worker host exists.
 
@@ -258,6 +260,7 @@ If a step fails, the builder reverts only that step's change:
 | M2 | Does mirroir accept Executor's dynamic registration with `client_secret_basic` and its callback, does `auth approve` work in the owner's browser, and do screenshots come through? | the Executor account shows connected; `auth list` shows the grant with `everything`; `describe_screen` returns the screen text; `screenshot` returns an image content block of the expected size; one input, `press_home` on the Home Screen, succeeds. If the image is lost or cut, or the input is refused, the builder stops and the owner decides |
 | M3 | Do Claude Code and Codex on the Mac work against the LaunchAgent on loopback, and does the old stdio server clash with it? | each client runs `describe_screen` and `press_home` through loopback. If the two servers clash, the old registration goes before the LaunchAgent serves |
 | M4 | What do agents see of mirroir's instructions through Executor? | the builder records it and adds the missing instructions to the README |
+| M6 | Does the viewer work through Traefik? | From a LAN machine other than the Mac, the owner opens `https://iphone.h0melab.work/viewer/`, approves the sign-in on the Mac, and sees the live screen. After `auth access <id> everything`, one click on the Home Screen acts. While an agent's call runs, the page shows that an agent is driving. If the sign-in fails, the viewer waits for a mirroir fix and agents go on; the builder records the failure and the mirroir version |
 | M5 | What happens if two clients drive the phone at once? | the builder records it. mirroir's docs say it runs one tool call at a time, not one whole task at a time. If nothing stops two tasks interleaving, the README rule in Risks stands |
 | H1 | Does Home Assistant's `/api/mcp` take a long-lived token as a Bearer, through Executor, and which tools does it list? | the account check passes, a read call returns states, the tool list is recorded |
 
@@ -265,8 +268,9 @@ If a step fails, the builder reverts only that step's change:
 
 | Risk | Consequence | Handling |
 | --- | --- | --- |
-| Every holder of phone access can use every tool, typing included. The holders: any local client with the serve token; `p3-check` during its window; later each worker connection. Only `blockedApps` limits which apps open, and neither Executor nor mirroir asks before an action | a message sent or a purchase made by an agent | the owner's choice ("2. no"). The calling agent's own checks remain: Claude Code's auto mode, Codex's auto-reviewer on `call` and `execute`. Revoking `mac` does not remove local access; stopping the LaunchAgent or `mirroir pause` does |
+| Every holder of phone access can use every tool, typing included. The holders: any local client with the serve token; `p3-check` during its window; later each worker connection; each browser the owner approved for the viewer with `everything`. Only `blockedApps` limits which apps open, and neither Executor nor mirroir asks before an action | a message sent or a purchase made by an agent | the owner's choice ("2. no"). The calling agent's own checks remain: Claude Code's auto mode, Codex's auto-reviewer on `call` and `execute`. Revoking `mac` does not remove local access; stopping the LaunchAgent or `mirroir pause` does |
 | Two agents drive the phone at once | one agent types into a screen the other opened; some actions cannot be undone | the README says one phone-driving session at a time; M5 records what mirroir itself does |
+| The viewer streams the live screen, including messages and one-time codes, to each approved browser | a browser left signed in on a shared machine shows the phone | viewer grants start watch-only; the owner revokes a grant with `mirroir-mcp auth revoke <grant-id>`, which closes its viewer within a second |
 | The Mac's address changes | mirroir unreachable through Executor until the EndpointSlice is updated | DHCP reservation (Mac step 1) |
 | The firewall is off while the LaunchAgent listens | any LAN device reaches the sign-in page | firewall before the listener (Mac steps 2 and 4); the check after each reboot and macOS update |
 | mirroir's author has not tested `auth approve` with a real browser or the LaunchAgent on a public port | the sign-in may fail | spike M2 before any cluster change is kept |
