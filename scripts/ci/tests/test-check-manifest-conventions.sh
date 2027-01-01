@@ -25,6 +25,7 @@ new_repo() {
   local paths=("$@") f
   if [ "${#paths[@]}" -eq 0 ]; then
     mapfile -t paths < <(cd "$fixtures" && find . -name '*.fixture' | sed -e 's|^\./||' -e 's|\.fixture$||')
+    wait "$!" || exit
   fi
   for f in "${paths[@]}"; do
     mkdir -p "$case_dir/$(dirname "$f")"

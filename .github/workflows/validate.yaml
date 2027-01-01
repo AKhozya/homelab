@@ -231,6 +231,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-yq
+      - name: Offline tests for the check
+        run: scripts/ci/tests/test-check-init-resources.sh
       - run: scripts/ci/check-init-resources.sh
 
   image-pin:

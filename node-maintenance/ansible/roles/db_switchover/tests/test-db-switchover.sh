@@ -997,6 +997,7 @@ t_worker_read_fails() {
   chk "worker_read_fails: 3 attempts" 3 "$(kcalls)"
   local -a at
   mapfile -t at < <(sed -n 's/.*attempt [0-9] of .* started_at=\([0-9]*\) failed.*/\1/p' "$T/log/runs/run-A.log")
+  wait "$!" || bad "worker_read_fails: the run log cannot be read"
   chk "worker_read_fails: 3 attempt times logged" 3 "${#at[@]}"
 }
 

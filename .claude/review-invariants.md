@@ -164,6 +164,14 @@ For any pre-commit reviewer (the opposite-family peer loop in AGENTS.md). The re
   |---|---|
   | `A && B \|\| C && D` | CI: the ast-grep rule `scripts/ci/ast-grep/and-or-elif.yml`, in `*.sh` and `*.bash` files and in the shell that `check-embedded-shell.sh` reads. shellcheck 0.12 reports nothing on it, even at `-S info` (probed 2026-12-04) |
   | `A && B \|\| C` | review: it runs `C` if `B` fails. In this repo it is mostly a guard or an `&& echo 1 \|\| echo 0` idiom, so a rule would flag correct code |
+- A script can lose the exit status of a command that failed, and go on with half of its output. Five incidents each of the first two forms came from reviews in December 2026.
+
+  | Form | Checked by |
+  |---|---|
+  | `mapfile -t a < <(cmd)` without `wait "$!" \|\| exit` on the next line | CI: the ast-grep rule `mapfile-hides-failure.yml`. `agents/` is exempt: fix the script in dotfiles |
+  | `( set -e; ... ) \|\| x`, or such a group in `if`, `while`, `until` or `!` | CI: the ast-grep rule `errexit-off-in-condition.yml` |
+  | `while read ...; done < <(cmd)` | review |
+  | a function that relies on `set -e` and runs in a condition | review. shellcheck's SC2310 reports 564 places here, most of them correct (2027-01-01) |
 - Under `pipefail`, `A | grep -q X` can fail on a match. `grep -q` exits at the first match, and a later write by `A` can then kill it with SIGPIPE, which bash reports as status 141. `seq 1 200000 | grep -q 1` returns 141 with pipefail set (probed 2026-10-04). Test a captured value instead: in Bash, `grep -q X <<<"$out"`. `<<<` is a syntax error in `/bin/sh`, so a `sh` script writes the output to a file and runs `grep -q X "$file"`. CI's shellcheck 0.12 reports the pipe as SC2337 in `*.sh` and `*.bash` files, in workflow `run:` blocks, and in the shell that `scripts/ci/check-embedded-shell.sh` reads (its header lists the forms). In a `sh` script, ignore the SC2337 hint to use `<<<`. Check it by hand everywhere else:
   - extensionless scripts such as `agent-diag`
   - ansible `shell:` tasks

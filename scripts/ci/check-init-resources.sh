@@ -15,7 +15,11 @@ command -v yq >/dev/null || {
 
 mapfile -t files < <(grep -rl 'initContainers:' \
   apps infrastructure monitoring \
-  --include='*.yaml' 2>/dev/null || true)
+  --include='*.yaml')
+wait "$!" || {
+  echo "grep failed, or found no manifest with init containers" >&2
+  exit 2
+}
 
 fail=0
 for f in "${files[@]}"; do

@@ -28,6 +28,7 @@ docker info >/dev/null 2>&1 || {
 
 full=0
 mapfile -t all < <(cd "$HERE/scenarios" && ls -- *.sh | sed 's/\.sh$//')
+wait "$!" || exit
 if [ "$#" -eq 0 ]; then
 	full=1
 	set -- "${all[@]}"
@@ -141,6 +142,7 @@ fi
 scripts=()
 for name in "$@"; do scripts+=("$(sed -n 's/^SCRIPT=//p' "$HERE/scenarios/$name.sh")"); done
 mapfile -t scripts < <(printf '%s\n' "${scripts[@]}" | sort -u)
+wait "$!" || exit
 for s in "${scripts[@]}"; do
 	base="${s##*/}"
 	cat "$work"/trace/*/xtrace 2>/dev/null | sed -n "s/^+*${base}:\([0-9]*\): .*/\1/p" | sort -u >"$work/covered"

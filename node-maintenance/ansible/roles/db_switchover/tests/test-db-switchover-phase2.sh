@@ -1131,6 +1131,7 @@ t_child_holds_stderr() {
 # ---------------------------------------------------------------- runner
 
 mapfile -t ALL < <(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')
+wait "$!" || exit
 if [[ ${1:-} == --list ]]; then
   printf '%s\n' "${ALL[@]}"
   exit 0
