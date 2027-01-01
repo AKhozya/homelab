@@ -1,6 +1,6 @@
 # Executor phase 3 addendum: mirroir and Home Assistant behind Executor
 
-Date: 2027-01-01. Status: approved by the owner 2027-01-01 ("approve"). Extends
+Date: 2027-01-01. Status: the owner approved it on 2027-01-01 ("approve"). The same day the owner amended MR3, MR5 and the Percy path ("agree with all 3"). Extends
 [the phase 3 design](2026-12-31-executor-phase3-design.md), whose rules apply here. If this addendum changes a rule, follow the addendum. The phase 3 plan defines the gates G1–G9, N5, N6 and the removal gate,
 in `~/.claude/project-plans/homelab/2026-12-31-executor-phase3.md`
 (dotfiles), section "Gate procedures"; that copy is authoritative.
@@ -31,6 +31,9 @@ and the house through the same Executor URL the Mac uses.
 | After its gates, the Mac drops its direct `homeassistant` registration and uses Executor | author's reading of "hub for all MCPs" and of the phase 3 removal gate |
 | Every project on the Mac, in Claude Code and Codex, gets Home Assistant through `mac`. The projects that switch mirroir off today (career-ops, religious_youtube, the home folder) get the loopback mirroir. If the owner wants a project's switch kept, the builder keeps it | owner, 2027-01-01: "Q2: yes" |
 | mirroir's live viewer is on; browsers reach it through the same Traefik route | owner, 2027-01-01: "yes" (to: include the live viewer) |
+| The Mac's firewall loads at every boot, and no process stops mirroir if the firewall's rules go away. mirroir's own sign-in then guards the port from the LAN (MR3) | owner, 2027-01-01: "agree with all 3" (to: drop the start/stop guard, which two plan reviews in a row found serious gaps in) |
+| The mirroir app's own updates are off from the start; the owner updates by hand from the README (MR5) | owner, 2027-01-01: "agree with all 3" |
+| Percy's Workers VPC path into Executor, which skips Cloudflare Access, may reach both apps through any connection that holds them. `percy` holds neither | owner, 2027-01-01: "agree with all 3" (to: accept the path rather than make Executor LAN-only) |
 | mirroir gets no account-health probe; Home Assistant gets one | author's call: mirroir fails whenever the Mac sleeps, locks or closes iPhone Mirroring, so an hourly probe would alert on normal use |
 
 ## Goals, non-goals, anti-goals
@@ -40,10 +43,10 @@ and the house through the same Executor URL the Mac uses.
 | Goal | On the Mac, Claude Code and Codex reach Home Assistant through Executor and mirroir through its LaunchAgent |
 | Goal | Later, each worker host reaches both through its Executor connection |
 | Goal | One process on the Mac, mirroir's LaunchAgent, controls the phone, not one process per agent session |
-| Non-goal | Reaching the phone or the house from outside the LAN. Nothing new goes into the Cloudflare Tunnel |
+| Non-goal | Reaching the phone or the house from outside the LAN. Nothing new goes into the Cloudflare Tunnel. The one exception is Percy's existing Workers VPC path into Executor, which the owner accepted: a connection that holds either app can use it over that path, and `percy` holds neither |
 | Goal | The owner watches and drives the phone from any LAN machine's browser at `https://iphone.h0melab.work/viewer/` (mirroir's live viewer) |
 | Non-goal | mirroir's relay, and its VNC port from other machines (it stays on the Mac's loopback) |
-| Anti-goal | A LAN device other than the four cluster nodes reaching mirroir's port |
+| Anti-goal | A LAN device other than the four cluster nodes reaching mirroir's port while the firewall rules are loaded, or using mirroir without an approved grant if the firewall rules are missing |
 | Anti-goal | Losing a Home Assistant capability the Mac has today without the owner knowing (removal gate) |
 | Anti-goal | A mirroir or Home Assistant grant that the owner did not approve |
 
@@ -60,7 +63,7 @@ mirroir (owner picked A on 2027-01-01):
 Option A's trade-offs:
 
 - The Mac's certificate lasts 10 years; renewal is below.
-- The Mac's firewall admits only the four node addresses. Traefik's traffic leaves with a node address, and so does the traffic of any pod whose policy allows LAN egress (Home Assistant's does). mirroir's sign-in still guards the port.
+- The Mac's firewall admits only the four node addresses. Traefik's traffic leaves with a node address, and so does the traffic of any pod whose policy allows LAN egress (Home Assistant's does). mirroir's sign-in still guards the port, and is the only guard if the firewall rules are ever missing (MR3).
 - mirroir sees every client as Traefik.
 
 Home Assistant:
@@ -105,9 +108,9 @@ sessions still run their own stdio copies.
 | --- | --- | --- |
 | MR1 | keep the Mac's wired address fixed (`192.168.1.39`, a DHCP reservation in the eero app) | the reservation exists |
 | MR2 | admit TCP 8443 only from the four node addresses (`192.168.1.127`, `.129`, `.126`, `.231`), over IPv4 and IPv6, with a pf anchor that survives reboots and macOS updates without editing `/etc/pf.conf` | M0: a node connects; the NAS does not |
-| MR3 | never let the public listener serve without MR2's rules: no login, reboot, app start or app update starts it around them, and if the rules go away it stops within 60 seconds. The owner accepts that window by approving this design | M0 |
+| MR3 | load MR2's rules at every boot, before anyone logs in, and load them before the public listener first starts. Nothing stops the listener if the firewall rules are missing later; the owner accepts that mirroir's sign-in (a code generated on the Mac and entered on mirroir's sign-in page, then a grant) then guards the port from any LAN device. The owner reruns the README's firewall check after each macOS update | M0 |
 | MR4 | serve an EC P-256 certificate with the DNS SAN `iphone.h0melab.work`, valid 10 years, key mode 0600, that Traefik pins | M1 |
-| MR5 | keep the menu bar app as the one install. The public configuration (`--public-url https://iphone.h0melab.work --public-port 8443 --viewer`) replaces the loopback agent, and the saved loopback configuration can be restored. If an app update would break MR3 or drop the public address, updates become manual (`updateCheck: false`, steps in the README) | M0 |
+| MR5 | keep the menu bar app as the one install. The public configuration (`--public-url https://iphone.h0melab.work --public-port 8443 --viewer`) replaces the loopback agent, and the builder can restore the saved loopback configuration. The app's own updates are off from the start (`updateCheck: false`); the owner updates by hand with the README's steps, which keep the public configuration | M0 |
 | MR6 | run one phone server at a time during the switch: the old stdio copies stop before the public configuration starts, and none runs beside the LaunchAgent until M3 shows that they can | M3 |
 | MR7 | point Claude Code and Codex on the Mac at the LaunchAgent on loopback (the app's Connect, if its entry does that), and give the three projects that switch mirroir off today (career-ops, religious_youtube, the home folder) mirroir, except any the owner keeps off | M3, and a new session in each project |
 | MR8 | give every step an undo that restores the previous working state, leaves no public listener without MR2 and no two competing servers, and is proven by a new session driving the phone | the plan's undo checks |
@@ -132,7 +135,7 @@ policy of its own. Nothing goes into `cloudflared-config-secret.yaml`.
 **Executor app `mirroir`:** `oauth2({ discover: "https://iphone.h0melab.work/mcp", tokenEndpointAuthMethod: "client_secret_basic" })`,
 hosts `["iphone.h0melab.work"]`, app account `service`. The secret client forces dynamic
 registration. mirroir fetches a client metadata document only from public addresses, and Executor
-is LAN-only, the same reason as Expo.
+has no public address (Percy reaches it through a private Workers VPC path), the same reason as Expo.
 
 Sign-in (G4a):
 
@@ -236,7 +239,7 @@ If a step fails, the builder reverts only that step's change:
 | N7 | Does PR 1 let Executor reach the two names through Traefik, and still not reach three unrelated private destinations? | From the Executor pod (`kubectl exec`, which the owner approves): name lookups, one HTTPS fetch, and TCP connection attempts with a 5-second timeout. Before the merge: both names fail to resolve; the negative controls below fail. After it: both names resolve to Traefik's ClusterIP; `https://ha.h0melab.work` answers with a valid certificate; the negative controls still fail. Negative controls, each a TCP connection attempt: a node's SSH port (`192.168.1.129:65300`), the NAS (`192.168.1.136:443`), and vmsingle's ClusterIP on its service port. A control fails only if the connection times out or is refused; a completed TCP handshake counts as an answer, even if the application then rejects the request. If a control answers before the merge, the baseline is wrong and the builder stops to find why. If one answers only after, the builder reverts PR 1. N7 does not test isolation between Traefik hosts: any host Traefik serves is reachable, which the Risks table accepts |
 | M1 | Does `serve` start with the self-signed EC certificate, and does Traefik verify it? | After PR 2, with the test certificate: `curl https://iphone.h0melab.work/mcp` from the LAN fails, and Traefik's log names a certificate verification error for this backend (not a refused or timed-out connection). After PR 2b: the same request gets mirroir's 401 with its `WWW-Authenticate` |
 | M2 | Does mirroir accept Executor's dynamic registration with `client_secret_basic` and its callback, does `auth approve` work in the owner's browser, and do screenshots come through? | the Executor account shows connected; `auth list` shows the grant with `everything`; `describe_screen` returns the screen text; `screenshot` returns an image content block of the expected size; one input, `press_home` on the Home Screen, succeeds. If Executor omits or truncates the image, or mirroir refuses the input, the builder stops and the owner decides |
-| M0 | Does the Mac setup meet MR2, MR3 and MR5? | every check the plan defines for them passes, including a reboot with the firewall broken on purpose and the app's update path. If any fails, the public listener stops, the saved loopback configuration returns (MR8), and the builder goes no further with mirroir |
+| M0 | Does the Mac setup meet MR2, MR3 and MR5? | every check the plan defines for them passes: (1) `updateCheck` is `false` before the first public start; (2) a node connects, and other LAN hosts do not, over IPv4 and IPv6; (3) after a reboot the boot service loads the rules before login; (4) the app keeps the public configuration across a quit and a login; (5) with the rules removed on purpose, another LAN host reaches only mirroir's sign-in, and then the builder restores the rules and repeats check 2. If any fails, the public listener stops, the saved loopback configuration returns (MR8), and the builder goes no further with mirroir |
 | M3 | Do Claude Code and Codex on the Mac work against the LaunchAgent on loopback, and does the old stdio server clash with it? | each client runs `describe_screen` and `press_home` through loopback. Then the builder starts one old stdio server next to the LaunchAgent and runs one `describe_screen` through each. The builder records whether either fails. If they clash, the README says the old server must never run while the LaunchAgent does |
 | M4 | What do agents see of mirroir's instructions through Executor? | the builder records it and adds the missing instructions to the README |
 | M6 | Does the viewer work through Traefik, and do its limits hold? | From a LAN machine other than the Mac, the owner opens `https://iphone.h0melab.work/viewer/`, approves the sign-in on the Mac, and sees the live screen. Before `auth access`, a click has no effect and the page says why. After `auth access <id> everything`, one click on the Home Screen acts. While an agent's call runs, the page shows that an agent is driving, and mirroir drops a click. After `auth revoke <id>`, the stream stops within 5 seconds. The builder records each result |
@@ -251,8 +254,8 @@ If a step fails, the builder reverts only that step's change:
 | Two agents drive the phone at once | one agent types into a screen the other opened; some actions cannot be undone | the README says one phone-driving session at a time, an open viewer included; M5 records what mirroir itself does |
 | The viewer streams the live screen, including messages and one-time codes, to each approved browser | a browser left signed in on a shared machine shows the phone | viewer grants start watch-only; the owner revokes a grant with `mirroir-mcp auth revoke <grant-id>`, which closes its viewer within 5 seconds (M6 checks this) |
 | The Mac's address changes | Executor cannot reach mirroir until the builder updates the EndpointSlice | DHCP reservation (MR1) |
-| A mirroir app update rewrites the LaunchAgent | the listener starts without the firewall check, or loses the public address | M0 checks the update path; if it bypasses the mechanism, updates stay manual (`updateCheck: false`) |
-| The firewall is off while the LaunchAgent listens | any LAN device reaches the sign-in page | MR3, checked by M0 |
+| A mirroir app update rewrites the LaunchAgent | the listener loses the public address | the app's updates are off (`updateCheck: false`); the README's manual update keeps the public configuration |
+| The firewall rules are missing while the LaunchAgent listens, for example after a macOS update or `pfctl -d` | any LAN device reaches mirroir's sign-in page; nothing gets further without a code generated on the Mac and entered on mirroir's sign-in page, then a grant | the owner accepted this (MR3). The boot service loads the rules at every boot; M0 checks the fallback; the owner reruns the README's check after each macOS update |
 | mirroir's author has not tested `auth approve` with a real browser or the LaunchAgent on a public port | the sign-in may fail | spike M2 runs after PR 2 and PR 2b; if it fails, the builder reverts PR 2 and PR 2b (PR 1 stays, since Home Assistant uses it) |
 | Executor's egress now reaches Traefik | the policy lets Executor reach every route Traefik serves; a compromised Executor app could call any of them | protection is route by route: some routes sign users in at Traefik (the Authentik middleware, for example `apps/homepage/ingress.yaml`), others rely on the application's own sign-in. The policy's selectors limit the new egress to Traefik's pods on 443; the two CoreDNS rewrites are name configuration, not a limit. N7 checks that three unrelated destinations stay unreachable. It does not check authentication on Traefik routes |
 
