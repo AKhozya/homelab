@@ -11,8 +11,8 @@ spec:
   timeZone: "Etc/UTC"
   # Two runs at once would both refresh the grant, and one would save a rotated-away token.
   concurrencyPolicy: Forbid
-  # Kubernetes skips a Job whose scheduled start is more than 120 s late: a later start would leave
-  # too little of the 300 s period, so it would overlap the next run.
+  # Kubernetes skips a Job whose scheduled start is more than 120 s late: a later start could
+  # delay the next run, which concurrencyPolicy Forbid holds back until this one ends.
   startingDeadlineSeconds: 120
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

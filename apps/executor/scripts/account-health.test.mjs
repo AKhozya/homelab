@@ -291,7 +291,7 @@ test("job: NOW wins over a CronJob Job name", async () => {
 });
 
 test("job: without NOW or a CronJob Job name, the clock picks the probes", async () => {
-  for (const jobName of ["manual-run", "manual-29980382", "executor-account-health-manual"]) {
+  for (const jobName of ["manual-run", "manual-29980382", "executor-account-health-manual", "manual-executor-account-health-29980382", "executor-account-health-29980382-retry"]) {
     const r = await runJob({ now: null, jobName });
     assert.match(r.out, /slot: \S+ from the clock/);
     const slot = new Date(/slot: (\S+)/.exec(r.out)[1]);
