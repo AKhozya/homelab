@@ -64,5 +64,17 @@ expect no-yaml 2 'found no YAML' README.md 'text'
 keys=$(printf 'k%s: hunter2, ' {1..256})
 expect wraps-to-zero 1 ', 256 findings' app.yaml "{kind: Secret, data: {$keys}}"
 
+# An empty list also returns 2, so git must print a file name before it fails.
+mkdir "$work/bin"
+printf '#!/bin/sh\ncase $1 in ls-files) %s "$@" | tee "%s"; exit 1 ;; esac\nexec %s "$@"\n' \
+  "$(command -v git)" "$work/listed" "$(command -v git)" >"$work/bin/git"
+chmod +x "$work/bin/git"
+rc=0
+out=$(cd "$work/encrypted" && PATH=$work/bin:$PATH "$check" 2>&1) || rc=$?
+if [ "$rc" -ne 2 ] || [ ! -s "$work/listed" ]; then
+  printf 'FAIL half-a-list: exit %s, want 2\n%s\n' "$rc" "$out" >&2
+  bad=1
+fi
+
 if [ "$bad" -ne 0 ]; then exit 1; fi
 echo "check-sops-encrypted tests: all passed"

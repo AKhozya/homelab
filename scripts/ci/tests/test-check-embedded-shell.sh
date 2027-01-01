@@ -249,6 +249,8 @@ expect_line "a wait that is not the next command fails" 1 "title=mapfile-hides-f
 expect_line "mapfile with a checked wait passes" 0 "" "$list"$'\nwait "$!" || exit'
 expect_line "a wait that throws the failure away with true fails" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$!" || true'
 expect_line "a wait that throws the failure away with : fails" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$!" || :'
+expect_line "two spaces before true change nothing" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$!" ||  true'
+expect_line "find alone fails" 1 "title=mapfile-hides-failure" 'mapfile -t files < <(find . -name x)'
 expect_line "a comment may stand before the checked wait" 0 "" "$list"$'\n# why\nwait "$!" || exit 2'
 expect_line "mapfile over a list of the shell's own functions passes" 0 "" 'mapfile -t tests < <(compgen -A function t_)'
 expect_line "compgen in a pipe fails" 1 "title=mapfile-hides-failure" 'mapfile -t tests < <(compgen -A function t_ | grep x)'
@@ -272,10 +274,24 @@ expect_line "set -o pipefail -o errexit before || fails" 1 "$errexit" '( set -o 
 expect_line "a quoted pipefail before -e fails" 1 "$errexit" "( set -o 'pipefail' -e; make ) || rc=\$?"
 expect_line "set +u -uo pipefail -e before || fails" 1 "$errexit" '( set +u -uo pipefail -e; make ) || rc=$?'
 expect_line "a tested group with set -uo pipefail only passes" 0 "" '( set -uo pipefail; make ) || rc=$?'
+expect_line "set +u -e before || fails" 1 "$errexit" '( set +u -e; make ) || rc=$?'
+expect_line "set - -e passes: -e is an argument" 0 "" '( set - -e; make "$@" ) || rc=$?'
+expect_line "a function definition in a condition passes" 0 "" 'f() { set -e; make; } && echo defined'
 expect_line "set -- -e passes: -e is an argument" 0 "" '( set -- -e; make "$@" ) || rc=$?'
 expect_line "a set -e group on its own passes" 0 "" "$group"
 expect_line "a set -e group after || passes" 0 "" "[ -d x ] || $group"
 expect_line "a tested group without set -e passes" 0 "" '( cd "$dir" && make ) || rc=$?'
+
+for dir in agents node-maintenance; do
+	new_repo
+	mkdir -p "$case_dir/$dir"
+	printf '#!/usr/bin/env bash\n%s\n' "$list" >"$case_dir/$dir/a.sh"
+	if [ "$dir" = agents ]; then
+		expect "mapfile in the copied skills passes" 0 ""
+	else
+		expect "mapfile in $dir/ fails" 1 "title=mapfile-hides-failure"
+	fi
+done
 
 new_repo
 drop_after_add=$sh_file
@@ -313,6 +329,21 @@ fake_ast_grep() {
 }
 fake_ast_grep '/*.sh | /*.bash'
 expect "an ast-grep error on an extracted script stops the run" 2 "setup: ast-grep exited 8 on document" "$shim"
+
+new_repo
+rm -f "$shim/find" "$shim/ast-grep"
+ln -s "$(command -v ast-grep)" "$shim/ast-grep"
+# No rule at all also returns 2, so find must print one before it fails.
+printf '#!/bin/sh\n%s "$@" | head -n 1 | tee "%s"\nexit 1\n' "$(command -v find)" "$work/found" >"$shim/find"
+chmod +x "$shim/find"
+ln -sf "$(command -v head)" "$shim/head"
+ln -sf "$(command -v tee)" "$shim/tee"
+expect "a find that fails after the first rule stops the run" 2 "" "$shim"
+[ -s "$work/found" ] || {
+	fail=$((fail + 1))
+	echo "FAIL the find above printed no rule"
+}
+ln -sf "$(command -v find)" "$shim/find"
 
 new_repo
 fake_ast_grep '[!/]*.sh'
