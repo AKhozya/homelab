@@ -1545,7 +1545,13 @@ spec:
 
     - alert: TraefikHighLatency
       # The code filter drops WebSocket connections (code="0"); they are long-lived by design.
-      expr: histogram_quantile(0.99, sum(rate(traefik_service_request_duration_seconds_bucket{code=~"[1-5].."}[5m])) by (le, exported_service)) > 2
+      # No Executor (owner, 2027-01-01). Its tool calls wait on outside APIs. Its 5 firings in the 30
+      # days to 2027-01-01 each had 1-5 requests over 1.2 s among 10-62 in the window.
+      # If it stalls, its account-health probes (60 s call timeout) alert through Uptime Kuma.
+      expr: |
+        histogram_quantile(0.99, sum(rate(traefik_service_request_duration_seconds_bucket{
+          code=~"[1-5]..", exported_service!~"executor-executor-[0-9]+@kubernetes"
+        }[5m])) by (le, exported_service)) > 2
       for: 5m
       labels:
         severity: warning
