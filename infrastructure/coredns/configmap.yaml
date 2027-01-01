@@ -11,6 +11,11 @@ data:
         errors
         health
         ready
+        # Two LAN-only names answer as Traefik's ClusterIP, so Executor reaches them through Traefik
+        # (docs/superpowers/specs/2027-01-01-executor-mirroir-homeassistant-design.md). Exact names
+        # only: a wildcard would send every *.h0melab.work lookup from every pod to Traefik.
+        rewrite name exact ha.h0melab.work traefik.traefik.svc.cluster.local answer auto
+        rewrite name exact iphone.h0melab.work traefik.traefik.svc.cluster.local answer auto
         kubernetes cluster.local in-addr.arpa ip6.arpa {
           pods insecure
           fallthrough in-addr.arpa ip6.arpa

@@ -352,6 +352,20 @@ The loop compares only `service_id`. If it searched the whole binding, the ID in
 
 The cloudflared egress policy limits what any VPC Service on the tunnel can reach. Traffic through a VPC Service skips Cloudflare Access.
 
+## Network
+
+Executor reaches two LAN-only names through Traefik (design `docs/superpowers/specs/2027-01-01-executor-mirroir-homeassistant-design.md`):
+
+| Part | Setting |
+| --- | --- |
+| Names | CoreDNS answers `ha.h0melab.work` and `iphone.h0melab.work` with Traefik's ClusterIP (`infrastructure/coredns/configmap.yaml`). TLS and the HTTP Host keep the original name |
+| Egress | `networkpolicy.yaml` allows Traefik's pods on TCP 443, besides public addresses on 443. The policy lets Executor connect to every route Traefik serves. Executor itself lets apps reach only the private origins listed in the next row, and each route keeps its own sign-in |
+| App requests | `EXECUTOR_APPS_ALLOW_PRIVATE_ORIGINS` lists the two origins exactly. Without it, Executor refuses an app request to a private address |
+| Executor's own MCP import and OAuth | `EXECUTOR_URL_ALLOW_HTTP_ORIGINS` lists `https://iphone.h0melab.work`, because mirroir's app uses Executor's OAuth. Home Assistant's app uses a key, so it needs no entry |
+| Percy's path | Percy's Worker reaches Executor through the VPC Service, which skips Cloudflare Access. A connection that holds `homeassistant` or `mirroir` can use them over that path. `percy` holds neither (owner, 2027-01-01) |
+
+To add another private origin, add a CoreDNS rewrite for it and list it in `EXECUTOR_APPS_ALLOW_PRIVATE_ORIGINS`. If Executor itself talks to it, because the app uses OAuth or Executor imports an MCP server from it, list it in `EXECUTOR_URL_ALLOW_HTTP_ORIGINS` too.
+
 ## Owner guard
 
 Executor has no setup token: whoever completes setup first owns the instance. Two checks keep an unowned instance off every route:
