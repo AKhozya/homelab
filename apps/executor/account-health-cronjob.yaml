@@ -21,7 +21,7 @@ spec:
     spec:
       # No retry: a retry would refresh again, and a failed save means the grant may be gone.
       backoffLimit: 0
-      # Parallel probes: 120 s before the probes + 60 s call + 10 s push = 190 s, under the 300 s period.
+      # Parallel probes: 120 s before the probes + 60 s call + 21 s push (two tries, 1 s apart) = 201 s, under the 300 s period.
       # Heartbeats: 1200 s for five-minute monitors (one missed run: 300 + 300 + 120 + 240 = 960 s),
       # 5400 s for hourly ones (3600 + 120 + 240 = 3960 s), 23400 s for 6-hourly ones (21960 s).
       activeDeadlineSeconds: 240

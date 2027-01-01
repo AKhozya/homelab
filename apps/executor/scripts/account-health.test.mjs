@@ -99,12 +99,14 @@ const probes = [
 const b64 = (s) => Buffer.from(s).toString("base64");
 const secret = (name, d) => ({ apiVersion: "v1", kind: "Secret", metadata: { name, resourceVersion: "7", annotations: { a: "kept" }, managedFields: [{ manager: "kustomize-controller" }] }, data: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, b64(v)])) });
 
-async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, holdFirstCall = false, seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, refreshError = "invalid_grant", putStatus = 200, replies = {}, pushStatus = 200 } = {}) {
+async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, holdFirstCall = false, seed = g("2026-12-27T10:00:00Z", "seed-rt"), saved = empty, refreshStatus = 200, refreshError = "invalid_grant", putStatus = 200, replies = {}, pushStatus = 200, pushFirst } = {}) {
   const log = [];
   let put;
   // holdFirstCall: the first probe call waits up to 2 s for a second one, so a serial run fails.
   let releaseFirst;
   let calls = 0;
+  const pushed = new Set();
+  const pushes = [];
   const json = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -149,6 +151,12 @@ async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, ho
     const push = url.pathname.match(/^\/api\/push\/(.+)$/);
     if (push) {
       log.push(`push ${push[1]} ${url.searchParams.get("status")}`);
+      pushes.push({ token: push[1], status: url.searchParams.get("status"), msg: url.searchParams.get("msg"), at: Date.now() });
+      if (pushFirst !== undefined && !pushed.has(push[1])) {
+        pushed.add(push[1]);
+        if (pushFirst === "reset") return req.socket.destroy();
+        return json(res, pushFirst, { ok: false });
+      }
       return json(res, pushStatus, { ok: pushStatus === 200 });
     }
     json(res, 404, {});
@@ -173,7 +181,7 @@ async function runJob({ now = "2027-01-01T17:02:10Z", jobName, list = probes, ho
   const code = await new Promise((r) => child.on("close", r));
   server.close();
   rmSync(d, { recursive: true, force: true });
-  return { code, out, err, log, put };
+  return { code, out, err, log, put, pushes };
 }
 
 test("job: seeds, saves the rotated grant before any call, then pushes up per app", async () => {
@@ -230,11 +238,49 @@ test("job: a malformed seed_id stops before the refresh", async () => {
   assert.ok(!r.log.some((l) => l.startsWith("refresh")));
 });
 
-test("job: a refused push fails the run", async () => {
+test("job: a refused push fails the run after one retry", async () => {
   const r = await runJob({ pushStatus: 404 });
   assert.equal(r.code, 1);
   assert.match(r.out, /push failed \(HTTP 404\)/);
+  assert.equal(r.log.filter((l) => l === "push tok-exa up").length, 2);
   assert.match(r.err, /^2 apps without a push\. Next step: apps\/executor\/README\.md, "When an alert fires"$/m);
+});
+
+test("job: retries a dropped connection once and passes", async () => {
+  const r = await runJob({ pushFirst: "reset" });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.log.filter((l) => l === "push tok-exa up").length, 2);
+  assert.equal(r.log.filter((l) => l === "push tok-c7 up").length, 2);
+  assert.match(r.out, /^exa: up, push retried \(.+\)$/m);
+  assert.doesNotMatch(r.out, /push failed|without a push/);
+});
+
+test("job: retries a refused first push (HTTP 503) once and passes", async () => {
+  const r = await runJob({ pushFirst: 503 });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^context7: up, push retried \(HTTP 503\)$/m);
+});
+
+test("job: the retry waits about 1 s and resends the same down status and message", async () => {
+  const r = await runJob({ pushFirst: 503, replies: { "tools.exa.web_search_exa": "call-upstream-error.json" } });
+  assert.equal(r.code, 0, r.out);
+  const exa = r.pushes.filter((x) => x.token === "tok-exa");
+  assert.equal(exa.length, 2);
+  for (const x of exa) assert.deepEqual([x.status, x.msg], ["down", "upstream error"]);
+  assert.ok(exa[1].at - exa[0].at >= 900, `retry after ${exa[1].at - exa[0].at} ms`);
+  assert.match(r.out, /^exa: down, push retried \(HTTP 503\)$/m);
+});
+
+test("job: if both tries fail, the log gives the second reason", async () => {
+  const r = await runJob({ pushFirst: 503, pushStatus: 404 });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /^exa: up, push failed \(HTTP 404\)$/m);
+});
+
+test("job: sends a push that works first time once", async () => {
+  const r = await runJob();
+  assert.equal(r.log.filter((l) => l.startsWith("push tok-exa")).length, 1);
+  assert.doesNotMatch(r.out, /retried/);
 });
 
 test("dueProbes: every-5 probes run on every start; an hourly probe only in the first 5 minutes of the hour", () => {
