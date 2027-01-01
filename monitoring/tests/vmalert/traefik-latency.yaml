@@ -1,0 +1,30 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # Same slow traffic on two services: every request lands in the 1.2-5 s bucket. Executor is left
+  # out of TraefikHighLatency; any other service still alerts.
+  - name: slow requests alert for other services, not for Executor
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_request_duration_seconds_bucket{code="200",exported_service="executor-executor-4400@kubernetes",le="1.2"}'
+        values: '0x15'
+      - series: 'traefik_service_request_duration_seconds_bucket{code="200",exported_service="executor-executor-4400@kubernetes",le="5"}'
+        values: '0+10x15'
+      - series: 'traefik_service_request_duration_seconds_bucket{code="200",exported_service="executor-executor-4400@kubernetes",le="+Inf"}'
+        values: '0+10x15'
+      - series: 'traefik_service_request_duration_seconds_bucket{code="200",exported_service="immich-immich-server-2283@kubernetes",le="1.2"}'
+        values: '0x15'
+      - series: 'traefik_service_request_duration_seconds_bucket{code="200",exported_service="immich-immich-server-2283@kubernetes",le="5"}'
+        values: '0+10x15'
+      - series: 'traefik_service_request_duration_seconds_bucket{code="200",exported_service="immich-immich-server-2283@kubernetes",le="+Inf"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: traefik-alerts
+        alertname: TraefikHighLatency
+        exp_alerts:
+          - exp_labels: {severity: warning, exported_service: immich-immich-server-2283@kubernetes}
+            exp_annotations:
+              summary: "High latency on immich-immich-server-2283@kubernetes"
+              description: "Service immich-immich-server-2283@kubernetes has p99 latency of 4.96s (>2s threshold)."
