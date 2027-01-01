@@ -3,5 +3,7 @@
   { "app": "context7", "tool": "resolve-library-id", "input": { "query": "Kustomization dependsOn", "libraryName": "flux" } },
   { "app": "voiceflow", "tool": "vf_workspace_list", "input": {} },
   { "app": "agentic-coding-school", "tool": "list_classes", "input": {} },
-  { "app": "superlogical", "tool": "list_changelog", "input": {} }
+  { "app": "superlogical", "tool": "list_changelog", "input": {} },
+  { "app": "revenuecat", "tool": "list-projects", "input": {} },
+  { "app": "expo", "tool": "simulator_list", "input": { "appFullName": "@optivide/optivide-mobile", "limit": 1 } }
 ]
