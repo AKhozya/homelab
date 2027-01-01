@@ -38,7 +38,7 @@ If an outside contributor opens a PR from a fork, GitHub runs its workflows only
 
 | Shell source | shellcheck | ast-grep rules |
 |---|---|---|
-| `*.sh` and `*.bash` files in git | yes | yes |
+| `*.sh` and `*.bash` files in git | yes | yes, but `mapfile-hides-failure` skips `agents/` |
 | workflow `run:` blocks | yes, through actionlint | no |
 | in YAML outside `agents/`, `node-maintenance/ansible/` and `.github/workflows/`: `sh -c` and `bash -c` scripts in command/args lists, ConfigMap `.sh` and `.bash` keys, steps of composite actions under `.github/actions/` | yes | yes |
 | ansible `shell:` tasks, extensionless scripts, objects a Helm chart renders | no | no |

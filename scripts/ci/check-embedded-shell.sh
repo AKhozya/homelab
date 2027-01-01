@@ -10,7 +10,7 @@
 # Each script gets shellcheck at the threshold of the *.sh step (-S warning) in its dialect. SC3043
 # (local in sh) is off: dash, busybox ash and bash, the /bin/sh of the images here, all have local.
 # The ast-grep rules in scripts/ci/ast-grep/ run over the same scripts and over every *.sh and
-# *.bash file in git, agents/ included, which is the scope of the *.sh shellcheck step.
+# *.bash file in git, which is the scope of the *.sh shellcheck step. A rule can leave out paths with `ignores`.
 #
 # YAML skipped: agents/ (a copy of skills from another repo), node-maintenance/ansible/ (ansible
 # shell tasks hold Jinja), .github/workflows/ (actionlint lints them), objects a Helm chart renders.
@@ -41,6 +41,7 @@ for tool in yq shellcheck ast-grep; do
 	}
 done
 mapfile -t rules < <(find "$rules_dir" -maxdepth 1 -name '*.yml' | sort)
+wait "$!" || exit 2
 [ "${#rules[@]}" -gt 0 ] || {
 	echo "setup: no ast-grep rules in $rules_dir" >&2
 	exit 2

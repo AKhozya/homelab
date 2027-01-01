@@ -1,0 +1,24 @@
+# mapfile keeps what the command printed before it failed, and set -e never sees the failure. So a check
+# can skip files, or a rotation can skip roles.
+id: mapfile-hides-failure
+language: bash
+severity: error
+# A copy of skills from another repo: a fix belongs there, and a finding here would block the next sync.
+ignores: ['agents/**']
+message: "mapfile hides the exit status of `< <(...)`, so a failed command gives a short list. Put `wait \"$!\" || exit` (in a function: `|| return`) on the next line, or write to a file first."
+rule:
+  kind: redirected_statement
+  all:
+    - has: {kind: command, regex: '^(mapfile|readarray)\b'}
+    - has:
+        kind: file_redirect
+        has:
+          kind: process_substitution
+          # These builtins only list the shell's own state.
+          not: {regex: '^<\((compgen|jobs)\s[^|;&]*\)$'}
+  not:
+    precedes:
+      stopBy: {not: {kind: comment}}
+      kind: list
+      regex: '^wait "\$!" \|\| '
+      not: {regex: '\|\|\s*(true|:)\s*$'}

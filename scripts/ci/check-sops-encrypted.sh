@@ -9,7 +9,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 # -z: without it Git quotes a non-ASCII path, and the -f test below would skip that file.
 mapfile -d '' -t listed < <(git ls-files -z --cached --others --exclude-standard -- '*.yaml' '*.yml')
-wait "$!" # mapfile hides a failed git
+wait "$!" || exit 2
 files=()
 for f in "${listed[@]}"; do
   # ls-files still names a file deleted from the work tree.

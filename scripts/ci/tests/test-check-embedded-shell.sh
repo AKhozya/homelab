@@ -26,6 +26,7 @@ new_repo() {
 	local paths=("$@") f
 	if [ "${#paths[@]}" -eq 0 ]; then
 		mapfile -t paths < <(cd "$fixtures" && find . -name '*.fixture' | sed -e 's|^\./||' -e 's|\.fixture$||')
+		wait "$!" || exit
 	fi
 	for f in "${paths[@]}"; do
 		mkdir -p "$case_dir/$(dirname "$f")"
@@ -232,6 +233,49 @@ expect "an and-or elif chain in a *.sh file fails" 1 "title=and-or-elif"
 new_repo
 edit "$sh_file" $'set -euo pipefail\n' $'set -euo pipefail\n'"$incident_line"$'\n'
 expect "the 3f73ffd1 incident line fails" 1 "title=and-or-elif"
+
+# expect_line <name> <exit> <needle> <shell lines>: the lines go into a *.sh file under set -e.
+expect_line() {
+	new_repo
+	edit "$sh_file" $'set -euo pipefail\n' $'set -euo pipefail\n'"$4"$'\n'
+	expect "$1" "$2" "$3"
+}
+list='mapfile -t files < <(git ls-files | sort)'
+expect_line "mapfile over a command whose failure nobody sees fails" 1 "title=mapfile-hides-failure" "$list"
+expect_line "readarray over such a command fails" 1 "title=mapfile-hides-failure" "${list/mapfile/readarray}"
+expect_line "a bare wait after mapfile fails: a function in a condition ignores it" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$!"'
+expect_line "a wait for another process after mapfile fails" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$pid" || exit'
+expect_line "a wait that is not the next command fails" 1 "title=mapfile-hides-failure" "$list"$'\necho "${files[@]}"\nwait "$!" || exit'
+expect_line "mapfile with a checked wait passes" 0 "" "$list"$'\nwait "$!" || exit'
+expect_line "a wait that throws the failure away with true fails" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$!" || true'
+expect_line "a wait that throws the failure away with : fails" 1 "title=mapfile-hides-failure" "$list"$'\nwait "$!" || :'
+expect_line "a comment may stand before the checked wait" 0 "" "$list"$'\n# why\nwait "$!" || exit 2'
+expect_line "mapfile over a list of the shell's own functions passes" 0 "" 'mapfile -t tests < <(compgen -A function t_)'
+expect_line "compgen in a pipe fails" 1 "title=mapfile-hides-failure" 'mapfile -t tests < <(compgen -A function t_ | grep x)'
+expect_line "mapfile over a file passes" 0 "" 'mapfile -t files <"$list"'
+new_repo
+mkdir "$case_dir/agents"
+printf '%s\n' "$list" >"$case_dir/agents/copy.sh"
+expect "mapfile in the copied skills passes" 0 ""
+
+group='( set -e; cd "$dir"; make )'
+errexit=title=errexit-off-in-condition
+expect_line "a set -e group before || fails" 1 "$errexit" "$group || rc=\$?"
+expect_line "a set -e group before && fails" 1 "$errexit" "$group && echo ok"
+expect_line "a set -e group that if tests fails" 1 "$errexit" "if $group; then echo ok; fi"
+expect_line "a set -e group that while tests fails" 1 "$errexit" "while $group; do sleep 1; done"
+expect_line "a negated set -e group fails" 1 "$errexit" "! $group"
+expect_line "set -euo pipefail in braces before || fails" 1 "$errexit" '{ set -euo pipefail; make; } || echo no'
+expect_line "a second space in set  -e changes nothing" 1 "$errexit" '( set  -e; cd "$dir"; make ) || rc=$?'
+expect_line "set -u -e before || fails" 1 "$errexit" '( set -u -e; cd "$dir"; make ) || rc=$?'
+expect_line "set -o pipefail -o errexit before || fails" 1 "$errexit" '( set -o pipefail -o errexit; make ) || rc=$?'
+expect_line "a quoted pipefail before -e fails" 1 "$errexit" "( set -o 'pipefail' -e; make ) || rc=\$?"
+expect_line "set +u -uo pipefail -e before || fails" 1 "$errexit" '( set +u -uo pipefail -e; make ) || rc=$?'
+expect_line "a tested group with set -uo pipefail only passes" 0 "" '( set -uo pipefail; make ) || rc=$?'
+expect_line "set -- -e passes: -e is an argument" 0 "" '( set -- -e; make "$@" ) || rc=$?'
+expect_line "a set -e group on its own passes" 0 "" "$group"
+expect_line "a set -e group after || passes" 0 "" "[ -d x ] || $group"
+expect_line "a tested group without set -e passes" 0 "" '( cd "$dir" && make ) || rc=$?'
 
 new_repo
 drop_after_add=$sh_file

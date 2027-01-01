@@ -1,0 +1,15 @@
+id: errexit-off-in-condition
+language: bash
+severity: error
+message: "`set -e` has no effect here: bash ignores it in a group that `if`, `while`, `until`, `!`, `&&` or `||` tests. Run the group on its own and read `$?`, or check each command."
+rule:
+  all:
+    - any: [{kind: subshell}, {kind: compound_statement}]
+    - has: {kind: command, regex: '^set\s+([-+][a-zA-Z]*o\s+[''"]?\w+[''"]?\s+|[-+][a-zA-Z]+\s+)*(-[a-zA-Z]*e|-[a-zA-Z]*o\s+[''"]?errexit)'}
+    - any:
+        - all:
+            - inside: {kind: list}
+            - precedes: {regex: '^(&&|\|\|)$'}
+        - inside: {kind: if_statement, field: condition}
+        - inside: {kind: while_statement, field: condition}
+        - inside: {kind: negated_command}

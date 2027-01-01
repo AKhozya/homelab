@@ -18,6 +18,15 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2027-01-01 — CI reports two ways a script hides a failed command
+
+A search of 30 days of review findings showed one mistake more than any other in this repo's scripts: a command fails, and the script goes on. Two forms of it now fail CI through ast-grep rules in `scripts/ci/ast-grep/`.
+
+| Rule | Incidents in December | Found in the repo |
+|---|---|---|
+| `mapfile-hides-failure` | 5 | 9 places, now with `wait "$!" \|\| exit`. `check-init-resources.sh` also dropped its `2>/dev/null \|\| true`, so it no longer passes after a failed `grep` |
+| `errexit-off-in-condition` | 5 | none |
+
 ### 2026-12-31 — immich-vm goes from 12 to 9 GiB, and Loki rules watch the NAS's memory
 
 The owner wants room on the NAS for a second VM of 8 GiB. The highest reading of immich-vm's use in 90 days was 5.3 GiB; five of those days have no data. The NAS cannot take unused memory back from the running VM: GPU passthrough pins all of it, and QEMU then ignores the balloon.
