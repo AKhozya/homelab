@@ -111,7 +111,7 @@ sessions still run their own stdio copies.
 | MR6 | run one phone server at a time during the switch: the old stdio copies stop before the public configuration starts, and none runs beside the LaunchAgent until M3 shows that they can | M3 |
 | MR7 | point Claude Code and Codex on the Mac at the LaunchAgent on loopback (the app's Connect, if its entry does that), and give the three projects that switch mirroir off today (career-ops, religious_youtube, the home folder) mirroir, except any the owner keeps off | M3, and a new session in each project |
 | MR8 | give every step an undo that restores the previous working state, leaves no public listener without MR2 and no two competing servers, and is proven by a new session driving the phone | the plan's undo checks |
-| MR9 | keep `permissions.json` at `allow ["*"]`, `deny []`, with its `blockedApps` list (set 2027-01-01, owner's "no I want that") | already in place |
+| MR9 | keep `permissions.json` at `allow ["*"]`, `deny []`, with the `blockedApps` and `askApps` lists as the owner sets them in the app (`allow` set 2027-01-01, owner's "no I want that") | already in place |
 | MR10 | switch the viewer off before agent work goes on, if any of M6's limits fails | M6 |
 
 The builder messages the Optivide session, which drives the phone, before and after the switch.
