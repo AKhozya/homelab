@@ -109,8 +109,8 @@ Domain name = `0398541a-c088-48cd-b16a-4b45d31a92f3` (internal uuid
   | If you must skip the forced cycle in the next scheduled run | merge `vm_cold_cycle_force: false`. Before Saturday 04:30, check that `/var/lib/node-maintenance/sync-applied-sha` on the CP names that commit. Revert it afterwards. A pending kernel still cold-cycles the VM |
   | If you run phase2 by hand | it also updates and reboots the physical workers. To leave out the forced VM cycle, add `-e vm_cold_cycle_force=false`. That applies only to that run, never to the timer's run. A pending kernel still cold-cycles the VM |
 
-Mirror on the NAS: `/home/akhozya/immich-vm-xml-backups/immich-vm-q35-virtiofs.xml`
-(break-glass; this Git copy is now canonical).
+Old copy on the NAS: `/home/akhozya/immich-vm-xml-backups/immich-vm-q35-virtiofs.xml`
+(2026-07-10: 12 GiB and `on_crash=destroy`. Do not restore from it; this Git copy is canonical.)
 
 ## Console (VNC)
 | Fact | Value |

@@ -65,14 +65,14 @@ sudo systemctl start node-maintenance-config.service
 # Check last run
 sudo tail -n 80 /var/log/node-maintenance/config-latest.log
 # Dry-run (no changes):
-sudo ansible-playbook --check -D -i /etc/node-maintenance/ansible/inventory.yml \
+sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook --check -D -i /etc/node-maintenance/ansible/inventory.yml \
   /etc/node-maintenance/ansible/node-config.yml
 ```
 
 Run only some tags, for debugging:
 
 ```bash
-sudo ansible-playbook --tags logrotate -D \
+sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook --tags logrotate -D \
   -i /etc/node-maintenance/ansible/inventory.yml \
   /etc/node-maintenance/ansible/node-config.yml
 ```
@@ -180,11 +180,11 @@ Every `ad_hoc` task carries the `never` tag, so the scheduled runs skip it. Run 
 
 ```bash
 # List pending firmware updates (metadata refresh + get-updates, no apply)
-sudo ansible-playbook -t firmware -i /etc/node-maintenance/ansible/inventory.yml \
+sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook -t firmware -i /etc/node-maintenance/ansible/inventory.yml \
   /etc/node-maintenance/ansible/node-config.yml --limit worker-node
 
-# Apply firmware updates on a specific host (may reboot — run during maintenance window)
-sudo ansible-playbook -t firmware -e ad_hoc_firmware_apply=true \
+# Apply firmware updates on a specific host (never reboots: an update that needs a restart waits for the next reboot)
+sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook -t firmware -e ad_hoc_firmware_apply=true \
   -i /etc/node-maintenance/ansible/inventory.yml \
   /etc/node-maintenance/ansible/node-config.yml --limit worker-node
 ```
@@ -453,7 +453,7 @@ sudo systemctl stop node-maintenance.timer      # re-enable later: start
 
 # Dry run — worker-node, no changes
 cd /etc/node-maintenance/ansible
-sudo ansible-playbook -i inventory.yml phase2.yml --check --diff --limit worker-node
+sudo /usr/local/sbin/node-maintenance-lock.sh wait -- ansible-playbook -i inventory.yml phase2.yml --check --diff --limit worker-node
 
 # View log
 ls /var/log/node-maintenance/
