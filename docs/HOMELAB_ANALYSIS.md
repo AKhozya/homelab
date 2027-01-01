@@ -68,7 +68,7 @@ DB role name = app name. Postgres roles and databases come from CNPG (`managed.r
 - **Loki + Grafana Alloy** — log aggregation (DaemonSet).
 - **Alertmanager** — Telegram alerts.
 - **Executor reaches two LAN-only names for its Home Assistant and mirroir apps** — CoreDNS answers `ha.h0melab.work` and `iphone.h0melab.work` with Traefik's ClusterIP. Executor's egress allows Traefik's pods on 443. Its env lists the two origins. Details: "Network" in `apps/executor/README.md`.
-- **Executor account alerts** — the CronJob `executor-account-health` (since 2026-12-27; every 5 minutes since 2027-01-01, Exa and Context7 hourly) probes each of Executor's eight monitored apps and pushes to the Uptime Kuma push monitors `executor: <app>`. If a monitor stays down for 5 minutes, after a `down` push or after its heartbeat (1200 s, hourly apps 5400 s) passes with no push, `UptimeKumaMonitorDown` fires. A failed run fires `JobFailed`. Both summaries point at the "When an alert fires" table in `apps/executor/README.md`.
+- **Executor account alerts** — the CronJob `executor-account-health` (since 2026-12-27; every 5 minutes since 2027-01-01, Exa hourly, Context7 every 6 hours) probes each of Executor's eight monitored apps and pushes to the Uptime Kuma push monitors `executor: <app>`. If a monitor stays down for 5 minutes, after a `down` push or after its heartbeat (1200 s; Exa 5400 s; Context7 23400 s) passes with no push, `UptimeKumaMonitorDown` fires. A failed run fires `JobFailed`. Both summaries point at the "When an alert fires" table in `apps/executor/README.md`.
 - **Popeye** — weekly cluster-hygiene scan.
 - **Kyverno** — `KyvernoAdmissionControllerDown` availability alert. No alert summarizes policy violations.
 
