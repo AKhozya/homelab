@@ -78,6 +78,12 @@ spec:
               value: "1"
             - name: EXECUTOR_APP_WORKERS
               value: "8"
+            # Exact origins only; never EXECUTOR_APPS_ALLOW_PRIVATE_FETCH, which opens every
+            # private address to every app. See "Network" in README.md.
+            - name: EXECUTOR_APPS_ALLOW_PRIVATE_ORIGINS
+              value: '["https://ha.h0melab.work","https://iphone.h0melab.work"]'
+            - name: EXECUTOR_URL_ALLOW_HTTP_ORIGINS
+              value: '["https://iphone.h0melab.work"]'
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
