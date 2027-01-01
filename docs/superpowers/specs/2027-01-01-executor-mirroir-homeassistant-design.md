@@ -92,108 +92,29 @@ after the merge. If PR 1 breaks anything, revert it; neither app depends on it y
 
 ## mirroir
 
-**On the Mac.** "Order and gates" below sets the order in which these steps run. Each step names who does it.
+**On the Mac.** The design fixes what the Mac setup must achieve; the build plan holds the steps,
+commands and checks (owner's choice, 2027-01-01: "1", to move the procedures into the plan). The
+builder starts the plan from the earlier, fully worded draft at
+`~/.claude/project-plans/homelab/2027-01-01-mirroir-mac-procedures-draft.md` (dotfiles), whose
+eight review rounds the results file records. Today the owner runs mirroir's menu bar app
+(`/Applications/mirroir.app`, 0.58.1) and the loopback-only LaunchAgent it installed on 2027-01-01
+(`serve --port 8765 --viewer`, listening on 127.0.0.1:8765, 8766 and 5901). Older Claude Code
+sessions still run their own stdio copies.
 
-1. The owner reserves the Mac's wired address (`192.168.1.39` on 2027-01-01) in the eero app, so the cluster's
-   Endpoint never goes stale.
-2. The builder writes and the owner installs the firewall, before anything listens. A LaunchDaemon loads a pf anchor at boot that:
-   - admits TCP 8443 only from `192.168.1.127`, `.129`, `.126` and `.231`, the four node addresses;
-   - blocks TCP 8443 from every other IPv4 and IPv6 source.
+| Req | The Mac setup must | Checked by |
+| --- | --- | --- |
+| MR1 | keep the Mac's wired address fixed (`192.168.1.39`, a DHCP reservation in the eero app) | the reservation exists |
+| MR2 | admit TCP 8443 only from the four node addresses (`192.168.1.127`, `.129`, `.126`, `.231`), over IPv4 and IPv6, with a pf anchor that survives reboots and macOS updates without editing `/etc/pf.conf` | M0: a node connects; the NAS does not |
+| MR3 | never let the public listener serve without MR2's rules: no login, reboot, app start or app update starts it around them, and if the rules go away it stops within 60 seconds. The owner accepts that window by approving this design | M0 |
+| MR4 | serve an EC P-256 certificate with the DNS SAN `iphone.h0melab.work`, valid 10 years, key mode 0600, that Traefik pins | M1 |
+| MR5 | keep the menu bar app as the one install. The public configuration (`--public-url https://iphone.h0melab.work --public-port 8443 --viewer`) replaces the loopback agent, and the saved loopback configuration can be restored. If an app update would break MR3 or drop the public address, updates become manual (`updateCheck: false`, steps in the README) | M0 |
+| MR6 | run one phone server at a time during the switch: the old stdio copies stop before the public configuration starts, and none runs beside the LaunchAgent until M3 shows that they can | M3 |
+| MR7 | point Claude Code and Codex on the Mac at the LaunchAgent on loopback (the app's Connect, if its entry does that), and give the three projects that switch mirroir off today (career-ops, religious_youtube, the home folder) mirroir, except any the owner keeps off | M3, and a new session in each project |
+| MR8 | give every step an undo that restores the previous working state, leaves no public listener without MR2 and no two competing servers, and is proven by a new session driving the phone | the plan's undo checks |
+| MR9 | keep `permissions.json` at `allow ["*"]`, `deny []`, with its `blockedApps` list (set 2027-01-01, owner's "no I want that") | already in place |
+| MR10 | switch the viewer off before agent work goes on, if any of M6's limits fails | M6 |
 
-   The builder writes the anchor and the LaunchDaemon, and picks how they load without editing
-   `/etc/pf.conf`, which macOS updates can replace. The owner installs them with sudo. The check,
-   with a test listener on 8443, must show:
-   - a node connects;
-   - the NAS (`192.168.1.136`) and another LAN device cannot, over IPv4 or IPv6;
-   - the rule is still active after a reboot.
-3. The owner creates an EC P-256 key and a self-signed certificate with the DNS SAN `iphone.h0melab.work`, valid
-   10 years, in `~/.mirroir-mcp/tls/` (key mode 0600). The builder writes the script; the owner runs it.
-4. The owner already runs mirroir's menu bar app (`/Applications/mirroir.app`, 0.58.1) and the
-   loopback-only LaunchAgent it installed (2027-01-01 01:23: `serve --port 8765 --viewer`,
-   `RunAtLoad` true, `KeepAlive` on failure; it listens on 127.0.0.1:8765, 8766 and 5901). The app
-   is the one install to keep: it updates itself and its agent ("Update to" in its menu), and its
-   Permissions window edits `permissions.json`. The `npx` copies serve only the command line
-   (`auth approve`, `auth access`).
-   Before replacing it:
-   - the builder saves a copy of `~/Library/LaunchAgents/dev.mirroir.serve.plist`;
-   - the builder records that the job is loaded and running;
-   - the owner unloads it (`launchctl bootout gui/$(id -u)/dev.mirroir.serve`);
-   - the owner checks that nothing listens on those ports, so the new configuration cannot start
-     before the firewall check.
-   The owner runs `mirroir-mcp install-agent --public-url https://iphone.h0melab.work --public-port 8443 --viewer`. Instead of the
-   `launchctl bootstrap` command it prints, the owner installs the builder's start mechanism (M0). Grant Screen Recording and Accessibility to "mirroir serve".
-   Port 8443 keeps 443 free and needs no root.
-
-   The LaunchAgent must never serve without the firewall. The builder designs the mechanism (spike M0);
-   the design fixes only what it must do:
-   - No login, at any time, starts the listener on its own. This includes a login after an earlier
-     boot in which the firewall loaded and the listener ran.
-   - A root process starts the listener only after it has loaded the anchor and checked that its rules
-     are active. It also covers a login that comes after boot, and a listener it stopped earlier.
-   - If the rules go away while the listener runs, the root process stops the listener within 60 seconds:
-     at most 30 seconds until its next check, plus the time to stop.
-
-   Only a root process can remove pf rules, so the listener can be open without them for at most
-   60 seconds after such a change. The owner accepts that window by approving this design.
-
-   M0's acceptance checks. "From a node" means a TCP connection to `192.168.1.39:8443` from
-   worker-node; "from outside" means the same from the NAS (`192.168.1.136`), which the firewall
-   does not admit:
-   - after a boot with the anchor in place and a login: from a node, mirroir answers the TLS
-     handshake; from outside, the connection times out or is refused;
-   - after that, a reboot with the anchor broken on purpose, and a login: nothing answers, from a
-     node or from outside;
-   - with the listener serving, the owner flushes the anchor with sudo: within 60 seconds nothing
-     answers, from a node or from outside;
-   - after the owner restores the anchor: from a node, mirroir answers again; from outside, the
-     connection still fails;
-   - the replaced loopback job does not come back on its own after a reboot and login (its old plist
-     with `RunAtLoad` is gone or disabled);
-   - the app's own start at login, and its "Update to", which replaces the app and its background
-     agent, do not start a listener around the mechanism or drop `--public-url`. The builder reads
-     what an update writes before trusting it. If an update bypasses the mechanism or drops `--public-url`, the builder sets
-     `updateCheck` to `false` in mirroir's configuration, and the README gives the update steps by
-     hand through the mechanism.
-
-   If M0 fails, the owner removes the new mechanism, restores the saved plist, loads it, and checks
-   that 127.0.0.1:8765 and the viewer on 127.0.0.1:8766 answer again, so the Mac keeps its working
-   loopback setup.
-5. `~/.mirroir-mcp/permissions.json` decides which tools the server offers, to local clients and to
-   Executor alike. On 2027-01-01 the author set it, at the owner's request, to `allow ["*"]`, `deny []`. Its `blockedApps` list still
-   keeps mirroir from opening these apps:
-
-   | Blocked apps |
-   | --- |
-   | Wallet, Banking, Messages, Mail, Photos, Settings |
-   | Passwords, Health, Contacts, Notes, Phone, 1Password |
-
-   mirroir reads `allow` and `deny` when it starts, and `blockedApps` and `askApps` on every call.
-6. The builder switches the Mac's clients to the LaunchAgent (spike M3). The app's **Connect**
-   adds a `mirroir` entry to a client that has none, so the builder removes the old entry first. If
-   M3 shows that Connect's entry reaches the LaunchAgent on loopback, the builder uses Connect.
-   Otherwise the builder writes the entries by hand:
-   - Claude Code: the user-scope `mirroir` entry becomes an HTTP server at `http://127.0.0.1:8765/mcp`
-     with the serve token;
-   - Codex: the same entry in its config.
-
-   The builder also removes `mirroir` from the `disabledMcpServers` of the three projects that
-   switch it off today (career-ops, religious_youtube, the home folder). If the owner asks to keep
-   one switched off, the builder leaves that project as it is. Before the switch, the builder records both clients' entries (Claude Code's `mirroir`
-   entry, and the fact that Codex has none) and each project's `disabledMcpServers`. After it, the
-   builder checks each of the three projects against its approved setting: a new session lists
-   mirroir where it is on, and does not list it where the owner kept it off. If either client fails its M3 check, or
-   mirroir must go back to the old path for another reason:
-   1. the builder restores both clients to the recorded state (Claude Code's entry back, Codex's
-      entry removed) and each project's recorded `disabledMcpServers`;
-   2. the owner removes or disables the public start mechanism, so nothing restarts the public
-      listener after a reboot or a firewall recovery;
-   3. if M3 has not shown that the two servers run together safely, the owner stops the LaunchAgent
-      before any session starts the old server, and keeps the saved loopback job unloaded. The viewer
-      then stays off until the owner chooses which server to keep;
-   4. the builder confirms that a new Claude Code session drives the phone through the old entry;
-   5. if the public configuration replaced the owner's loopback job, and M3 showed that it runs
-      safely beside the old server, the owner restores the saved loopback plist and checks its
-      listeners and viewer, as in M0's failure path.
+The builder messages the Optivide session, which drives the phone, before and after the switch.
 
 **In the cluster (PR 2, after PR 1):**
 
@@ -222,7 +143,7 @@ Sign-in (G4a):
    screen until then.
 4. The owner checks with `mirroir-mcp auth list` that the grant shows `everything`.
 
-**Backend certificate renewal.** The certificate expires 10 years after step 3. The builder adds
+**Backend certificate renewal.** The certificate expires 10 years after it is made. The builder adds
 the expiry to the deadlines table in `docs/HOMELAB_ANALYSIS.md`. To replace it, or if the Mac
 loses its key:
 
@@ -231,8 +152,8 @@ loses its key:
 3. Point the LaunchAgent at the new files and restart it.
 4. Remove the old certificate from the ConfigMap.
 
-If the Mac loses the key, the owner does step 3 at once, so Executor cannot reach the phone until
-step 2 merges.
+If the Mac loses the key, step 3 happens at once, so Executor cannot reach the phone until step 2
+merges.
 
 ## Home Assistant
 
@@ -291,25 +212,12 @@ step 2 merges.
 1. PR 1 (cluster network), with N7 before and after.
 2. Home Assistant: H1, then G1–G9 from the phase 3 plan. G9's removal gate compares tool names,
    descriptions and schemas. The lists differ by design, so the owner accepts each difference by name.
-3. mirroir, Mac steps 1–3. Before step 4, the builder messages the Optivide session and the
-   owner closes every session that runs the old stdio mirroir. The owner then confirms that no
-   stdio server is left: every remaining mirroir process must be the LaunchAgent's
-   (`mirroir serve.app`), which step 4 unloads. No session starts until step 6 has changed the
-   registrations, so only one server exists during the switch. M3 alone starts an old server next
-   to the LaunchAgent, on purpose.
-4. mirroir, Mac step 4 with M0, then at once step 6 with M3, then step 5. M3 decides whether the old stdio
-   server and the LaunchAgent can run together; until it passes, no session may start the old server.
-5. mirroir, PR 2 and PR 2b with M1, then M2 and M4 on `p3-check`, then M5 and M6 (the viewer).
-6. mirroir, G1–G5 on `p3-check`. G6–G9 wait for the worker-host design, because no connection gets
+3. mirroir, the Mac setup (MR1–MR8) with M0 and M3, as the build plan orders it.
+4. mirroir, PR 2 and PR 2b with M1, then M2 and M4 on `p3-check`, then M5 and M6 (the viewer).
+5. mirroir, G1–G5 on `p3-check`. G6–G9 wait for the worker-host design, because no connection gets
    mirroir until a worker host exists.
 
-The builder adds each app to `p3-check` when its first authenticated spike starts (H1, M2) and removes it at the end of G5, or at once if a spike or gate fails. M6 is the exception: if the viewer fails, agent steps may go on once no viewer can show the phone:
-1. the owner revokes every viewer grant (`mirroir-mcp auth revoke`);
-2. the owner checks that each open viewer page stopped within 5 seconds;
-3. if a page still streams, or any of M6's limits failed (a watch-only click acted, or a click acted
-   during an agent's call), the owner stops the LaunchAgent, reinstalls it without `--viewer`, and
-   checks that the old page stays dead and a new viewer sign-in fails;
-4. the builder records the failure and the mirroir version.
+The builder adds each app to `p3-check` when its first authenticated spike starts (H1, M2) and removes it at the end of G5, or at once if a spike or gate fails. M6 is the exception: if the viewer fails, agent steps may go on once no viewer can show the phone (MR10); the builder records the failure and the mirroir version.
 
 If a step fails, the builder reverts only that step's change:
 
@@ -318,8 +226,8 @@ If a step fails, the builder reverts only that step's change:
 | PR 1 | revert the PR |
 | Home Assistant, before G9 (the Mac's `ha-mcp` still works) | remove the app from every connection; revert the probe, its push token and the monitor grant in one PR; delete the push monitor and the app; the owner deletes the `executor` token and, if no other client uses it, the integration |
 | Home Assistant, after G9 | first the owner creates a new token for `ha-mcp`, the builder re-adds the direct `homeassistant` entry, and a new session proves it reads states. Only then the builder takes the steps of the row above |
-| PR 2, PR 2b | revert the PRs. The LaunchAgent keeps serving the Mac's clients on loopback. If it must stop too, follow the recovery in Mac step 6 first |
-| Mac step 6 | the full recovery procedure in Mac step 6 |
+| PR 2, PR 2b | revert the PRs. The LaunchAgent keeps serving the Mac's clients on loopback. If it must stop too, the Mac setup's undo runs first (MR8) |
+| the Mac setup | its undo, per MR8 |
 
 ## Spikes
 
@@ -328,7 +236,7 @@ If a step fails, the builder reverts only that step's change:
 | N7 | Does PR 1 let Executor reach the two names through Traefik, and still not reach three unrelated private destinations? | From the Executor pod (`kubectl exec`, which the owner approves): name lookups, one HTTPS fetch, and TCP connection attempts with a 5-second timeout. Before the merge: both names fail to resolve; the negative controls below fail. After it: both names resolve to Traefik's ClusterIP; `https://ha.h0melab.work` answers with a valid certificate; the negative controls still fail. Negative controls, each a TCP connection attempt: a node's SSH port (`192.168.1.129:65300`), the NAS (`192.168.1.136:443`), and vmsingle's ClusterIP on its service port. A control fails only if the connection times out or is refused; a completed TCP handshake counts as an answer, even if the application then rejects the request. If a control answers before the merge, the baseline is wrong and the builder stops to find why. If one answers only after, the builder reverts PR 1. N7 does not test isolation between Traefik hosts: any host Traefik serves is reachable, which the Risks table accepts |
 | M1 | Does `serve` start with the self-signed EC certificate, and does Traefik verify it? | After PR 2, with the test certificate: `curl https://iphone.h0melab.work/mcp` from the LAN fails, and Traefik's log names a certificate verification error for this backend (not a refused or timed-out connection). After PR 2b: the same request gets mirroir's 401 with its `WWW-Authenticate` |
 | M2 | Does mirroir accept Executor's dynamic registration with `client_secret_basic` and its callback, does `auth approve` work in the owner's browser, and do screenshots come through? | the Executor account shows connected; `auth list` shows the grant with `everything`; `describe_screen` returns the screen text; `screenshot` returns an image content block of the expected size; one input, `press_home` on the Home Screen, succeeds. If Executor omits or truncates the image, or mirroir refuses the input, the builder stops and the owner decides |
-| M0 | Does the firewall mechanism meet Mac step 4's rules? | every acceptance check in Mac step 4 passes. If any fails, the owner stops the public listener, removes the start mechanism, and restores the saved loopback configuration (M0's failure path); the builder goes no further with mirroir |
+| M0 | Does the Mac setup meet MR2, MR3 and MR5? | every check the plan defines for them passes, including a reboot with the firewall broken on purpose and the app's update path. If any fails, the public listener stops, the saved loopback configuration returns (MR8), and the builder goes no further with mirroir |
 | M3 | Do Claude Code and Codex on the Mac work against the LaunchAgent on loopback, and does the old stdio server clash with it? | each client runs `describe_screen` and `press_home` through loopback. Then the builder starts one old stdio server next to the LaunchAgent and runs one `describe_screen` through each. The builder records whether either fails. If they clash, the README says the old server must never run while the LaunchAgent does |
 | M4 | What do agents see of mirroir's instructions through Executor? | the builder records it and adds the missing instructions to the README |
 | M6 | Does the viewer work through Traefik, and do its limits hold? | From a LAN machine other than the Mac, the owner opens `https://iphone.h0melab.work/viewer/`, approves the sign-in on the Mac, and sees the live screen. Before `auth access`, a click has no effect and the page says why. After `auth access <id> everything`, one click on the Home Screen acts. While an agent's call runs, the page shows that an agent is driving, and mirroir drops a click. After `auth revoke <id>`, the stream stops within 5 seconds. The builder records each result |
@@ -342,9 +250,9 @@ If a step fails, the builder reverts only that step's change:
 | Every holder of full phone access can use every tool, typing included (see the table after this one). Only `blockedApps` limits which apps open, and neither Executor nor mirroir asks before an action | a message sent or a purchase made by an agent | the owner's choice ("2. no"). The calling agent's own checks remain: Claude Code's auto mode, Codex's auto-reviewer on `call` and `execute`. Revoking `mac` does not remove local access; stopping the LaunchAgent or `mirroir pause` does |
 | Two agents drive the phone at once | one agent types into a screen the other opened; some actions cannot be undone | the README says one phone-driving session at a time, an open viewer included; M5 records what mirroir itself does |
 | The viewer streams the live screen, including messages and one-time codes, to each approved browser | a browser left signed in on a shared machine shows the phone | viewer grants start watch-only; the owner revokes a grant with `mirroir-mcp auth revoke <grant-id>`, which closes its viewer within 5 seconds (M6 checks this) |
-| The Mac's address changes | Executor cannot reach mirroir until the builder updates the EndpointSlice | DHCP reservation (Mac step 1) |
+| The Mac's address changes | Executor cannot reach mirroir until the builder updates the EndpointSlice | DHCP reservation (MR1) |
 | A mirroir app update rewrites the LaunchAgent | the listener starts without the firewall check, or loses the public address | M0 checks the update path; if it bypasses the mechanism, updates stay manual (`updateCheck: false`) |
-| The firewall is off while the LaunchAgent listens | any LAN device reaches the sign-in page | a root process starts the listener only after the firewall loads, and stops it within 60 seconds if the rules go (Mac step 4, M0) |
+| The firewall is off while the LaunchAgent listens | any LAN device reaches the sign-in page | MR3, checked by M0 |
 | mirroir's author has not tested `auth approve` with a real browser or the LaunchAgent on a public port | the sign-in may fail | spike M2 runs after PR 2 and PR 2b; if it fails, the builder reverts PR 2 and PR 2b (PR 1 stays, since Home Assistant uses it) |
 | Executor's egress now reaches Traefik | the policy lets Executor reach every route Traefik serves; a compromised Executor app could call any of them | protection is route by route: some routes sign users in at Traefik (the Authentik middleware, for example `apps/homepage/ingress.yaml`), others rely on the application's own sign-in. The policy's selectors limit the new egress to Traefik's pods on 443; the two CoreDNS rewrites are name configuration, not a limit. N7 checks that three unrelated destinations stay unreachable. It does not check authentication on Traefik routes |
 
@@ -362,7 +270,7 @@ Who holds phone access:
 | Item |
 | --- |
 | The middlewares on the new Ingress |
-| The pf anchor, the LaunchDaemon and how they load |
+| The Mac setup's steps, commands, checks and undo, meeting MR1–MR10, starting from the draft procedures |
 | Where the Mac certificate's public half lives in Git |
 | The README sections: Mac setup, the approve step, the one-session rule, the probe |
 | The Home Assistant probe tool, for the owner's approval |
