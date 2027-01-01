@@ -1,4 +1,4 @@
-# Probes each Executor app's upstream key or sign-in every 5 minutes (metered apps hourly, see
+# Probes each Executor app's upstream key or sign-in every 5 minutes (metered apps less often, see
 # everyMinutes in scripts/account-health-probes.json); pushes to Uptime Kuma.
 # Design: docs/superpowers/specs/2026-12-27-executor-account-alerts-design.md.
 apiVersion: batch/v1
@@ -6,7 +6,8 @@ kind: CronJob
 metadata:
   name: executor-account-health
 spec:
-  # Minute 2, 7, ... 57. dueProbes runs an hourly probe on the minute-2 start only.
+  # Minute 2, 7, ... 57. dueProbes runs an hourly probe on the minute-2 start only, and a 6-hourly
+  # one on the 00:02, 06:02, 12:02 and 18:02 UTC starts.
   schedule: "2-57/5 * * * *"
   timeZone: "Etc/UTC"
   # Two runs at once would both refresh the grant, and one would save a rotated-away token.
@@ -22,7 +23,7 @@ spec:
       backoffLimit: 0
       # Parallel probes: 120 s before the probes + 60 s call + 10 s push = 190 s, under the 300 s period.
       # Heartbeats: 1200 s for five-minute monitors (one missed run: 300 + 300 + 120 + 240 = 960 s),
-      # 5400 s for hourly ones (3600 + 120 + 240 = 3960 s).
+      # 5400 s for hourly ones (3600 + 120 + 240 = 3960 s), 23400 s for 6-hourly ones (21960 s).
       activeDeadlineSeconds: 240
       ttlSecondsAfterFinished: 86400
       template:

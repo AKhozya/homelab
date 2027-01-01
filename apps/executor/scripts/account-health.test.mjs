@@ -81,7 +81,7 @@ test("the deployed probe list is exactly the approved probes", () => {
   const deployed = JSON.parse(readFileSync(new URL("./account-health-probes.json", import.meta.url), "utf8"));
   assert.deepEqual(deployed, [
     { app: "exa", tool: "web_search_exa", input: { query: "executor health probe", objective: "connection check", numResults: 1 }, everyMinutes: 60 },
-    { app: "context7", tool: "resolve-library-id", input: { query: "Kustomization dependsOn", libraryName: "flux" }, everyMinutes: 60 },
+    { app: "context7", tool: "resolve-library-id", input: { query: "Kustomization dependsOn", libraryName: "flux" }, everyMinutes: 360 },
     { app: "voiceflow", tool: "vf_workspace_list", input: {} },
     { app: "agentic-coding-school", tool: "list_classes", input: {} },
     { app: "superlogical", tool: "list_changelog", input: {} },
