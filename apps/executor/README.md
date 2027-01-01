@@ -21,7 +21,8 @@
 | Scripts | `scripts/deploy-app.mjs` deploys an app; `scripts/check-connection.mjs` proves a connection's tool list; `scripts/account-health.mjs` is the account-health CronJob; `scripts/seed-monitor-grant.mjs` makes its first grant |
 | The `monitor` bot's grant | SOPS, `monitor-seed-secret.yaml` (the seed), and the Secret `executor-monitor-grant` in the cluster (the rotated grant, never in Git). See "Account alerts" |
 | The Uptime Kuma push tokens and the `monitor` connection UUID | SOPS, `monitor-push-secret.yaml` |
-| Owner, PercyBot and `monitor` passwords and email addresses; the Exa API key (item `Exa API`); the Context7 API key (item `Context7_API`, field `credential`); the RevenueCat key (item `RevenueCat Executor key`, field `credential`) | 1Password |
+| Owner, PercyBot and `monitor` passwords and email addresses; the Exa API key (item `Exa API`); the Context7 API key (item `Context7_API`, field `credential`); the RevenueCat key (item `RevenueCat Executor key`, field `credential`); the Home Assistant token (item `Home Assistant Executor token`, field `credential`) | 1Password |
+| The Home Assistant token | a long-lived access token named `executor` on Home Assistant's admin account (2027-01-01), entered in the `homeassistant` app's account. Home Assistant logs every call through Executor as that account |
 | The RevenueCat key's scope | a RevenueCat API v2 secret key, read-only, limited to the Optivide project. The owner made it and entered it in the `revenuecat` app's account (2026-12-31) |
 | The Voiceflow key | only in the `voiceflow` app's account. It is a personal key of the owner's Voiceflow account, named `executor-homelab`: all workspaces and projects, read and write, expires 2027-12-27. To replace it, create a new one in Voiceflow (Settings → Personal keys), enter it in the app's account (Apps → voiceflow → Accounts), and run `vf_workspace_list` from the app's Tools tab. If it returns the workspace, delete the old key in Voiceflow |
 | The UUID of each connection | 1Password item `Executor connections` (the owner creates it; not there yet on 2026-12-12), and the client that uses it (below). The repo is public, so this file names connections, not their UUIDs |
@@ -66,8 +67,9 @@ An audience is a closed list: if an app is shared only with `bots`, the owner's 
 | `context7` | `executor-apps/context7` | groups `owners`, `bots` and `monitors` | app-level account with the Context7 API key, sent as the header `CONTEXT7_API_KEY` |
 | `revenuecat` | `executor-apps/revenuecat` | groups `owners` and `monitors`. Not `bots`: Percy does not get it | app-level account with the RevenueCat key ("Where things live"), sent as `Authorization: Bearer <key>`. RevenueCat's OAuth accepts only clients it has allowlisted: Executor's sign-in got `invalid_client`, "The client is not registered" (2026-12-31) |
 | `expo` | `executor-apps/expo` | groups `owners` and `monitors`. Not `bots` | app-level OAuth account `service`: the owner signs in to Expo and, on Expo's consent page, sets the role limit to All accounts / Developer (2026-12-31). The app registers its own secret client ("Deploy an app from Git", step 4) |
+| `homeassistant` | `executor-apps/homeassistant` | groups `owners` and `monitors`. Not `bots` | app-level account with the Home Assistant token ("Where things live"), sent as `Authorization: Bearer <token>`. Home Assistant's built-in "Model Context Protocol" server, with all AI tools exposed, administrator account required and read-only off. `ha.h0melab.work` is LAN-only ("Network") |
 
-Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26, and for RevenueCat and Expo with `monitors` on 2027-01-01. Share any other app with `bots` or `monitors` only if a reply over 1 MiB from it carries no key (design spec, section 5).
+Exa replies larger than 1 MiB can carry the raw Exa key to the caller: Executor masks keys only in replies up to 1 MiB (spec, evidence row 14). The owner accepted this for Exa on 2026-12-11, for Voiceflow, Context7, agentic-coding-school and superlogical on 2026-12-26, and for RevenueCat and Expo with `monitors` on 2027-01-01, and for Home Assistant with `monitors` on 2027-01-01. Share any other app with `bots` or `monitors` only if a reply over 1 MiB from it carries no key (design spec, section 5).
 
 ### Connections
 
@@ -75,7 +77,7 @@ A connection sets the apps and tools one account's clients can use.
 
 | Connection | Account | Apps and tools | Clients |
 | --- | --- | --- | --- |
-| `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical`, `context7`, `revenuecat` and `expo`: all tools. `Executor` app off | Claude Code and Codex on the Mac. Claude Code has no direct RevenueCat server left, and dotfiles deny the Expo plugin's server (`deniedMcpServers`, `serverUrl` `https://mcp.expo.dev/*`), so both go through Executor |
+| `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical`, `context7`, `revenuecat`, `expo` and `homeassistant`: all tools. `Executor` app off | Claude Code and Codex on the Mac. Claude Code allows `mcp__executor__homeassistant_*` without asking (owner, 2027-01-01). Claude Code has no direct RevenueCat server left, and dotfiles deny the Expo plugin's server (`deniedMcpServers`, `serverUrl` `https://mcp.expo.dev/*`), so both go through Executor |
 | `monitor` | `monitor` | specific tools: the probe tool of each app in `scripts/account-health-probes.json`, nothing else. `Executor` app off | the account-health CronJob, through the Service |
 | `percy` | `PercyBot` | `exa`: specific tools `web_search_exa` and `web_fetch_exa`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: specific tools, the names in each app's `percy-tools.txt`. `Executor` app off | Percy's Worker, through the VPC Service, since 2026-12-13 |
 
@@ -161,7 +163,7 @@ Sign in with OAuth, not a personal access token. With a token the tools work, bu
    | `POST /api/organizations/<org>/apps/<app>/accounts/app/exa/connections` | `{}`. The reply's `id` is the account request |
    | `POST /api/organizations/<org>/connections/<request id>/submit` | `{"method":"apiKey","fields":{"apiKey":"<Exa key>"}}` |
 
-   For Context7 and RevenueCat, put the app's provider name in place of `exa` in the first path: `accounts/app/context7/connections` or `accounts/app/revenuecat/connections`. The owner runs a script that reads the RevenueCat key from 1Password (item `RevenueCat Executor key`, field `credential`) and sends both calls. No agent sees the key.
+   For Context7, RevenueCat and Home Assistant, put the app's provider name in place of `exa` in the first path: `accounts/app/context7/connections`, `accounts/app/revenuecat/connections` or `accounts/app/homeassistant/connections`; Home Assistant's submit body is `{"method":"token","fields":{"token":"<token>"}}`. The owner runs a script that reads the RevenueCat key from 1Password (item `RevenueCat Executor key`, field `credential`) and sends both calls. No agent sees the key.
 
    For an OAuth app (`agentic-coding-school`, `superlogical`, `expo`), skip the calls. The owner opens the app in the production dashboard and signs in its account, named `service` in the app's `index.ts`, through the upstream sign-in page.
 
@@ -252,7 +254,7 @@ The Job logs the grant source and `grant saved`. Once the grant is saved, it log
 | --- | --- |
 | route | a probe call per app through a bot connection; no owner token in the cluster (owner, 2026-12-27) |
 | credentials | the `monitor` grant (seed in SOPS, rotated copy in `executor-monitor-grant`); the push tokens and connection UUID in `monitor-push-secret.yaml` |
-| monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo` |
+| monitored set | `exa`, `context7`, `voiceflow`, `agentic-coding-school`, `superlogical`, `revenuecat`, `expo`, `homeassistant` |
 | push monitors | Uptime Kuma, `executor: <app>`, push type, heartbeat 5400 s, 0 retries |
 
 **When an alert fires.** Read the log of the latest Job: `kubectl -n executor get jobs`, then `kubectl -n executor logs job/<name>`. If a run passed the grant step but left an app without a push, its last line counts those apps, for example `2 apps without a push`. Then take the first row that fits:
@@ -461,7 +463,7 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
 
    | Connection | Signed in as | Apps and `<tools>` |
    | --- | --- | --- |
-   | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical`, `context7`, `revenuecat` and `expo`, each `{"kind":"all"}` |
+   | `mac` | the owner | `exa`, `voiceflow`, `agentic-coding-school`, `superlogical`, `context7`, `revenuecat`, `expo` and `homeassistant`, each `{"kind":"all"}` |
    | `monitor` | `monitor` | for each app in `scripts/account-health-probes.json`: `{"kind":"selected","names":["<tool>"]}`. A new connection allows every tool, so check the selection before the sign-in in step 11 |
    | `percy` | `PercyBot` | `exa`: `{"kind":"selected","names":["web_search_exa","web_fetch_exa"]}`. `voiceflow`, `agentic-coding-school`, `superlogical` and `context7`: for each, the output of `jq -R -s -c '{"kind":"selected","names":(split("\n") \| map(select(. != "")))}' apps/executor/executor-apps/<app>/percy-tools.txt` |
 
@@ -477,6 +479,7 @@ The rollout PRs #1738–#1741 (2026-12-12) ran steps 4–7 once on an empty volu
     | `context7` | `query-docs` | any library |
     | `revenuecat` | `list-projects` | `{}` |
     | `expo` | `simulator_list` | as in `scripts/account-health-probes.json` |
+    | `homeassistant` | `llm__GetDateTime` | `{}` |
 
     Percy needs a new device sign-in. Run the bot check in "Grant a bot", step 3.
 11. Account alerts:

@@ -77,7 +77,7 @@ test("probeResult: an error code that is not an identifier is not logged", () =>
   assert.equal(err("GrantForbidden"), "GrantForbidden");
 });
 
-test("the deployed probe list is the seven approved probes", () => {
+test("the deployed probe list is exactly the approved probes", () => {
   const deployed = JSON.parse(readFileSync(new URL("./account-health-probes.json", import.meta.url), "utf8"));
   assert.deepEqual(deployed, [
     { app: "exa", tool: "web_search_exa", input: { query: "executor health probe", objective: "connection check", numResults: 1 } },
@@ -87,6 +87,7 @@ test("the deployed probe list is the seven approved probes", () => {
     { app: "superlogical", tool: "list_changelog", input: {} },
     { app: "revenuecat", tool: "list-projects", input: {} },
     { app: "expo", tool: "simulator_list", input: { appFullName: "@optivide/optivide-mobile", limit: 1 } },
+    { app: "homeassistant", tool: "llm__GetDateTime", input: {} },
   ]);
 });
 
