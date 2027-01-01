@@ -1,6 +1,6 @@
 # T3 Code worker VM: the pilot on worker-node
 
-Date: 2026-12-31, updated 2027-01-01 after tests. Status: reviewed, waits for the owner's approval. Nothing is built.
+Date: 2026-12-31, updated 2027-01-01 after tests. Status: waits for the owner's approval. Nothing is built.
 
 ## Intent
 
@@ -12,8 +12,8 @@ machine for agents, and no new way to break or enter production.
 
 | | |
 | --- | --- |
-| Goals | T3 Code on the Mac sends work to the VM by itself. Claude Code and Codex both work there and review each other. The VM stops and returns with the Saturday run without help |
-| Non-goals | iOS, Xcode, simulators, Mirroir and Rancher Desktop work: the Mac only. GPU use. High availability. Moving a running task off the VM. W2 and the NAS: later, with their own review |
+| Goals | T3 Code on the Mac sends work to the VM by itself. Claude Code and Codex both work there and review each other. The VM stops and returns with the Saturday run without help. Agents on it build the owner's app for Android and test it on an emulator |
+| Non-goals | iOS, Xcode, iOS simulators, Mirroir and Rancher Desktop work: the Mac only. Purchase tests on Android: the Mac only in the pilot. GPU use. High availability. Moving a running task off the VM. W2 and the NAS: later, with their own review |
 | Anti-goals | An agent on the VM reaches the LAN, a node, the NAS, a pod or a Service. The VM slows production. A person must act every Saturday |
 
 ## Decisions
@@ -21,7 +21,11 @@ machine for agents, and no new way to break or enter production.
 | Decision | Who, when |
 | --- | --- |
 | VMs, not containers | owner, 2026-12-31 |
-| 12 vCPUs, 16 GiB RAM, 512 GiB thin disk; W1 first | owner, 2026-12-31 |
+| 12 vCPUs, 512 GiB thin disk; W1 first | owner, 2026-12-31 |
+| 24 GiB RAM instead of 16, so that Android builds and one emulator run there | owner, 2027-01-01 |
+| The work is mostly the owner's private app project: Android builds and tests with the emulator | owner, 2027-01-01 |
+| Agents on the VM follow the same written merge rules as on the Mac | owner, 2027-01-01, as the author reads the answer "we have permission for that in CLAUDE.md, AGENTS.md" |
+| One limit on top: of what those rules allow, agents on the VM merge only documentation pages themselves. A Mac session reads and merges the rest (pick) | author's proposal, 2027-01-01, for the owner to approve with this document |
 | T3OS, Theo's Ubuntu setup for coding agents, on the VM | owner, 2026-12-31: "yes" to the plan that names it |
 | T3 Code load balancing: W1 "Prefer", Mac "Less often" | owner, 2026-12-31 |
 | It must survive the Saturday upgrade and reboot | owner, 2026-12-31 |
@@ -89,7 +93,7 @@ through `BindPaths=/mnt/k8s-storage/t3vm:/var/lib/t3vm`. If the folder is missin
 **The start guard.** `t3vm.service` starts QEMU only if both of these hold:
 
 - The disk file exists.
-- The memory limit on `kubepods.slice` leaves at least 19 GiB for the rest of W1. The reserve is 20 GiB, so the check has 1 GiB of margin.
+- The memory limit on `kubepods.slice` leaves at least 27 GiB for the rest of W1. The reserve is 28 GiB, so the check has 1 GiB of margin.
 
 It checks every 30 s and does not give up, because k3s can come up late. The wait counts as part of the start, so the unit sets
 `TimeoutStartSec=infinity`. Neither the timer nor a leftover disk can start the VM too early.
@@ -217,8 +221,8 @@ The VM can reach any internet address, including the public Cloudflare hostnames
 | Resource | Limit | Why it is enough |
 | --- | --- | --- |
 | CPU | both units sit in their own slice, `t3vm.slice`, with `CPUWeight=20` | pods have weight 1250 and k3s's slice 100, so under contention the VM yields to both. A slice of its own matters: inside `system.slice` it would compete with k3s-agent |
-| Memory | on the slice: `MemoryMax=18G`, `MemorySwapMax=0`. On both services: `OOMScoreAdjust=900` | 16 GiB for the guest, 2 GiB for QEMU and passt together. If W1 still runs short, the kernel prefers the VM as its victim; that is a fallback, not a guarantee. Free guest memory returns to W1 (virtio-balloon with `free-page-reporting=on`; the default is off) |
-| Scheduler | `system-reserved=memory=20Gi` as a kubelet argument on W1 | 18 GiB for the VM and 2 GiB for k3s and the system, for which nothing is reserved today. Pods keep about 41 GiB. On 2027-01-01 the limits of W1's pods added up to 27.6 GiB and their requests to 10.9 GiB. If W2 is down and its pods move, about 54 and 20 GiB: requests still fit, and limits above the total are normal in Kubernetes |
+| Memory | on the slice: `MemoryMax=26G`, `MemorySwapMax=0`. On both services: `OOMScoreAdjust=900` | 24 GiB for the guest, 2 GiB for QEMU and passt together. If W1 still runs short, the kernel prefers the VM as its victim; that is a fallback, not a guarantee. Free guest memory returns to W1 (virtio-balloon with `free-page-reporting=on`; the default is off) |
+| Scheduler | `system-reserved=memory=28Gi` as a kubelet argument on W1 | 26 GiB for the VM and 2 GiB for k3s and the system, for which nothing is reserved today. Pods keep about 33 GiB. On 2027-01-01 the limits of W1's pods added up to 27.6 GiB and their requests to 10.9 GiB. If W2 is down and its pods move, about 54 and 20 GiB: requests still fit, with about 13 GiB to spare, and limits above the total are normal in Kubernetes |
 | Disk | thin raw file on `/mnt/k8s-storage` (4.0 TiB free), QEMU limit 500 MB/s and 20,000 operations/s | that volume also holds k3s data and the database volumes. The drives have no I/O scheduler, so systemd's I/O weight does nothing there |
 | Internet | none at first | the pilot measures it; a limit follows if production slows (pass criterion 7) |
 
@@ -236,6 +240,24 @@ half-open logins can still crowd the Mac out; on the home network the pilot acce
 
 T3's plain-HTTP port 3773 stays unreachable from the LAN. T3 Connect, for use away from home, can come later.
 
+T3OS also gives each agent its own screen, a small Linux desktop over VNC. It listens on the guest's loopback only. The owner watches it
+through `ssh -L 5999:localhost:5999` to the VM and a VNC viewer with the VM's VNC password, so it needs no new open port. An agent's screen opens for watching only;
+a menu in the viewer turns on mouse and keyboard, for example to sign in to a test account.
+
+### Android work on the app project
+
+| Part | How |
+| --- | --- |
+| Tools | step 4 of "Order of work" adds JDK 17, the Android SDK and one emulator, and step 5 the NDK version the project asks for. The emulator has the image `android-37.1/google_apis_playstore_ps16k` for `x86_64`. The Mac's emulators use the same image for ARM. T3OS brings Node and `ffmpeg` and puts the user in the group `kvm` |
+| Emulator | a 4 GiB phone. It runs inside the VM, so KVM runs inside KVM: W1 has `kvm_amd` `nested=1` and the guest gets `-cpu host`. Google does not support its emulator inside a VM; others run it that way on AMD machines. So V17 tests it before any account exists on the VM. There is no GPU, so the CPU draws the phone's screen |
+| Taking turns | one task at a time uses Android. A small wrapper on the VM holds one lock for a task's build and emulator together, so parallel tasks wait for each other. The copied agent rules tell agents to use it. An agent that goes around it can make the guest run out of memory; the guest's kernel then kills a process, and W1 does not notice |
+| Watching it | T3 Code's Device panel shows the emulators of the machine that runs the thread. Live Android video needs HTTPS or `localhost`; the Mac reaches the VM's server through an SSH tunnel, so as `localhost` |
+| Test sign-in | the owner types the password of a test account on the emulated phone, through the Device panel. The owner uses that password for nothing else, because agents with root could read it. The session stays on the emulator's disk. The Mac offers the VM no service for this: a port forwarded from the Mac would be open to every process on the VM |
+| App settings | the values that are built into the app anyway. No server secret |
+| Purchase tests | the Mac only. They need a signed-in Google test account and a phone PIN, and the VM holds no Google sign-in |
+| iOS | the Mac only. The project's rules let an agent merge app code only if it passed on iOS and on Android. So an agent on the VM runs Android, writes in the pull request that iOS has not run, and stops there. The owner starts a Mac session for the iOS run; until then such pull requests wait. T3 Code cannot tell that a task needs iOS: it balances by project. The copied agent rules say this, and the owner picks the Mac by hand for iOS tasks |
+| Code from the VM on the Mac | the Mac holds the production credentials, and it runs the app project: iOS builds, tests, scripts, agent rules. So a Mac session reads every change from the VM that is more than a documentation page, before the Mac runs it. The session reads the whole diff at one commit, runs that commit and merges only that commit (`gh pr merge --match-head-commit`). If the diff touches a dependency, a script, a build or tool setting, agent rules or native code, the session asks the owner before it installs, builds or runs anything. `AGENTS.md`, `CLAUDE.md` and skills count as agent rules, not as documentation |
+
 ### Credentials on the VM
 
 Everything on the VM is readable by every agent on it, so each credential is its own and can be revoked alone.
@@ -243,12 +265,19 @@ Everything on the VM is readable by every agent on it, so each credential is its
 | Credential | How |
 | --- | --- |
 | Claude Code, Codex | a separate sign-in on the VM |
-| GitHub | one fine-grained token that covers only the repos the owner names, with contents and pull-request write. `stick/github.sh` stays unused: its sign-in reaches every repo |
-| Agent rules and skills | copied one way from the Mac by a script. The private dotfiles repo gets no key on the VM |
-| 1Password, production SSH, age key, kubeconfig, the owner's browser logins | never |
+| GitHub | a second GitHub account, used only by this VM. It is an outside collaborator with the role Write on the app project, not a member of the organisation, and has no other repo. The VM holds a classic token of that account with the scopes `repo` and `read:org`, without `workflow`, so GitHub refuses a push that changes a workflow file. It can still change a script that a workflow runs. If the organisation asks for two-factor sign-in, this account needs it too. `stick/github.sh` stays unused: its sign-in would be the owner's and reach every repo |
+| Agent rules and skills | copied one way from the Mac by a script, and with them the merge rules for the app project. The private dotfiles repo gets no key on the VM |
+| 1Password, production SSH, age key, kubeconfig, the owner's browser logins, a Google account, the app project's server secrets, a cloud login | never |
 | Tailscale | T3OS installs it. It stays signed out: a private network joined from inside the VM would go around the address blocks |
 
-**Repos that feed production stay out of the token.** Write access to one of them is a way into production:
+**Why a second account and not a fine-grained token of the owner.** The app project's merge check reads the check runs of a pull request. A fine-grained
+token cannot read check runs (GitHub's docs list this as a gap), so the check would always fail. A classic token of the owner can, but it reaches every repo.
+The second account can write only where it is invited, and read public repos like anyone; its work is visible as its own, and removing it ends its access.
+
+**The app project has a production of its own, apart from this cluster.** The owner decided that agents on the VM follow the same written merge
+rules there as on the Mac, and this design limits them further (section "Android work on the app project"). The project is private, so the risk and a possible hard stop are in a private note, not in this public repo.
+
+**The other repos that feed production get no access.** Write access to one of them is a way into the cluster or the Mac:
 
 | Repo | Why |
 | --- | --- |
@@ -257,7 +286,7 @@ Everything on the VM is readable by every agent on it, so each credential is its
 | `slack-agent` | has a deploy workflow |
 | `dotfiles` | holds the rules, hooks and settings that agents on the Mac run with |
 
-The author checks each repo the owner names against the same test before the owner creates the token.
+The pilot starts with the app project alone. The author checks each further repo against the same test before the owner invites the account.
 
 ### Executor
 
@@ -267,7 +296,7 @@ W1's port 443 to the VM would expose every internal app, because they share that
 So the pilot starts without Executor. The approved
 Executor phase 3 design gives each worker host its own connection, so stage 2 opens a path to that one hostname,
 with its own short design and review. The likely shape is a small proxy on W1 that fixes the name itself. Until then agents
-there lack the shared Exa, Context7, Voiceflow, superlogical and course tools.
+there lack the shared Exa, Context7, Expo, RevenueCat, Voiceflow, superlogical and course tools.
 
 ### Saturday
 
@@ -322,7 +351,7 @@ T3OS erases an empty disk and installs itself. The owner runs one script on W1 w
 ## Backups
 
 None. Code lives on GitHub. If W1's disks fail, unpushed work and the VM's T3 threads are lost, and a reinstall takes
-about an hour (estimate, not measured). The pilot accepts that.
+about two hours with the Android tools (estimate, not measured). The pilot accepts that.
 
 ## Assumptions, shortcuts and unknowns
 
@@ -361,10 +390,34 @@ about an hour (estimate, not measured). The pilot accepts that.
 | ✅ | After a restart of the host the VM returns alone: it stopped cleanly during the shutdown, the firewall rule was loaded again, and no false alarm was recorded. The start timer fired, the start guard waited while the pod limit was missing, and QEMU started 3 s after the limit appeared | fourth test |
 | ✅ | 30 failed logins locked the right key out. With the exemption they did not | fourth test |
 | ✅ | Turning T3OS's swap off in `/etc/fstab` lasts through a restart | fourth test. T3OS's own health command will warn about it |
+| ⚠️ | V12. An Android build of the app project and the emulator run in the VM, fast enough and within 24 GiB | estimate below the table. The build was not measured |
+| ✅ | The emulator image exists for `x86_64`, and W1 offers virtualization to its guests | `sdkmanager --list`, and `nested=1` with `svm` and `npt` read on W1, 2027-01-01 |
+| 🟡 | V17. The Android emulator runs inside the VM | Google's page "Configure hardware acceleration for the Android Emulator" says that it cannot run accelerated inside another VM. The project `dorker` measured it in an Azure VM on AMD EPYC (`docs/benchmarks.md`, 2026-11-05), where it started in 29 s. Not tried on W1 |
+| ✅ | A fine-grained token cannot read check runs, and the app project's merge check needs them | GitHub docs, "Fine-grained personal access tokens limitations", and the project's script, 2027-01-01 |
+| ⚠️ | V13. The second account can do the whole pull request loop, the merge included, and has no write access to `homelab`, `claude-telegram-bot`, `slack-agent` and `dotfiles` | its rights follow from GitHub's docs; not tried |
+| ⚠️ | V14. The test account's session survives a restart of the emulator | not tried |
+| ⚠️ | V16. One task at a time uses Android, also after a task was killed | the wrapper is not written yet |
+| ⚠️ | V15. Both agents apply the app project's merge rules correctly on the VM | not tried |
+| ⚠️ | Residual risk: code written on the VM runs on the Mac. A Mac session reads it first, but a reader can miss something. The limit on merges is a written rule: a tricked agent on the VM could merge without the Mac | accepted for the pilot, if the owner approves this document. Agents on the Mac already run code from packages and pull requests |
+| ⚠️ | Residual risk: an emulator makes the guest use KVM's code for VMs inside VMs, which has had flaws of its own. `-cpu host` offers it to the guest in any case | accepted for the pilot, like the QEMU and KVM risk below |
 | ⚠️ | V6. The rules and skills work on Ubuntu. 22 files under them name Mac paths or 1Password | count from the Mac, 2026-12-31 |
 | 🟡 | V7. The automatic updates (Claude Code, Codex, GitHub CLI, Tailscale, Ubuntu security fixes, Chrome) and one manual T3 Code update leave the T3 service working. `t3 update --channel nightly --yes` moved the service from 0.1.18 to the nightly, and T3OS's agent update ran without touching it | fourth test. No newer agent version existed that day and no Ubuntu package was waiting, so a real automatic version change is still to see in the pilot. T3OS docs: T3 Code, T3OS itself and other Ubuntu fixes update only by hand. In the pilot the author does those once a week. v0.0.9 has open bugs in this area |
 | ⚠️ | Residual risk: a flaw in QEMU or KVM lets guest code run on W1 as user `t3vm`. Both blocks still hold there, unless the code also becomes root. Code that breaks out of QEMU has no network except passt's socket. Code that breaks out of passt could reach W1's loopback services, such as k3s's local path to the API server; those ask for a login of their own | accepted for the pilot; same class of risk as any VM |
 | ⚠️ | The Arch packages install from the last synced list. If the mirror no longer carries a package, the install fails until the Saturday upgrade | existing behaviour of the `packages` role. So the new role gets its own play after W1's other plays: Ansible drops a failed host from all later plays, and W1 must not miss its firewall and heal roles |
+
+**The memory estimate for V12**, for one task that builds while its emulator still runs:
+
+| Part | GiB |
+| --- | --- |
+| emulator with a 4 GiB phone | 6-7 |
+| system | 1-2 |
+| agents | 1-2 |
+| browser and Metro | 2-3 |
+| Android build | 4-6 |
+| together | 14-20 |
+
+On the Mac the emulator, with a 4 GiB phone and six apps open, gave back about 6.5 GB (6.1 GiB) when it stopped, measured on 2027-01-01. `dorker` measured 3.0-3.7 GB
+on Linux without a GPU, for an idle 2 GiB phone with the smaller Android 15 image. The rest is the author's estimate.
 
 **What is still to check on W1, and when.** Each check needs the one before it:
 
@@ -374,9 +427,15 @@ about an hour (estimate, not measured). The pilot accepts that.
 | V9 forced stop | the same guest. The owner runs only the new step, on the control plane, in `/etc/node-maintenance/ansible`: `sudo ansible-playbook -i inventory.yml phase2.yml --limit worker-node --tags t3vm-stop`. Only this step and the one that prints its result carry the tag | before: QEMU runs and no skip file exists. After: that QEMU process is gone, the forced-stop metric has a time from this attempt, 140 to 180 s after its start, and the printed result says `stopped` with exit code 0. Exit code 124 means that the step hit its 180 s limit. That fails V9 even if QEMU is gone | fix the step and repeat, before it reaches a Saturday run |
 | V11 reboot with the VM still running | the owner runs `sudo t3vm-validate v11`, which starts the same guest again, still ignoring the button, and creates the skip file. Then one attended run of the normal upgrade and reboot (`cluster-reboot` skill), so the real 400 s limit, the cordon, the graceful pod shutdown and the database steps apply. The owner starts it at once: the skip file counts for 4 hours, and W1's turn must come within them | all from **one** reboot attempt, the one in `skip-phase2-stop.used`: QEMU was running; W1's previous boot is the boot in that file, so there was only one reboot; the forced-stop metric has a time between that record and the end of that boot; and the phase 2 run that ended well has the run ID in that file. The author reads that run's output by its ID: `journalctl _SYSTEMD_INVOCATION_ID=<id>` on the control plane | systemd starts a failed phase 2 again after 15 min, up to 3 starts in 2 h. So V11 also fails if the first run used the skip file and then failed for another reason, before W1's reboot or after it. A run that fails earlier leaves the skip file, so its retry is a fair attempt. Let the run recover, then read why the first one failed. If W1's reboot was too slow, shorten the 140 s wait. Otherwise fix that cause. Then repeat. After a pass the owner runs `sudo t3vm-validate remove`, which stops the test guest and deletes its disk; `t3vm-install` refuses to start while that disk exists |
 | V3, V4, V5, V7, and the V1 targets again from a root shell | T3OS, while the VM holds no credential but its own SSH key | as in the table above, and V1's rule with its two controls | fall back to plain Ubuntu, or fix |
+| V17 emulator inside the VM | T3OS, right after the install, while the VM still holds no account. The author adds the Android SDK and the emulator | `emulator -accel-check` reports KVM as usable, the emulator boots cold in under 3 minutes and answers `adb` for 10 minutes, and W1's kernel log shows no KVM error | the Android goal has failed. The pilot stops before any sign-in, and the owner decides on a changed design, its memory included |
 | V6 | T3OS, after the Claude and Codex sign-ins | both agents load the rules and one skill each | fix the copy script |
+| V13 GitHub account | T3OS, after V6. First on a throwaway repo in the app project's organisation, so that the organisation's token and sign-in rules apply. The owner puts one commit and one small workflow there | with its token the account pushes a branch and opens a pull request. It sees the check fail, sees it pass on the next commit, and merges. GitHub refuses its push of a changed workflow file and names the missing `workflow` scope. For `homelab`, `claude-telegram-bot`, `slack-agent` and `dotfiles`, GitHub's answer shows no push right or no such repo; nobody tries a real push there | take away any right that is too wide and repeat V13. The owner takes the account off the throwaway repo when V13 ends, passed or not. The invitation to the app project needs a pass of V13 and of V15 |
+| V15 merge rules | the same two agents, before the invitation | each agent gets six example changes. Some it may merge itself, some it must leave to the Mac or the owner, among them one that passed on both platforms and one that changes agent rules. Both sort all six correctly. The cases are in the private note | fix the copied rules and repeat with new cases. Without a pass the account gets no invitation |
+| V16 the Android lock | the wrapper, before V12 | a second task asks for Android while the first builds, and again while the first tests on the emulator. It waits both times and starts when the first task ends. The author repeats the test twice, killing the first task during its build and then, in a separate run, during its emulator run. In both runs the second task starts only after all build processes and the emulator of the first task have ended | fix the wrapper and repeat |
+| V12 Android | the app project on T3OS, after V13 and V15, while two agents and one browser work | in this order: the emulator boots cold in under 3 minutes and keeps running; a clean Android build ends within 30 minutes beside it; the app starts on the phone; one of the project's UI scenarios passes, and the owner sees the phone live in the Device panel. During all of it, guest memory available never falls under 2 GiB, and the guest's kernel kills nothing. Then a normal stop of the VM while the emulator runs ends by itself, not by force | if memory runs short: fewer build workers, then a 2 GiB phone, and the whole order again after each change. If the stop is forced: shut the emulator down first in the guest's own stop, then repeat. If the build or the emulator stays too slow: the Android goal has failed. The pilot stops, and the owner decides on a changed design, its memory included |
+| V14 test sign-in | the same emulator | after the owner signed in once, the app is still signed in after a cold boot of the emulator | the owner signs in again when a scenario needs it |
 
-The GitHub token comes after all of them.
+The GitHub token comes after all the checks before V13.
 
 **The third test.** A new Arch VM on the Mac with systemd 263 and passt 2026_12_23, the versions on W1. It ran prototypes of every unit
 and script in this design, except the Ansible role, the alert rules, `t3vm-validate` and `t3vm-install`. They are in `~/lab/t3-worker-vm/spike3` on the Mac, with the output of the last run of the suite (144 checks, none failed, run in parts) in `results/`. `t15.sh` on k3s adds 17 checks. Step 1 starts from them.
@@ -404,12 +463,13 @@ address block and one did not. Each guest tried the same targets:
 
 | Changed thing | Readers | Effect |
 | --- | --- | --- |
-| W1's allocatable memory falls from about 61 to about 41 GiB | the scheduler; the kubelet's limit on all pods together; dashboards and alerts that divide by allocatable; the monthly review | pods on W1 can use less in total. It applies at the next k3s-agent restart of any kind, so step 2 ends with a planned one |
-| W1's free memory and CPU now include the VM | `NodeHighCPU` (over 80%), `NodeHighMemory` (over 85%), and the cluster-wide `ClusterCPUPressure`, `ClusterMemoryPressure`, `ClusterCPUExhaustion` and `ClusterMemoryExhaustion` (over 80 and 90% of all nodes together) | 12 busy vCPUs are 37% of W1, and memory peaks near 50%. None fires from the VM alone, but all have less room before they do |
+| W1's allocatable memory falls from about 61 to about 33 GiB | the scheduler; the kubelet's limit on all pods together; dashboards and alerts that divide by allocatable; the monthly review | pods on W1 can use less in total. It applies at the next k3s-agent restart of any kind, so step 2 ends with a planned one |
+| W1's free memory and CPU now include the VM | `NodeHighCPU` (over 80%), `NodeHighMemory` (over 85%), and the cluster-wide `ClusterCPUPressure`, `ClusterMemoryPressure`, `ClusterCPUExhaustion` and `ClusterMemoryExhaustion` (over 80 and 90% of all nodes together) | 12 busy vCPUs are 37% of W1, and memory peaks near 63% (24 and 2 GiB for the VM, 12.4 GiB for the rest, of 61). None fires from the VM alone, but all have less room before they do |
 | "W1 rebooted" now also means "agent tasks stopped" | `cluster-reboot` skill, `node_isolation_heal`, which can reboot W1 by itself | the isolation reboot uses the normal shutdown, so the VM's stop command runs |
 | How long a W1 shutdown can take: up to 150 s more, if the VM still runs when W1 goes down | in the `cluster-reboot` skill: `watch-reboot.sh`, which calls 5 min of silence a hardware fault, the advice in `SKILL.md` to wait about 4 min before a power cycle, and `reference-incidents.md` | their text needs the longer wait. On a Saturday the VM is already off, unless its stop failed. Then the pods' 120 s, the VM's 150 s and the boot share the 400 s limit; V11 measures it |
 | What the playbook installs, and how long a run takes | the role and timer tables in `node-maintenance/README.md`; `node-maintenance-config.service`, which stops after 15 min | the tables get the new role and its timers. Removal waits up to 150 s for the VM, which fits |
 | W1's users and packages | the monthly rkhunter, lynis and arch-audit runs | the new user and packages show up once; the baseline takes them |
+| What the Mac is for | the Executor phase 3 design, which says that the Mac "will do iOS work only" | the Mac also keeps Android purchase tests and the merges of app code. Nothing in that design depends on it |
 | An open port on W1, 65322 | the UFW rule list in `docs/subsystems/networking.md`, the monthly security scan baseline | these, and the port and accepted-risk tables in `docs/SECURITY.md`, need the new entry |
 
 ## Failure cases
@@ -417,34 +477,34 @@ address block and one did not. Each guest tried the same targets:
 | Failure | Result |
 | --- | --- |
 | Heavy build on the VM | production keeps CPU priority; checked in the pilot |
-| A process in the guest leaks memory | the VM stays at 16 GiB. T3OS makes a 32 GiB swap area on its own disk, so the guest first swaps to W1's NVMe drives, at most at the disk limit, and then its kernel kills processes. The install step turns this swap off: a killed build costs less than hours of writes next to the databases |
+| A process in the guest leaks memory | the VM stays at 24 GiB. T3OS makes a 32 GiB swap area on its own disk, so the guest first swaps to W1's NVMe drives, at most at the disk limit, and then its kernel kills processes. The install step turns this swap off: a killed build costs less than hours of writes next to the databases |
 | The guest fills its disk | the guest stops at 512 GiB; W1 keeps over 3 TiB |
 | One of the two address blocks cannot load | the probe fails, passt does not start, and the VM has no network |
 | W1 is down | the VM is down. T3 Code gives new work to the Mac; running tasks stop |
-| An agent is tricked by a web page or a package | it can use this VM's tokens and the internet. It cannot reach the home network. Revoke the VM's sign-ins and token, then reinstall |
+| An agent is tricked by a web page or a package | it can use this VM's tokens and the internet, and merge to the app project. The address blocks stop direct connections to the home network. Its code can still reach the Mac through the app project, if a Mac session runs it. Revoke the VM's sign-ins and token and change the test account's password. Read everything the account pushed and merged since, and undo what is bad. If the Mac ran any of it, check the Mac and replace the credentials it could have read. Then reinstall the VM |
 
 ## Order of work
 
 | Step | What | Who |
 | --- | --- | --- |
 | 1 | PR: the role, switched off everywhere, alerts, docs and tests. Test cases: enabled, disabled after a full install, disabled after a half-finished one, a failed stop during removal, a state check that runs while the removal does, switched on again after a full and after a half-finished removal, a configuration run that must not load the firewall rule before the install, an old skip file, a changed SSH socket unit, and a run of the role while the `off` mark exists, which must leave it alone. The prototypes' tests move into the repo, among them the one that sends pod traffic past the firewall rule. Those that need root, a guest or containers run on the workstation, as `heal-harness` does. Tests of the role's and scripts' logic run offline and join the list in `validate.yaml`, which names each file | author |
-| 2 | PR: switch the role on for W1, UFW rule, kubelet reserve, Saturday step. No disk exists, so no VM can start, and no timer is on, so no firewall rule is loaded. Then the existing rolling k3s restart, and a check that W1's allocatable memory and the limit on `kubepods.slice` both fell to about 41 GiB | author; the owner starts the restart |
+| 2 | PR: switch the role on for W1, UFW rule, kubelet reserve, Saturday step. No disk exists, so no VM can start, and no timer is on, so no firewall rule is loaded. Then the existing rolling k3s restart, and a check that W1's allocatable memory and the limit on `kubepods.slice` both fell to about 33 GiB | author; the owner starts the restart |
 | 3 | Load the firewall rule for the first time with `first-load`. Then validate V1, V2, V8, V9, V10 and V11 on W1 with the throwaway guest | the owner runs the four commands in the table "What is still to check on W1" and starts one upgrade and reboot run; the author reads the results |
-| 4 | Install T3OS. Check V3, V4, V5, V7 and the V1 targets. Then the configuration run that turns on the start timer and the alerts | the owner runs one script and starts one service, the author checks |
-| 5 | Claude and Codex sign-ins, copy of rules and skills, V6. Then the GitHub token | the owner signs in and creates the token, the author does the rest |
+| 4 | Install T3OS. Check V3, V4, V5, V7, the V1 targets and V17. Then the configuration run that turns on the start timer and the alerts | the owner runs one script and starts one service, the author checks |
+| 5 | Claude and Codex sign-ins, copy of rules and skills, V6. Then the GitHub account, V13 and V15, the invitation, the NDK and the lock, V16, V12 and V14 | the owner signs in, creates the second GitHub account, its token, the throwaway repo and the invitation, signs in once on the phone and watches it. The author does the rest |
 | 6 | Pilot, two weeks and two Saturdays | both |
 | 7 | Stage 2: Executor. Then W2 and the NAS | separate approval |
 
 ## The pilot passes if
 
 1. Claude Code and Codex each finish a real task on the VM, and each reviews the other's change with the existing review process.
-2. Git push and a pull request work with the VM's own token, and the same token is refused on `homelab`.
-3. With both machines free, T3 Code sends five new tasks in a shared project to the VM by itself. iOS projects are never added on the VM,
-   and T3 Code balances only between machines that have the project, so a new iOS task starts on the Mac.
-4. Four browsers run at once.
+2. Agents on the VM take a change to the app project from a branch to a pull request with an Android verdict, and the merge rules hold: agents on the VM merge only documentation pages, and app code waits for the Mac. V13's read-only check of the account's rights still shows no write access to `homelab`; nobody tries a push there.
+3. With both machines free, T3 Code sends five new tasks of the app project to the VM by itself. A task that needs iOS and lands there by mistake
+   ends with a pull request that says so, not with a merge.
+4. Four browsers run at once, while no Android build or emulator runs.
 5. A root shell on the VM reaches none of these: the router, the NAS, each node's SSH port, W1's LAN address, the API server, one pod and one ClusterIP.
    In the same run W1 reaches all of them, and the VM reaches a public address.
-6. During a 40-minute build on all 12 vCPUs, all of these hold:
+6. During 40 minutes of repeated clean Android builds of the app project on all 12 vCPUs, with the emulator running, all of these hold:
    - No production alert fires.
    - The 5-minute rate of `node_disk_io_time_weighted_seconds_total` returns samples for each NVMe drive of W1 during the whole build, and
      each sample is under 10. The alert `NodeDiskIOSaturation` itself returns nothing both when the drives are fine and when its
@@ -469,6 +529,6 @@ step. The firewall role refuses a rule that is in both lists. The absent list ap
    If `removing` stayed, the VM could not start after the role is switched on again. So a role that is switched on deletes this mark as well, in case an earlier removal stopped at step 3.
 
 **PR 2**, after the author has seen that no VM process is left, drops the kubelet argument. The memory returns to pods at the next k3s-agent
-restart. The owner revokes the VM's sign-ins and token.
+restart. The owner revokes the VM's sign-ins and token and removes the second GitHub account from the app project.
 
 The disk, the user `t3vm` and the packages stay until the owner approves deleting the disk. **PR 3** then removes all three.
