@@ -98,7 +98,8 @@ stop_script 'sleep 30'
 chk "the stop hangs: the limit ends it, and the play goes on" "0 changed=1 \" rc=124\" $on" "$(stop_step 1)"
 
 stop_script 'trap "" TERM; for _ in $(seq 150); do sleep 0.2; done'
-chk "the stop ignores the limit: it is killed, and the play goes on" "0 changed=1 \" rc=-9\" $on" "$(stop_step 1)"
+# After a KILL, GNU timeout (Arch, macOS) dies of the signal itself: -9. The Rust one on GitHub's Ubuntu 26.04 exits with 137.
+chk "the stop ignores the limit: it is killed, and the play goes on" "0 changed=1 \" rc=-9\" $on" "$(stop_step 1 | sed 's/ rc=137"/ rc=-9"/')"
 
 echo "passed $pass, failed $fail"
 [ "$fail" = 0 ]
