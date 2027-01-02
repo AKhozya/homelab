@@ -254,7 +254,12 @@ expect_line "find alone fails" 1 "title=mapfile-hides-failure" 'mapfile -t files
 expect_line "a comment may stand before the checked wait" 0 "" "$list"$'\n# why\nwait "$!" || exit 2'
 expect_line "mapfile over a list of the shell's own functions passes" 0 "" 'mapfile -t tests < <(compgen -A function t_)'
 expect_line "compgen in a pipe fails" 1 "title=mapfile-hides-failure" 'mapfile -t tests < <(compgen -A function t_ | grep x)'
+expect_line "a second command on a new line after compgen fails" 1 "title=mapfile-hides-failure" $'mapfile -t tests < <(compgen -A function t_\n  git ls-files)'
+expect_line "a redirect with a descriptor fails" 1 "title=mapfile-hides-failure" 'mapfile -t -u 3 files 3< <(git ls-files)'
+expect_line "a wait for a later process substitution fails" 1 "title=mapfile-hides-failure" $'mapfile -t files < <(git ls-files) > >(cat)\nwait "$!" || exit'
+expect_line "compgen that runs a command fails" 1 "title=mapfile-hides-failure" 'mapfile -t tests < <(compgen -C "git ls-files")'
 expect_line "mapfile over a file passes" 0 "" 'mapfile -t files <"$list"'
+expect_line "mapfile over a file that also writes to a command passes" 0 "" 'mapfile -t files <"$list" > >(cat)'
 new_repo
 mkdir "$case_dir/agents"
 printf '%s\n' "$list" >"$case_dir/agents/copy.sh"

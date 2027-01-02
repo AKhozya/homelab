@@ -3,22 +3,30 @@
 id: mapfile-hides-failure
 language: bash
 severity: error
-# A copy of skills from another repo: a fix belongs there, and a finding here would block the next sync.
+# agents/ holds a copy of skills from dotfiles, whose .githooks/lint-shell.sh runs the same rule. Change both.
 ignores: ['agents/**']
-message: "mapfile hides the exit status of `< <(...)`, so a failed command gives a short list. Put `wait \"$!\" || exit` (in a function: `|| return`) on the next line, or write to a file first."
+message: "mapfile hides a failed command in `< <(...)`. Put `wait \"$!\" || exit` (in a function: `|| return`) on the next line. If there is a second `<(...)` or `>(...)`, write to a file first."
 rule:
   kind: redirected_statement
   all:
     - has: {kind: command, regex: '^(mapfile|readarray)\b'}
     - has:
         kind: file_redirect
+        regex: '^\d*<'
         has:
           kind: process_substitution
-          # These builtins only list the shell's own state.
-          not: {regex: '^<\((compgen|jobs)\s[^|;&]*\)$'}
+          # These list what the shell itself knows. compgen exits 1 if there is nothing to list.
+          not: {regex: '^<\((compgen -A function( \w+)?|jobs -p)\)$'}
   not:
-    precedes:
-      stopBy: {not: {kind: comment}}
-      kind: list
-      regex: '^wait "\$!" \|\| '
-      not: {regex: '\|\|\s*(true|:)\s*$'}
+    all:
+      - precedes:
+          stopBy: {not: {kind: comment}}
+          kind: list
+          regex: '^wait "\$!" \|\| '
+          not: {regex: '\|\|\s*(true|:)\s*$'}
+      # $! holds only the last process substitution.
+      - not:
+          has:
+            kind: file_redirect
+            has: {kind: process_substitution}
+            follows: {stopBy: end, kind: file_redirect, has: {kind: process_substitution}}
