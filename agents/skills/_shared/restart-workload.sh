@@ -69,6 +69,7 @@ uid_present() { printf '%s' "$1" | jq -r --arg u "$2" '[.items[] | select(.metad
 
 if ! SNAP="$(pods_json)"; then exit 1; fi
 mapfile -t UIDS < <(printf '%s' "$SNAP" | jq -r '.items[].metadata.uid')
+wait "$!" || exit
 if [ "${#UIDS[@]}" -eq 0 ]; then
   echo "restart-workload: no pods match -l $SEL in $NS" >&2
   exit 1

@@ -50,7 +50,8 @@ Plaintext that already landed in git needs **rotation**, not just redaction — 
 
 1. `~/.claude/hooks/gitleaks-precommit.sh` — PreToolUse hook, blocks `git commit` (incl. `--no-verify`) on a staged-diff leak. Degrades to allow if gitleaks is missing.
 2. `.pre-commit-config.yaml` gitleaks hook — blocks the commit for anyone with pre-commit installed.
-3. `gitleaks.yaml` — a separate workflow with its own required check, `gitleaks secret scan`. A new push cancels a `validate.yaml` run that is still going. It never cancels a push scan, because that push's commits would then stay unscanned. The workflow runs two server-side scans.
+3. `~/.config/git/secret-scan-pre-commit.sh`: a git hook for repos without that config file. Each clone needs one link, which the script's header gives. Refuses the commit if gitleaks is missing.
+4. `gitleaks.yaml` — a separate workflow with its own required check, `gitleaks secret scan`. A new push cancels a `validate.yaml` run that is still going. It never cancels a push scan, because that push's commits would then stay unscanned. The workflow runs two server-side scans.
 
    | Scan | Covers |
    |---|---|
@@ -59,7 +60,7 @@ Plaintext that already landed in git needs **rotation**, not just redaction — 
 
    The range scan catches a secret that one commit adds and a later commit in the same push removes. Full history stays unscanned. It holds rotated values that would fail the gate on every run.
 
-All three share `.gitleaks.toml`. This skill is the deliberate, full-tree pre-release audit on top of those incremental gates.
+All of them read the repo's `.gitleaks.toml`, if it has one. This skill is the deliberate, full-tree pre-release audit on top of those incremental gates.
 
 ## Boundaries
 

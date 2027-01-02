@@ -119,18 +119,17 @@ For these ops, load `reference-ops.md` (full command sets there) — they aren't
 git -C ~/source-code/homelab grep -l 'ENC\[' -- 'apps/<app>/'
 sops -d apps/<app>/<secret-file>.yaml
 
-# MySQL root password (from cluster secret)
-kubectl get secret -n databases mysql-cluster-secrets -o jsonpath='{.data.root}' | base64 -d
-
 # MySQL app credentials (SOPS encrypted; flat layout)
 sops -d apps/<app>/mysql-credentials.yaml   # e.g. apps/pricebuddy, apps/uptime-kuma
-
-# Redis admin password (ops use; per-app keys — see Secret topology above)
-kubectl get secret -n databases redis-passwords -o jsonpath='{.data.admin-password}' | base64 -d
-
-# CouchDB credentials (ns is `databases`, NOT `couchdb`)
-kubectl get secret -n databases couchdb-couchdb -o jsonpath='{.data.adminPassword}' | base64 -d
 ```
+
+The homelab settings deny `kubectl get secret`, on purpose. If you need the value of a password, ask the user.
+
+| For | Use |
+| --- | --- |
+| MySQL root | `mysql-exec.sh`, which reads the password inside the pod |
+| Redis admin | `redis-master.sh exec` |
+| CouchDB admin | `couchdb-exec.sh` runs `kubectl get secret` itself. In homelab, ask the user to run it |
 
 ## See also
 

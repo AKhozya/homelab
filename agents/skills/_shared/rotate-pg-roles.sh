@@ -51,6 +51,7 @@ mkdir "$tmp/dec" "$tmp/bak"
 
 # Phase 1: decrypt every SOPS file once; any failure stops before a write.
 mapfile -t sopsfiles < <(grep -rl --include='*.yaml' '^sops:' apps infrastructure monitoring | sort)
+wait "$!" || exit
 for f in "${sopsfiles[@]}"; do
   if ! sops -d --output-type json "$f" >"$tmp/dec/$(printf '%s' "$f" | tr / _)" 2>/dev/null; then
     echo "cannot decrypt $f; stopping before any change" >&2

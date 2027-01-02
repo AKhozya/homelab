@@ -7,7 +7,7 @@ Read this when you connect to the NAS, need the steps or exit codes of `run-on-n
 The backup-sink NAS is reachable but is **out of this skill's scope** — it's a ZettLab/zettOS appliance (Debian 12, `192.168.1.136`), **not Arch, not k3s, not ansible/UFW-managed**.
 
 - Access: `ssh zl-nas` (port `56634`, user `akhozya`, file key `~/.ssh/zl_nas_ed25519` — *not* the 1Password agent).
-- **sudo needs the account password** (no NOPASSWD): user runs `! ssh -t zl-nas 'sudo …'` (TTY, types password live). Same pattern as the node sudo rules in SKILL.md, different host.
+- **sudo needs the account password** (no NOPASSWD): the user runs `ssh -t zl-nas 'sudo …'` in their own terminal app and types the password there. The `!` prefix has no TTY, so sudo fails through it (SKILL.md § Sudo).
 - Posture/identity facts: memory `reference_nas`.
 
 ## run-on-node.sh steps

@@ -1,6 +1,6 @@
 # KB Hygiene — read-only find-agent prompts
 
-8 axes, one read-only agent each (axis 8 = memory-corpus runs). Dispatch in parallel. Each agent makes **NO edits** — it returns findings only. To run an axis: paste the **Shared preamble** then that axis's block into the agent prompt. Fill every placeholder first, with `$HOME` expanded: the agents' Read tool needs absolute paths.
+8 axes (axis 8 = memory-corpus runs). `SKILL.md` § Phase 1 says which axes need their own agent and how many run at once. Each agent makes **NO edits** — it returns findings only. To run an axis: paste the **Shared preamble** then that axis's block into the agent prompt. Fill every placeholder first, with `$HOME` expanded: the agents' Read tool needs absolute paths.
 
 | Placeholder | Value |
 |---|---|

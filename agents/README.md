@@ -33,6 +33,7 @@ The rule files are not named `CLAUDE.md` or `AGENTS.md`, because Claude Code loa
 | a skill with no folder under `skills/`, such as `peer-consultation` or `avoid-ai-writing` | this repo omits the skill. See "What is left out" |
 | a helper with no file under `skills/_shared/`, such as `wait-for-room.sh` | this repo omits the helper: it serves the operator's Mac, not this cluster |
 | a hook (`~/.claude/hooks/…`, the commit-style hook, the command-safety hook) | a local Claude Code hook, not published |
+| a Git hook in `~/.config/git/` | a local Git hook, kept in the operator's private dotfiles |
 
 The skills keep their home-folder paths because that is how they find each other when they
 run. The repo's own conventions (`AGENTS.md`, `CLAUDE.md`, `.claude/`) apply to changes in
@@ -58,7 +59,7 @@ model family before the commit. Start with these:
 | the operator's own skills that are not about this cluster | out of scope for this repo |
 | tests and self-checks of the scripts | they stay in dotfiles with the scripts. A skill can still name one |
 | helpers with no caller, or used only by the dotfiles CI | nothing here would run them |
-| Claude Code hooks and settings | local to one machine |
+| Claude Code hooks and settings, and Git hooks | local to one machine |
 | agent memory | private notes |
 
 `sync/allowlist.txt` names what is in. The list of what is out stays in dotfiles, because it

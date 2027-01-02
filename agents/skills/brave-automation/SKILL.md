@@ -47,12 +47,6 @@ If the user asks for an attachment, check the destination repository and its aud
 
 Wait until the composer shows the uploaded link before submitting. Reopen the posted comment, download its attachment and compare its SHA-256 with the local file. Use the posted comment's permalink in requested docs and related issues. If download or readback fails, report which check remains open.
 
-## Common mistakes
-
-- Retrying against a closed browser, then asking the user to open "Chrome" (live failure 2026-07-23 — three dead calls + a needless user round-trip).
-- Treating pgrep-matches as "browser healthy": a brew-upgraded-underneath instance runs and matches pgrep but the extension is dead — that's rung 2, not an error report.
-- `open -a` while Brave already runs → extra window and focus steal.
-
 ## Pages that hold secrets
 
 | Trap | What to do |

@@ -32,6 +32,7 @@ done
 RCLI='[ -z "${REDIS_PASSWORD:-}" ] || export REDISCLI_AUTH="$REDIS_PASSWORD"; exec redis-cli'
 rcli() { kubectl exec -i -n databases "$1" -c redis-replication -- sh -c "$RCLI"; }
 mapfile -t pods < <(kubectl get pod -n databases -l app=redis-replication -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+wait "$!" || exit
 [ "${#pods[@]}" = 2 ] || {
   echo "expected 2 redis-replication pods, found ${#pods[@]}" >&2
   exit 1

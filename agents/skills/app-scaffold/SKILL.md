@@ -186,7 +186,8 @@ Find the existing entries by searching for `mealie` (or another app with the sam
 - [ ] `readOnlyRootFilesystem` + `/tmp` emptyDir if applicable
 - [ ] NetworkPolicy with container ports
 - [ ] Ingress middlewares + rate limit
-- [ ] Dual ingress if Cloudflare Tunnel access
+- [ ] If the app is reachable through Cloudflare, by a public hostname or a Workers VPC Service: a NetworkPolicy rule from `cloudflare-tunnel`
+- [ ] If the app has a public hostname: one Traefik Ingress, and the hostname in both keys of the tunnel Secret (§ Dual access). No second Ingress manifest. If only a VPC Service uses the app, never add a public hostname: that would make the app public
 - [ ] Secrets SOPS-encrypted
 - [ ] Pod spec defaults set; each Job has `ttlSecondsAfterFinished` and the force annotation
 - [ ] Postgres: role in cluster.yaml `managed.roles`, `<app>-db-user` Secret, `Database` CR, both files in the postgres kustomization

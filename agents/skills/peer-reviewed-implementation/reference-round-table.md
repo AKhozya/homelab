@@ -1,10 +1,11 @@
 # Round table details
 
-The round table rules live in two files:
+The round table and council rules live in three files:
 
 | File | Rules |
 | --- | --- |
 | `~/.codex/AGENTS.md`, heading "Round table" | the outcome table, the tag table, who to tell about a PRE-EXISTING finding, the no-verdict rules, who sits on the council and when to call it |
+| [reference-council.md](reference-council.md) | the design council and the merge council |
 | this file | how to count a round, how to scope a re-review, how to run the council, the conditions and the form for filing a PRE-EXISTING finding as an issue |
 
 ## Counting rounds and re-reviews

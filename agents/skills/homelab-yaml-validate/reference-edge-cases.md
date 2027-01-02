@@ -85,4 +85,4 @@ Validates YAML→object decoding. No cluster contact for schema, but already ver
 
 ## Flux build vs kustomize build — background
 
-(2026-06-12 bootstrap flatten: cavecrew false-flagged a deadlock from a `kustomize build` failure; `flux build` exit 0 refuted it.) The flat `clusters/` layout has no `../../` escape → plain `kustomize build clusters` works + is CI-eligible.
+(2026-06-12 bootstrap flatten: a review agent wrongly reported a deadlock from a `kustomize build` failure; `flux build` exit 0 refuted it.) The flat `clusters/` layout has no `../../` escape → plain `kustomize build clusters` works + is CI-eligible.

@@ -118,7 +118,7 @@ ClusterIP gate and cascade wedges across nodes (= the 2026-05-24 incident this s
 >   on its own in that window) after `Postgres pool client error: Connection terminated unexpectedly` /
 >   `server shutting down`, while Postgres itself was healthy again. The Deployment showed
 >   `Available=True` but `Progressing=False / ProgressDeadlineExceeded`, and after
->   `kubectl rollout restart` the *new* pod went Ready while the stale one and its alert stayed put —
+>   `kubectl rollout restart` (today: `restart-workload.sh`, because Flux can revert this command) the *new* pod went Ready while the stale one and its alert stayed put —
 >   two ReplicaSets at `desired=1` for 17min. A **second** `rollout restart` converged it. Mechanism
 >   not established (`ProgressDeadlineExceeded` reports stalled progress; it does not by itself halt
 >   scale-down) — treat as a symptom + remedy, not a rule.
