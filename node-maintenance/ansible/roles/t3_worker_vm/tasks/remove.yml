@@ -1,0 +1,10 @@
+---
+# On stdin, not a file on the node: it must also work after an install that stopped half way.
+# It prints a line for each thing it removes. On a clean node it prints nothing and nothing counts as changed.
+- name: Remove what an earlier run installed for the worker VM
+  ansible.builtin.command:
+    cmd: "bash -s -- {{ 'check' if ansible_check_mode else 'remove' }}"
+    stdin: "{{ lookup('ansible.builtin.file', 't3vm-remove.sh') }}"
+  register: t3_worker_vm_removal
+  changed_when: t3_worker_vm_removal.stdout | length > 0
+  check_mode: false

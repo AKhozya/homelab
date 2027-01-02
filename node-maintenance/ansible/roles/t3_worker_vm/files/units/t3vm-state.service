@@ -1,0 +1,11 @@
+[Unit]
+Description=T3 worker VM: state metrics and block check
+StartLimitIntervalSec=0
+Wants=t3vm-wall.service network-online.target
+After=t3vm-wall.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/t3vm/state
+TimeoutStartSec=50
+LogLevelMax=notice

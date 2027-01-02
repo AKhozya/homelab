@@ -1,0 +1,11 @@
+[Unit]
+Description=T3 worker VM: limits and address block
+
+[Slice]
+# Pods have weight 1250 and system.slice 100, so under load the VM yields to both.
+CPUWeight=20
+MemoryMax={{ t3_worker_vm_memory_max }}
+MemorySwapMax=0
+# The same ranges as in t3vm.nft, and all IPv6. tests/test-offline.sh compares them.
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 ::/0
+IPAddressAllow=localhost

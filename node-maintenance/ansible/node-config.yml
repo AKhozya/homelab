@@ -17,7 +17,8 @@
 #   report a firewall rescue or an unverified CNI heal (all).
 #   k3s version (control-plane): queue the rolling restart if a node runs another version than
 #       k3s_version; fail if that version is refused.
-#   Blocky fallback (control-plane), last: if it fails, no earlier play loses the CP.
+#   Blocky fallback (control-plane), last of the CP's plays: if it fails, no earlier play loses the CP.
+#   T3 Code worker VM (physical workers), last of all: t3_worker_vm. Off by default, then it only removes leftovers.
 
 - name: Node config drift-heal — non-disruptive (all hosts, parallel)
   hosts: all
@@ -193,8 +194,8 @@
         - k3s_version_verdict == 'upgrade'
         - not ansible_check_mode
 
-# A second LAN DNS server outside Kubernetes; the router's secondary DNS. Its own play, last: if the
-# role fails, Ansible drops the CP from every later play, so nothing may follow it. Its config
+# A second LAN DNS server outside Kubernetes; the router's secondary DNS. Its own play, the CP's last: if
+# the role fails, Ansible drops the CP from every later play, so no CP play may follow it. Its config
 # comes from apps/blocky/config.yml in the CP's checkout, so it runs after the sync's git pull.
 - name: Node config drift-heal — Blocky fallback (control-plane)
   hosts: control_plane
@@ -202,3 +203,12 @@
   gather_facts: false
   roles:
     - role: blocky_fallback
+
+# Last of all: a play that loses all its hosts ends the whole run, also if they are only unreachable, so nothing may
+# follow this one. For the same reason it does not run if a play above for a single node fails.
+- name: Node config drift-heal — T3 Code worker VM (physical workers)
+  hosts: workers:!virtual
+  become: true
+  gather_facts: false
+  roles:
+    - role: t3_worker_vm

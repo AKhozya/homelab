@@ -14,7 +14,8 @@
 #
 # Usage:  vmrules-metric-audit.sh [path/to/vmrules.yaml]   (default: vmrules.yaml in the current
 #         git checkout, so a worktree audits its own edited copy, not the main tree's)
-# Exit:   0 = all metrics live + job labels match; 1 = dead metric(s)/unmatched job label(s).
+# Exit:   0 = all metrics live + job labels match; 1 = dead metric(s)/unmatched job label(s);
+#         2 = no result: an input, a tool or an answer from VMSingle is missing.
 # Read-only (port-forwards VMSingle, no writes). Needs: yq, jq, kubectl, curl.
 
 set -euo pipefail
@@ -49,11 +50,21 @@ EXPRS="$(yq -r '.spec.groups[].rules[].expr' "$VMRULES" 2>/dev/null || true)"
   exit 2
 }
 
-q_count() { curl -s --max-time 8 --data-urlencode "query=count($1)" "$VM/api/v1/query" 2>/dev/null |
-  jq -r '.data.result[0].value[1] // "0"' 2>/dev/null || echo 0; }
+# vm_read <what> <jq filter> <curl args...>
+# A failed query must not report a live metric as dead. Without -s, jq accepts an empty body.
+vm_read() {
+  local what=$1 filter=$2 body
+  shift 2
+  if ! body="$(curl -sS --max-time 8 "$@")" ||
+    ! jq -rs ".[0] | if .status == \"success\" then $filter else error(.error // \"no success status\") end" <<<"$body"; then
+    echo "cannot read $what from VMSingle; the audit stops without a result" >&2
+    return 2
+  fi
+}
+q_count() { vm_read "the series of $1" '.data.result[0].value[1] // "0"' --data-urlencode "query=count($1)" "$VM/api/v1/query"; }
 
 # PromQL functions/keywords excluded from metric-name extraction.
-DENY='^(rate|irate|increase|delta|idelta|sum|avg|min|max|count|count_values|stddev|stdvar|group|bottomk|topk|quantile|by|without|on|ignoring|group_left|group_right|offset|bool|and|or|unless|absent|absent_over_time|histogram_quantile|predict_linear|deriv|changes|resets|clamp|clamp_max|clamp_min|round|abs|ceil|floor|exp|ln|log2|log10|sqrt|sgn|time|timestamp|vector|scalar|label_replace|label_join|sort|sort_desc|avg_over_time|min_over_time|max_over_time|sum_over_time|count_over_time|quantile_over_time|stddev_over_time|stdvar_over_time|last_over_time|present_over_time|default|Inf|NaN|e)$'
+DENY='^(rate|irate|increase|increase_prometheus|delta|idelta|sum|avg|min|max|count|count_values|stddev|stdvar|group|bottomk|topk|quantile|by|without|on|ignoring|group_left|group_right|offset|bool|and|or|unless|absent|absent_over_time|histogram_quantile|predict_linear|deriv|changes|resets|clamp|clamp_max|clamp_min|round|abs|ceil|floor|exp|ln|log2|log10|sqrt|sgn|time|timestamp|vector|scalar|label_replace|label_join|sort|sort_desc|avg_over_time|min_over_time|max_over_time|sum_over_time|count_over_time|quantile_over_time|stddev_over_time|stdvar_over_time|last_over_time|present_over_time|default|Inf|NaN|e)$'
 
 echo "=== DEAD METRICS (referenced in an expr, 0 series live) ==="
 dead=0
@@ -67,7 +78,7 @@ metrics="$(printf '%s\n' "$EXPRS" |
 while IFS= read -r m; do
   [ -z "$m" ] && continue
   grep -qE "$DENY" <<<"$m" && continue
-  n="$(q_count "$m")"
+  n="$(q_count "$m")" || exit 2
   if [ "${n%%.*}" = "0" ]; then
     where="$(printf '%s\n' "$EXPRS" | awk -v pat="$m" '!found && index($0,pat){line=substr($0,1,70); found=1} END{if(found)print line}')"
     printf '  DEAD  %-46s  in: %s\n' "$m" "$where"
@@ -78,7 +89,7 @@ done <<<"$metrics"
 
 echo
 echo "=== UNMATCHED job= LABELS (no live target; job_name= excluded) ==="
-LIVE_JOBS="$(curl -s --max-time 8 "$VM/api/v1/label/job/values" | jq -r '.data[]' 2>/dev/null)"
+LIVE_JOBS="$(vm_read "the job labels" '.data[]' "$VM/api/v1/label/job/values")" || exit 2
 bad=0
 # Mask label keys that CONTAIN "job" (job_name, cronjob) -> placeholders first, so the plain
 # `job=~?"` greps below don't match inside them. Portable (no grep -P lookbehind: GNU-only, BSD

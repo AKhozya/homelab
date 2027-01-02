@@ -1,0 +1,32 @@
+---
+# A virtual machine for T3 Code on a physical worker. Design: docs/superpowers/specs/2026-12-31-t3-worker-vm-design.md.
+# Runbook: docs/runbooks/t3-worker-vm.md.
+# false removes everything that an earlier run installed, except the disk, the user t3vm and the packages.
+t3_worker_vm_enabled: false
+
+t3_worker_vm_cpus: 12
+t3_worker_vm_memory: 24G
+t3_worker_vm_disk_size: 512G
+# The guest's memory plus 2 GiB for QEMU and passt.
+t3_worker_vm_memory_max: 26G
+# The VM starts only if the limit on all pods leaves this much. The kubelet's reserve must be higher.
+t3_worker_vm_need_bytes: "{{ 27 * 1024**3 }}"
+# Seconds for the guest's own shutdown, then QEMU is killed.
+t3_worker_vm_stop_wait: 140
+
+t3_worker_vm_mount: /mnt/k8s-storage
+t3_worker_vm_dir: "{{ t3_worker_vm_mount }}/t3vm"
+t3_worker_vm_kubepods: /sys/fs/cgroup/kubepods.slice
+t3_worker_vm_accel: kvm
+t3_worker_vm_cpu_model: host
+
+# Private addresses that the block check tries besides its built-in ones: this node and the router.
+t3_worker_vm_lan_addresses: ["{{ ansible_host }}", 192.168.1.1]
+# NAME:ADDRESS:PORT. Each must be open from the node, and the test guest must reach none of them except inet.
+t3_worker_vm_validate_targets:
+  - router:192.168.1.1:53
+  - nas:192.168.1.136:56634
+  - node:192.168.1.126:65300
+  - self:192.168.1.129:65300
+  - clusterip:10.43.0.1:443
+  - inet:1.1.1.1:443

@@ -1,0 +1,46 @@
+[Unit]
+Description=T3 worker VM: network (passt)
+Wants=t3vm-wall.service network-online.target
+After=t3vm-wall.service network-online.target
+ConditionPathExists=!/etc/t3vm/removing
+ConditionPathExists=!/etc/t3vm/off
+StartLimitIntervalSec=0
+
+[Service]
+User=t3vm
+Slice=t3vm.slice
+# After a crash, systemd starts this again without looking at the conditions above. Without this line, the next step would
+# then load the rule although t3vm-off has removed it.
+ExecCondition=+/usr/bin/test ! -e /etc/t3vm/off
+ExecStartPre=+/usr/bin/nft -f /usr/local/lib/t3vm/t3vm.nft
+# A start step, not Requires=: systemd does not try a failed dependency again, so one failed check would be final.
+ExecStartPre=+/usr/bin/systemctl start t3vm-fence.service
+# -a, -g, -D and -S are all given: for each one that is missing, passt copies this node's own value into the guest.
+# The shell looks for the mark once more, so that no passt starts after t3vm-off has looked for one.
+# --no-map-gw: otherwise the guest reaches this node's loopback through its gateway address.
+ExecStart=/bin/sh -c '[ ! -x /etc/t3vm ] || [ -e /etc/t3vm/off ] || exec /usr/bin/passt --foreground --socket /run/t3vm/passt.sock --no-map-gw -4 -a 10.77.0.2 -n 24 -g 10.77.0.1 -D 1.1.1.1 -D 9.9.9.9 -S none -t 127.0.0.1/2222:22 -u none'
+Restart=on-failure
+RestartSec=15
+OOMScoreAdjust=900
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/run/t3vm
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# passt logs each new hardware address that the guest takes, and the Telegram bot reads this journal.
+LogRateLimitIntervalSec=1h
+LogRateLimitBurst=50
+# A crash dump would hold the guest's traffic.
+LimitCORE=0

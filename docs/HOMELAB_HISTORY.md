@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2027-01-02 — The role for a T3 Code worker VM is in the repo, switched off
+
+The owner approved [the design](superpowers/specs/2026-12-31-t3-worker-vm-design.md) of a VM on worker-node in which coding agents work. This is its first step. The role changes nothing on a node: on the two physical workers a configuration run now looks for leftovers of it. On 2027-01-01 neither worker had any of its files, units, processes or user.
+
+| Part | Detail |
+|---|---|
+| role `t3_worker_vm` | units for QEMU and passt under a user of their own, two independent blocks between the guest and every private address, a check of both each minute, an emergency stop, and a removal. If the removal stops half way, the next run resumes it. It deletes only the role's own files |
+| alerts | the group `t3-worker-vm-alerts`. It stays silent until a node says that a VM belongs there |
+| tests | offline in CI; on a throwaway VM and a two-node k3s on the workstation |
+| next | the switch for worker-node, with its firewall port, memory reserve and Saturday step. It waits for the owner |
+
 ### 2027-01-01 — The bot's Claude Code ignores a project's BASH_ENV
 
 A project's `.claude/settings.json` can set `BASH_ENV` in its `env` block. Claude Code runs hook commands through bash, and bash runs the file that `BASH_ENV` names before each hook. So a trusted project could skip any hook that bash runs. A throwaway project on the Mac proved it: the file ran before 9 hooks and helpers.

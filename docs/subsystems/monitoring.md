@@ -28,7 +28,7 @@ Operator values: `operator.disable_prometheus_converter: true` + `enable_convert
 The cloudflared scrape is the native VMServiceScrape `cloudflared` in `scrape-apps.yaml`. Git holds no coreos `ServiceMonitor`.
 
 ## Rules (VMRule)
-- `monitoring/configs/victoria-metrics/vmrules.yaml` — `homelab-alerts` (node, pod, mysql, database, redis, kubernetes, certificate, flux, cloudflare-tunnel, kyverno, loki, traefik, firewall/ufw, node-maintenance, immich-gpu-node groups…)
+- `monitoring/configs/victoria-metrics/vmrules.yaml` — `homelab-alerts` (node, pod, mysql, database, redis, kubernetes, certificate, flux, cloudflare-tunnel, kyverno, loki, traefik, firewall/ufw, node-maintenance, immich-gpu-node, t3-worker-vm groups…)
 - `monitoring/configs/blocky/prometheusrule.yaml` — `blocky-alerts` (filename is a relic; kind is `VMRule`)
 - Verify loaded groups: `kubectl port-forward -n monitoring svc/vmalert-vmalert 8080:8080 && curl localhost:8080/api/v1/rules | jq '.data.groups[].name'`
 

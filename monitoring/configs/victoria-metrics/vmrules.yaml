@@ -154,6 +154,7 @@ spec:
       # The timers' OnBootSec (30s-2min) rewrites it within `for`. A down node has no sample.
       # Left out: the scripts that write firewall_preflight*, node_maintenance, node_pkg_upgrade and
       # telegram_notify run once per maintenance run, not on a timer. ufw-heal-watchdog writes no file.
+      # t3vm.prom has its own alert, T3WorkerStateMissing, and t3vm_stop.prom changes only at a forced stop.
       # No absent() arm: immich-vm has no node_isolation_heal file by design.
       expr: time() - node_textfile_mtime_seconds{file=~".+/(clusterip_heal|clusterip_heal_cp|node_isolation_heal|immich_gpu_heal|ufw_state|blocky_fallback|nas_hardening)[.]prom"} > 900
       for: 10m
@@ -2170,3 +2171,63 @@ spec:
         summary: "No NAS hardening probe result"
         description: "nas_ssh_reachable is absent. On the CP: systemctl list-timers nas-hardening-probe.timer and
           journalctl -u nas-hardening-probe."
+
+  # The worker VM of the t3_worker_vm role. t3vm_expected comes from Ansible once the VM is installed, not from the
+  # state check, so every alert here stays silent on a node without a VM. Until the first VM exists,
+  # vmrules-metric-audit.sh lists all t3vm_* metrics as dead: that is expected. The forced-stop metric stays dead until
+  # the first forced stop.
+  # Telegram shows only the summary, so each summary names the runbook.
+  - name: t3-worker-vm-alerts
+    interval: 60s
+    rules:
+    - alert: T3WorkerDown
+      # 20m: the start after a reboot waits until the pods have given back the memory that the VM needs.
+      expr: t3vm_expected == 1 and on(instance) (t3vm_running == 0 or t3vm_ssh_up == 0)
+      for: 20m
+      labels:
+        severity: warning
+      annotations:
+        summary: "T3 worker VM on {{ $labels.instance }} is down. Next step: docs/runbooks/t3-worker-vm.md"
+        description: "The VM has not run, or its SSH has not answered, for 20 minutes. On the node: systemctl status t3vm
+          t3vm-net t3vm-fence t3vm-ssh.socket, and ls /etc/t3vm: a file named off means that someone used t3vm-off."
+
+    - alert: T3WorkerRestarting
+      # Not increase(): it counts the first value of a new series, and each new node-exporter pod makes one.
+      expr: increase_prometheus(t3vm_restarts[1h]) > 3 and on(instance) t3vm_expected == 1
+      labels:
+        severity: warning
+      annotations:
+        summary: "T3 worker VM on {{ $labels.instance }} keeps restarting. Next step: docs/runbooks/t3-worker-vm.md"
+        description: "systemd started QEMU again more than 3 times in the last hour. On the node: journalctl -u t3vm."
+
+    - alert: T3WorkerUnfenced
+      # Reads the time of the last failure, so a failure between two scrapes still fires.
+      expr: time() - t3vm_fence_last_failure_timestamp_seconds < 900 and on(instance) t3vm_expected == 1
+      labels:
+        severity: critical
+      annotations:
+        summary: "T3 worker VM on {{ $labels.instance }}: a network block failed. Next step: docs/runbooks/t3-worker-vm.md"
+        description: "In the last 15 minutes the check could not prove both blocks that keep the VM away from the LAN and
+          the cluster. The check cuts the VM's network when that happens and restores it once both blocks hold. On the
+          node: journalctl -u t3vm-fence shows which block was missing."
+
+    - alert: T3WorkerStateMissing
+      # node-exporter keeps serving an old file, so this reads the file's age. It also fires if the file never appeared
+      # or cannot be parsed. 10m: after a reboot the file is as old as the downtime until the first check.
+      expr: t3vm_expected == 1 unless on(instance) (time() - node_textfile_mtime_seconds{file=~".+/t3vm[.]prom"} <= 900)
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "T3 worker VM on {{ $labels.instance }} is not being checked. Next step: docs/runbooks/t3-worker-vm.md"
+        description: "The state check has written nothing for over 15 minutes, so nothing proves the VM's network blocks
+          and the other T3Worker alerts are blind. On the node: systemctl status t3vm-state.timer t3vm-state.service."
+
+    - alert: T3WorkerForcedStop
+      expr: time() - t3vm_forced_stop_last_timestamp_seconds < 3600 and on(instance) t3vm_expected == 1
+      labels:
+        severity: warning
+      annotations:
+        summary: "T3 worker VM on {{ $labels.instance }} was killed at a stop. Next step: docs/runbooks/t3-worker-vm.md"
+        description: "The guest did not shut down in time, so QEMU was killed in the last hour. Work that was not yet on
+          the VM's disk is lost. On the node: journalctl -u t3vm."

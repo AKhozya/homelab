@@ -1,0 +1,12 @@
+[Unit]
+Description=T3 worker VM: the block check's sender inside t3vm.slice
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Not the user t3vm: the firewall rule would refuse its packets too, and hide a missing block on the slice.
+DynamicUser=yes
+Slice=t3vm.slice
+ExecStart=/bin/sh -c 'exec /usr/local/lib/t3vm/probe refused $(cat /etc/t3vm/lan-addresses)'
+TimeoutStartSec=20
+LogLevelMax=warning

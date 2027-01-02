@@ -1,0 +1,183 @@
+---
+# Never restarts or stops a running VM: drift-heal runs twice a day and after every merge. A changed unit applies at
+# the VM's next start.
+# Until t3vm-install has written /etc/t3vm/installed, this only puts files in place and starts nothing. The firewall
+# rule reaches a node for the first time through t3vm-validate or t3vm-install, which watch the node's traffic.
+
+- name: Check that the data volume is mounted
+  ansible.builtin.command: mountpoint {{ t3_worker_vm_mount }}
+  changed_when: false
+  check_mode: false
+
+- name: Install QEMU, its firmware and passt
+  ansible.builtin.package:
+    name: [qemu-system-x86, edk2-ovmf, passt]
+    state: present
+  register: t3_worker_vm_pkgs
+  until: t3_worker_vm_pkgs is not failed
+  retries: 3
+  delay: 30
+
+- name: Create the user t3vm
+  ansible.builtin.user:
+    name: t3vm
+    system: true
+    create_home: false
+    home: /
+    shell: /usr/bin/nologin
+
+- name: Create the folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - { path: /usr/local/lib/t3vm }
+    - { path: /etc/t3vm }
+    - { path: "{{ t3_worker_vm_dir }}", owner: t3vm, mode: "0700" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the programs that the units run
+  ansible.builtin.copy:
+    src: "lib/{{ item }}"
+    dest: "/usr/local/lib/t3vm/{{ item | splitext | first }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [fence.sh, first-load.sh, phase2-stop.sh, probe.py, qmp.py, run-qemu.sh, state.py, stop.sh, wait-ready.sh]
+
+- name: Install the firewall rule and the shared shell functions
+  ansible.builtin.copy:
+    src: "lib/{{ item.src }}"
+    dest: "/usr/local/lib/t3vm/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: t3vm.nft, dest: t3vm.nft }
+    - { src: common.sh, dest: common }
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Install the commands for the operator
+  ansible.builtin.copy:
+    src: "sbin/{{ item }}.sh"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [t3vm-install, t3vm-off, t3vm-validate]
+
+- name: Write the settings
+  ansible.builtin.template:
+    src: env.j2
+    dest: /etc/t3vm/env
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the LAN addresses for the block check
+  ansible.builtin.copy:
+    content: "{{ t3_worker_vm_lan_addresses | join(' ') }}\n"
+    dest: /etc/t3vm/lan-addresses
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Declare the folder for the sockets
+  ansible.builtin.copy:
+    content: "d /run/t3vm 0700 t3vm t3vm\n"
+    dest: /etc/tmpfiles.d/t3vm.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the folder for the sockets
+  ansible.builtin.command:
+    cmd: systemd-tmpfiles --create /etc/tmpfiles.d/t3vm.conf
+    creates: /run/t3vm
+
+- name: Install the units
+  ansible.builtin.copy:
+    src: "units/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - t3vm-fence.service
+    - t3vm-net.service
+    - t3vm-probe.service
+    - t3vm-ssh.service
+    - t3vm-ssh.socket
+    - t3vm-start.timer
+    - t3vm-state.service
+    - t3vm-state.timer
+    - t3vm-wall.service
+  register: t3_worker_vm_units
+
+- name: Install the units that depend on the settings
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [t3vm.service, t3vm.slice]
+
+# Every time, so that a run which stopped right after a changed unit repairs itself.
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# A removal that stopped half way leaves this mark, and both VM services refuse to start with it. All files are in
+# place here. The emergency mark /etc/t3vm/off stays: only a person deletes it.
+- name: Allow the VM to start again after an earlier removal
+  ansible.builtin.file:
+    path: /etc/t3vm/removing
+    state: absent
+
+- name: Look for an installed VM
+  ansible.builtin.stat:
+    path: /etc/t3vm/installed
+  register: t3_worker_vm_installed
+
+- name: Keep the installed VM running and watched
+  when: t3_worker_vm_installed.stat.exists
+  block:
+    - name: Look for a listener on the SSH port
+      ansible.builtin.command: "ss -Hltn sport = :65322"
+      register: t3_worker_vm_listener
+      changed_when: false
+      check_mode: false
+
+    # After a daemon-reload with a changed unit file the socket stays "active" but no longer listens, and a start does nothing. A
+    # restart of the socket alone fails while a connection is open. The listener test repairs a run that stopped
+    # between the reload and this task.
+    - name: Stop the SSH port if its unit changed or nothing listens
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: [t3vm-ssh.socket, t3vm-ssh.service]
+      when: >-
+        (t3_worker_vm_units.results | selectattr('item', 'equalto', 't3vm-ssh.socket') | first) is changed
+        or t3_worker_vm_listener.stdout | length == 0
+
+    - name: Enable and start the SSH port and the timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [t3vm-ssh.socket, t3vm-state.timer, t3vm-start.timer]
+
+    # The T3Worker* alerts fire only on a node with this file.
+    - name: Tell monitoring that a VM belongs on this node
+      ansible.builtin.copy:
+        content: "t3vm_expected 1\n"
+        dest: /var/lib/node_exporter/textfile/t3vm_expected.prom
+        owner: root
+        group: root
+        mode: "0644"

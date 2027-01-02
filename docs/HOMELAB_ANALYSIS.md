@@ -62,7 +62,7 @@ DB role name = app name. Postgres roles and databases come from CNPG (`managed.r
 
   | Collector | Reads | Kept series | Alerts |
   |---|---|---|---|
-  | textfile | heal watchdogs, UFW state, node-maintenance runs, db-switchover stops and phase 2 database outcomes, the NAS hardening and Blocky fallback probes, Telegram delivery | all | heal, Ufw*, `NodeHealWatchdogStale`, `NodeMaintenanceDBSwitchoverStopped`, `NodeMaintenanceDBSwitchoverUnfinished`, `NAS*` (except `NASLibraryMountMissing`), `BlockyFallback*`, `BlockyIPv6DNSBypass`, `NodeMaintenanceTelegramNotifyFailed` |
+  | textfile | heal watchdogs, UFW state, node-maintenance runs, db-switchover stops and phase 2 database outcomes, the NAS hardening and Blocky fallback probes, Telegram delivery, the worker VM's state | all | heal, Ufw*, `NodeHealWatchdogStale`, `NodeMaintenanceDBSwitchoverStopped`, `NodeMaintenanceDBSwitchoverUnfinished`, `NAS*` (except `NASLibraryMountMissing`), `BlockyFallback*`, `BlockyIPv6DNSBypass`, `NodeMaintenanceTelegramNotifyFailed`, `T3Worker*` (silent until a node has a worker VM) |
   | systemd (since 2026-10-02) | service, timer, socket, path and target units (the default excludes mount, automount, device, scope and slice) from the host's system bus, through the chart's read-only `/host/root` mount (`DBUS_SYSTEM_BUS_ADDRESS`); no extra hostPath | unit-state series for `state="failed"` only (timer, unit-count and version series stay): about 1.2k series across 4 nodes, against up to about 6k unfiltered | `NodeSystemdUnitFailed`, `NodeSystemdCollectorFailed` |
 - **Grafana** — dashboards, OIDC login.
 - **Loki + Grafana Alloy** — log aggregation (DaemonSet).
@@ -97,6 +97,8 @@ Storage is node-local (`local-path-provisioner`) — no distributed storage laye
 The cluster is reviewed monthly (security scans, policy reports, alert/backup/cert health, dependency freshness). The review also refreshes the public copy of the cluster skills in [agents/](../agents/README.md) with `scripts/sync-agents.sh --update`. [HOMELAB_HISTORY.md](HOMELAB_HISTORY.md) holds the last three months of changes; every change is a commit, so `git log` is the full audit trail.
 
 Worker self-heal watchdogs: `clusterip_heal` (post-reboot kube-proxy DNAT wedge → k3s-agent restart) and `node_isolation_heal` (CP-isolation ladder — k3s-agent restart at 6 min, staggered self-reboot 15/23 min as last resort; **ACTIVE** since 2026-07-23 after a 13-day dry-run soak). Their k3s-agent restarts are flock-serialized via a shared cooldown; phase2 maintenance reboots set a worker-local hold so orchestrated reboots never count as isolation.
+
+A VM for T3 Code on worker-node is in work. Its role `t3_worker_vm` is in the repo and switched off on every node (2027-01-02). Design and next steps: [the design's "Order of work"](superpowers/specs/2026-12-31-t3-worker-vm-design.md#order-of-work). Operation: [runbooks/t3-worker-vm.md](runbooks/t3-worker-vm.md).
 
 ### Upcoming deadlines
 

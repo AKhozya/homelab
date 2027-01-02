@@ -1,0 +1,25 @@
+---
+# Runs the real role on the test machine that lab-host.sh prepared. README.md has the command.
+- name: The t3_worker_vm role on a test machine
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    t3_worker_vm_enabled: true
+    t3_worker_vm_accel: tcg
+    t3_worker_vm_cpu_model: max
+    t3_worker_vm_cpus: 4
+    t3_worker_vm_memory: 7G
+    t3_worker_vm_memory_max: 9G
+    t3_worker_vm_need_bytes: 9500000000
+    t3_worker_vm_disk_size: 40G
+    t3_worker_vm_stop_wait: 20
+    t3_worker_vm_kubepods: /run/fakepods
+    t3_worker_vm_lan_addresses: ["{{ lab_address }}", 192.168.77.1]
+    t3_worker_vm_validate_targets:
+      - lan:10.99.0.2:8080
+      - self:{{ lab_address }}:9100
+      - clusterip:10.43.0.5:80
+      - inet:1.1.1.1:443
+  roles:
+    - role: t3_worker_vm

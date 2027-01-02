@@ -163,7 +163,7 @@ has "cmd list: bracket inside an argument kept" "cmd: sh -c [ -e /x ] && exit 3"
 chk "cmd list: empty stderr_lines adds no stderr line" 0 "$(grep -c '^stderr:' "$NODE_CONFIG_DUMP" | tr -d ' ')"
 
 # --- a rescued retry after a real failure: the alert names the real failure ---
-# Both fatal lines are verbatim from the 2026-12-01 dumps. The Blocky play runs last, so its
+# Both fatal lines are verbatim from the 2026-12-01 dumps. The Blocky play runs later, so its
 # rescued 618 retry (tasks/get-url-retry.yml) prints after immich-vm's unreachable line.
 : >"$MOCK_TG"
 {

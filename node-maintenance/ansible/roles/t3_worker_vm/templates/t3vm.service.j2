@@ -1,0 +1,51 @@
+[Unit]
+Description=T3 worker VM
+# Wants=, not Requires=: the state check stops the network and the VM must run on. QEMU connects again by itself.
+Wants=t3vm-net.service
+After=t3vm-net.service
+# Not RequiresMountsFor=: a mount that failed once would keep the VM off for good.
+WantsMountsFor={{ t3_worker_vm_dir }}
+ConditionPathExists=!/etc/t3vm/removing
+StartLimitIntervalSec=0
+
+[Service]
+User=t3vm
+Slice=t3vm.slice
+EnvironmentFile=/etc/t3vm/env
+# The validation's test guest: its own disk and size.
+EnvironmentFile=-/etc/t3vm/test.env
+ExecStartPre=/usr/local/lib/t3vm/wait-ready
+ExecStart=/usr/local/lib/t3vm/run-qemu
+ExecStop=+/usr/local/lib/t3vm/stop
+# wait-ready counts as part of the start and waits without an end.
+TimeoutStartSec=infinity
+# The stop step kills QEMU itself after {{ t3_worker_vm_stop_wait }} s, and records it.
+TimeoutStopSec={{ t3_worker_vm_stop_wait + 10 }}
+Restart=on-failure
+RestartSec=30
+OOMScoreAdjust=900
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+ProtectSystem=strict
+ReadWritePaths=/run/t3vm
+BindPaths={{ t3_worker_vm_dir }}:/var/lib/t3vm
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LogRateLimitIntervalSec=1h
+LogRateLimitBurst=50
+# A crash dump would hold the guest's memory, sign-ins included.
+LimitCORE=0
