@@ -64,15 +64,17 @@ vm_read() {
 q_count() { vm_read "the series of $1" '.data.result[0].value[1] // "0"' --data-urlencode "query=count($1)" "$VM/api/v1/query"; }
 
 # PromQL functions/keywords excluded from metric-name extraction.
-DENY='^(rate|irate|increase|increase_prometheus|delta|idelta|sum|avg|min|max|count|count_values|stddev|stdvar|group|bottomk|topk|quantile|by|without|on|ignoring|group_left|group_right|offset|bool|and|or|unless|absent|absent_over_time|histogram_quantile|predict_linear|deriv|changes|resets|clamp|clamp_max|clamp_min|round|abs|ceil|floor|exp|ln|log2|log10|sqrt|sgn|time|timestamp|vector|scalar|label_replace|label_join|sort|sort_desc|avg_over_time|min_over_time|max_over_time|sum_over_time|count_over_time|quantile_over_time|stddev_over_time|stdvar_over_time|last_over_time|present_over_time|default|Inf|NaN|e)$'
+DENY='^(rate|irate|increase|increase_prometheus|label_del|delta|idelta|sum|avg|min|max|count|count_values|stddev|stdvar|group|bottomk|topk|quantile|by|without|on|ignoring|group_left|group_right|offset|bool|and|or|unless|absent|absent_over_time|histogram_quantile|predict_linear|deriv|changes|resets|clamp|clamp_max|clamp_min|round|abs|ceil|floor|exp|ln|log2|log10|sqrt|sgn|time|timestamp|vector|scalar|label_replace|label_join|sort|sort_desc|avg_over_time|min_over_time|max_over_time|sum_over_time|count_over_time|quantile_over_time|stddev_over_time|stdvar_over_time|last_over_time|present_over_time|default|Inf|NaN|e)$'
 
 echo "=== DEAD METRICS (referenced in an expr, 0 series live) ==="
 dead=0
-# Strip label matchers {..}, ranges [..], and aggregation/grouping label lists (by/without/on/
-# ignoring/group_left/group_right (...)) so only metric names remain. Prometheus metric names are
-# [a-zA-Z_:][a-zA-Z0-9_:]* — must allow uppercase (node_memory_MemTotal_bytes) or names get shredded.
-metrics="$(printf '%s\n' "$EXPRS" |
-  sed -E 's/\{[^}]*\}//g; s/\[[^]]*\]//g' |
+# Strings can contain braces and brackets, so they go first.
+# Matchers and grouping lists can span lines, so flatten each expression separately.
+# This keeps an unmatched quote from consuming the next expression.
+# Keep uppercase letters so node_memory_MemTotal_bytes remains one metric name.
+# shellcheck disable=SC2016 # the backticks are PromQL raw strings
+metrics="$(yq -r '.spec.groups[].rules[].expr | sub("\n", " ")' "$VMRULES" |
+  sed -E 's/"([^"\\]|\\.)*"|`[^`]*`//g; s/\{[^}]*\}//g; s/\[[^]]*\]//g' |
   sed -E 's/(by|without|on|ignoring|group_left|group_right)[[:space:]]*\([^)]*\)//g' |
   grep -oE '[a-zA-Z_:][a-zA-Z0-9_:]*' | sort -u)"
 while IFS= read -r m; do
@@ -81,7 +83,11 @@ while IFS= read -r m; do
   n="$(q_count "$m")" || exit 2
   if [ "${n%%.*}" = "0" ]; then
     where="$(printf '%s\n' "$EXPRS" | awk -v pat="$m" '!found && index($0,pat){line=substr($0,1,70); found=1} END{if(found)print line}')"
-    printf '  DEAD  %-46s  in: %s\n' "$m" "$where"
+    # A fault-only metric can disappear on a healthy cluster. A renamed metric can still have old
+    # series. Neither case changes the audit result.
+    seen="$(q_count "last_over_time(${m}[30d])")" || exit 2
+    if [ "$seen" = 0 ]; then seen="never in 30 days"; else seen="had series in the last 30 days"; fi
+    printf '  DEAD  %-46s  (%s)  in: %s\n' "$m" "$seen" "$where"
     dead=$((dead + 1))
   fi
 done <<<"$metrics"
