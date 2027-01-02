@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
 #
-# Keeps agents/ a read-only copy of the operator's published skills, helpers and
-# Codex rules. The authoritative copy lives in dotfiles (~/.agents/skills); no
-# tool loads agents/.
+# Keeps agents/ a read-only copy of the operator's skills and helpers that run this
+# cluster. The authoritative copy lives in dotfiles (~/.agents/skills). No
+# agent loads agents/, but the runbooks in docs/ call helpers in it.
 #
 #   --check    report drift between the sources and agents/, and between the
 #              Codex model the pod's deployment writes and the Mac's; write nothing
-#   --update   copy the allowlisted sources into agents/skills/ and
-#              agents/rules/AGENTS.global.md; write nothing if any phase fails
+#   --update   copy the allowlisted sources into agents/skills/; write nothing if any
+#              phase fails
 #
 # Exit: 0 clean, 1 drift or list finding, 2 inputs or host, 3 forbidden entry,
 # 4 publication scan, 5 shellcheck, 70 internal error. If several phases fail,
 # the exit code is the first failing phase's.
 #
-# README.md, sync/ and rules/CLAUDE.global.md are hand-written: --update never
-# touches them. CLAUDE.global.md line 1 records the sha256 of the ~/.claude/CLAUDE.md
-# it was edited from, so --check can tell when the export needs another hand edit.
+# README.md and sync/ are hand-written: --update never touches them.
 
 set -Eeuo pipefail
 
@@ -26,7 +24,7 @@ die() {
 trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 
 usage() {
-  sed -n '3,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
+  sed -n '3,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
   exit 2
 }
 
@@ -40,8 +38,6 @@ esac
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(dirname "$SCRIPT_DIR")
 AGENTS_SRC=${AGENTS_SRC:-$HOME/.agents/skills}
-RULES_SRC_CLAUDE=${RULES_SRC_CLAUDE:-$HOME/.claude/CLAUDE.md}
-RULES_SRC_CODEX=${RULES_SRC_CODEX:-$HOME/.codex/AGENTS.md}
 PRIVATE_TERMS=${PRIVATE_TERMS:-$HOME/.config/sync-agents/private-terms.txt}
 DENYLIST=${DENYLIST:-$HOME/.config/sync-agents/denylist.txt}
 AGENTS_DST=${AGENTS_DST:-$REPO_ROOT/agents}
@@ -80,8 +76,7 @@ DSTSCAN=$WORK/target
 # Findings name the source or target path, never a staging path. awk index()
 # replaces literally; sed would read & and | in a path as syntax.
 unstage() {
-  S1=$STAGE/skills/ R1=$AGENTS_SRC/ S2=$STAGE/rules/AGENTS.global.md R2=$RULES_SRC_CODEX \
-    S3=$DSTSCAN/ R3=$AGENTS_DST/ awk '
+  S1=$STAGE/skills/ R1=$AGENTS_SRC/ S2=$DSTSCAN/ R2=$AGENTS_DST/ awk '
     function rep(line, s, r,   out, i) {
       out = ""
       while ((i = index(line, s)) > 0) {
@@ -90,7 +85,7 @@ unstage() {
       }
       return out line
     }
-    { print rep(rep(rep($0, ENVIRON["S1"], ENVIRON["R1"]), ENVIRON["S2"], ENVIRON["R2"]), ENVIRON["S3"], ENVIRON["R3"]) }'
+    { print rep(rep($0, ENVIRON["S1"], ENVIRON["R1"]), ENVIRON["S2"], ENVIRON["R2"]) }'
 }
 
 # --- phase 2: inputs
@@ -116,9 +111,6 @@ if [ ! -d "$AGENTS_SRC" ]; then fail 2 "AGENTS_SRC missing: $AGENTS_SRC"; fi
 if list_ok "$ALLOWLIST" allowlist; then awk 1 "$ALLOWLIST" >"$WORK/allow"; fi
 if list_ok "$DENYLIST" denylist; then cut -f1 "$DENYLIST" >"$WORK/deny"; fi
 list_ok "$PRIVATE_TERMS" "private-terms file" || true
-for f in "$RULES_SRC_CLAUDE" "$RULES_SRC_CODEX"; do
-  if [ ! -f "$f" ]; then fail 2 "rule source missing: $f"; fi
-done
 while IFS= read -r e; do
   case $e in
     _shared/*) if [ -f "$AGENTS_SRC/$e" ]; then echo "$e" >>"$WORK/present"; else fail 2 "allowlisted source missing: $AGENTS_SRC/$e"; fi ;;
@@ -195,7 +187,7 @@ fi
 if [ "$rc" -ne 0 ]; then exit "$rc"; fi
 
 # --- staging: both modes scan and compare the same copy
-mkdir -p "$STAGE/skills" "$STAGE/rules"
+mkdir -p "$STAGE/skills"
 while IFS= read -r e; do
   case $e in
     _shared/*)
@@ -205,12 +197,11 @@ while IFS= read -r e; do
     *) "$RSYNC" -r -p --no-links --exclude=.DS_Store --exclude=tests/ "${NO_TESTS[@]}" "$AGENTS_SRC/$e/" "$STAGE/skills/$e/" || die "rsync failed staging $e" ;;
   esac
 done <"$WORK/allow"
-cp "$RULES_SRC_CODEX" "$STAGE/rules/AGENTS.global.md"
 
 # The target files that --update will not overwrite; --check scans all of agents/.
 mkdir -p "$DSTSCAN"
 if [ "$MODE" = update ]; then
-  "$RSYNC" -r --no-links --exclude=.DS_Store --exclude=/skills/ --exclude=/rules/AGENTS.global.md \
+  "$RSYNC" -r --no-links --exclude=.DS_Store --exclude=/skills/ \
     "$AGENTS_DST/" "$DSTSCAN/" || die "rsync failed copying $AGENTS_DST for the scan"
 else
   "$RSYNC" -r --no-links --exclude=.DS_Store "$AGENTS_DST/" "$DSTSCAN/" || die "rsync failed copying $AGENTS_DST for the scan"
@@ -280,18 +271,6 @@ if [ "$MODE" = update ]; then
 fi
 
 # --- phase 7: drift
-claude_export_state() { # prints why CLAUDE.global.md needs a hand edit, or nothing
-  local f=$AGENTS_DST/rules/CLAUDE.global.md want have
-  if [ ! -f "$f" ]; then
-    echo "$f missing: hand-edit it from $RULES_SRC_CLAUDE"
-    return
-  fi
-  want=$(shasum -a 256 "$RULES_SRC_CLAUDE" | cut -d' ' -f1)
-  have=$(sed -n '1s/^<!-- Source-sha256: \([0-9a-f]\{64\}\) -->$/\1/p' "$f")
-  if [ "$have" != "$want" ]; then
-    echo "$f records source sha256 ${have:-none}, but $RULES_SRC_CLAUDE is now $want: hand-edit the export"
-  fi
-}
 exec_files() { # sorted relative paths of files with the owner exec bit set
   (cd "$1" && find . -type f ! -name .DS_Store -perm -0100) | sort
 }
@@ -365,13 +344,7 @@ if [ "$MODE" = check ]; then
   else
     fail 1 "missing: $AGENTS_DST/skills"
   fi
-  if [ ! -f "$AGENTS_DST/rules/AGENTS.global.md" ]; then
-    fail 1 "missing: $AGENTS_DST/rules/AGENTS.global.md"
-  elif ! cmp -s "$RULES_SRC_CODEX" "$AGENTS_DST/rules/AGENTS.global.md"; then
-    fail 1 "$AGENTS_DST/rules/AGENTS.global.md differs from $RULES_SRC_CODEX"
-  fi
-  state=$(claude_export_state)
-  if [ -n "$state" ]; then fail 1 "$state"; fi
+  if [ -e "$AGENTS_DST/rules" ]; then fail 1 "global rules are private, delete: $AGENTS_DST/rules"; fi
   # The pod rewrites its Codex config.toml from a heredoc in the deployment at every
   # start, so the pod can keep requesting a model the Mac no longer uses.
   model_rc=0
@@ -393,11 +366,8 @@ fi
 
 # --- --update writes only after every phase passed
 if [ "$rc" -ne 0 ]; then exit "$rc"; fi
-mkdir -p "$AGENTS_DST/skills" "$AGENTS_DST/rules"
+mkdir -p "$AGENTS_DST/skills"
 # -p with -c restores a lost exec bit on a file whose bytes already match.
 "$RSYNC" -r -p -c --delete --no-links --exclude=.DS_Store "$STAGE/skills/" "$AGENTS_DST/skills/" ||
   die "rsync failed writing $AGENTS_DST/skills"
-cp "$STAGE/rules/AGENTS.global.md" "$AGENTS_DST/rules/AGENTS.global.md"
-state=$(claude_export_state)
-if [ -n "$state" ]; then echo "sync-agents: note: $state; --check exits 1 until then" >&2; fi
 exit 0

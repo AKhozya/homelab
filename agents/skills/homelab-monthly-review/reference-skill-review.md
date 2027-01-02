@@ -47,19 +47,26 @@ If `--check` or `--update` exits 1, resolve every finding:
 | a list finding | update the allowlist in the repo, or the denylist in dotfiles and run `chezmoi-sync` |
 | an allowlisted skill or helper mentions a denylisted helper | edit the mention in dotfiles, or move the skill to the denylist. Run `chezmoi-sync` after either. Never allowlist the helper: the denylist holds it back from publication |
 | drift in `agents/` | run `--update` |
-| the `CLAUDE.md` source changed | run `--update`, then hand-edit `CLAUDE.global.md` |
+| `agents/rules` exists | delete the folder. The global rules files are private |
 | the pod Codex model differs from the Mac's | `--update` cannot fix it. Make the `model` line in the Codex `config.toml` heredoc of `apps/claude-telegram/deployment.yaml` match the Mac's `~/.codex/config.toml` |
 | a model finding that names one file: not valid TOML, no top-level model, or a heredoc count or terminator | repair the file the finding names |
 
-Repeat until `--check` exits 0. Then run `git add -A agents`. If you edited the deployment, also stage `apps/claude-telegram/deployment.yaml`. Then commit through `/gitops-workflow`, with the Codex loop on `git diff --cached`.
+Repeat until `--check` exits 0. If `agents/` changed, do these steps before the commit:
+
+1. Write today's date in the "Last changed" line of `agents/README.md`.
+2. Run `git add -A agents`, so that the next step also shows new files.
+3. Start one fresh read-only agent on the lines that `git diff --cached origin/main -- agents` adds. Ask it one question: "Should each of these lines be public?" The scans find only secrets and listed names.
+4. If a line should stay private, follow the row for exit codes 3 and 4 in the next section. Then repeat from step 2.
+
+If you edited the deployment, also stage `apps/claude-telegram/deployment.yaml`. Then commit through `/gitops-workflow`, with the Codex loop on `git diff --cached`.
 
 ## `sync-agents.sh` exit codes other than 1
 
 | Exit of `--check` or `--update` | Action |
 |---|---|
 | 0 from `--check` | If an earlier row changed a file in this worktree, continue with the commit step of the exit-1 section above. Otherwise nothing to do |
-| 0 from `--update` | continue as in the exit-1 section above. If the `CLAUDE.md` source changed, hand-edit `CLAUDE.global.md`. Run `--check` until it exits 0, then review and commit |
+| 0 from `--update` | continue as in the exit-1 section above. Run `--check` until it exits 0, then review and commit |
 | 2 | read each path the report names. If a skill was renamed or deleted, update the allowlist in the repo or the denylist in dotfiles, then run `chezmoi-sync` for the denylist |
-| 3, 4 | For a copied skill, helper or `AGENTS.global.md`, fix the source in dotfiles, run `chezmoi-sync`, then run `--update`. For `README.md`, `sync/` or `CLAUDE.global.md`, fix the file in the repo. If a forbidden entry exists only in the target, delete it in the worktree. If git tracks it, remove it with `git rm --cached`. If `origin/main` contains the file or term, decide on a history rewrite before the next push. If the repo is public, GitHub already shows that history. Then run `--check` again |
+| 3, 4 | For a copied skill or helper, fix the source in dotfiles, run `chezmoi-sync`, then run `--update`. For `README.md` or `sync/`, fix the file in the repo. If a forbidden entry exists only in the target, delete it in the worktree. If git tracks it, remove it with `git rm --cached`. If `origin/main` contains the file or term, decide on a history rewrite before the next push. If the repo is public, GitHub already shows that history. Then run `--check` again |
 | 5 | fix the flagged helper's or skill's source in dotfiles, run `chezmoi-sync`, then run `--update` again |
 | 70 | read the error, fix its cause, run the mode again |

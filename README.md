@@ -161,7 +161,7 @@ Flux deploys whatever reaches `main`. A check blocks a deploy only if a rule on 
 ├── clusters/           Flux entry point: the Kustomization graph and bootstrap
 ├── node-maintenance/   Ansible roles and systemd units that configure and update the nodes
 ├── scripts/            node setup and repo helper scripts
-├── agents/             read-only copy of the AI agent skills and rules used to run the cluster
+├── agents/             read-only copy of the AI agent skills used to run the cluster
 ├── docs/               architecture, security, backup and restore, runbooks
 └── .backup/            restore and secrets scripts used by the DR runbook
 ```

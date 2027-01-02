@@ -44,7 +44,7 @@ setup() {
   DST=$W/repo/agents
   SRC=$W/src
   mkdir -p "$W/home" "$W/bin" "$W/tmp" "$SRC/_shared" "$SRC/alpha/scripts" "$SRC/beta" "$SRC/gamma" \
-    "$DST/sync" "$DST/rules"
+    "$DST/sync"
   printf '#!/bin/sh\necho "${FAKE_UNAME:-Darwin}"\n' >"$W/bin/uname"
   printf '#!/bin/sh\nexit 1\n' >"$W/bin/fail-rsync"
   chmod +x "$W/bin/uname" "$W/bin/fail-rsync"
@@ -61,14 +61,12 @@ setup() {
   printf 'readme\n' >"$DST/README.md"
   printf 'gamma\tthird-party\n_shared/deny.sh\tno caller\n' >"$W/denylist.txt"
   printf 'zqprivateterm\n' >"$W/terms.txt"
-  printf 'claude rules\n' >"$W/claude.md"
-  printf 'codex rules\n' >"$W/codex.md"
   printf 'model = "m1"\nmodel_reasoning_effort = "high"\n\n[profiles.other]\nmodel = "m9"\n' >"$W/codex-config.toml"
   pod_fixture "$REPO_ROOT/apps/claude-telegram/deployment.yaml" "$W/deployment.yaml"
   git -C "$W/repo" init -q
 
   export HOME=$W/home PATH=$W/bin:$ORIG_PATH TMPDIR=$W/tmp AGENTS_SRC=$SRC AGENTS_DST=$DST \
-    RULES_SRC_CLAUDE=$W/claude.md RULES_SRC_CODEX=$W/codex.md PRIVATE_TERMS=$W/terms.txt \
+    PRIVATE_TERMS=$W/terms.txt \
     DENYLIST=$W/denylist.txt CODEX_CONFIG=$W/codex-config.toml DEPLOYMENT=$W/deployment.yaml
   unset RSYNC FAKE_UNAME
 }
@@ -78,17 +76,10 @@ run() { # run <--check|--update>; sets out and code
   code=$?
 }
 
-write_export() {
-  printf '<!-- Source-sha256: %s -->\nhand-edited export\n' \
-    "$(shasum -a 256 "$RULES_SRC_CLAUDE" | cut -d' ' -f1)" >"$DST/rules/CLAUDE.global.md"
-}
-
-# A fixture after a clean --update and a current CLAUDE.global.md.
 baseline() {
   setup
   run --update
   if [ "$code" -ne 0 ]; then bad "baseline --update: exit $code: $out"; fi
-  write_export
 }
 
 sig() { # everything git or the script could care about in the target
@@ -159,9 +150,8 @@ baseline
 printf 'alpha skill, changed\n' >"$SRC/alpha/SKILL.md"
 cp "$DST/README.md" "$W/readme.before"
 cp "$DST/sync/allowlist.txt" "$W/allow.before"
-cp "$DST/rules/CLAUDE.global.md" "$W/export.before"
 expect "update with hand-written files" --update 0
-for pair in "README.md readme.before" "sync/allowlist.txt allow.before" "rules/CLAUDE.global.md export.before"; do
+for pair in "README.md readme.before" "sync/allowlist.txt allow.before"; do
   set -- $pair
   if ! cmp -s "$DST/$1" "$W/$2"; then bad "--update changed $1"; fi
 done
@@ -267,17 +257,15 @@ printf 'zqprivateterm' >"$DST/skills/alpha/.DS_Store"
 expect "untracked .DS_Store with a private term" --check 0
 
 baseline
-printf 'x\n' >"$DST/rules/CLAUDE.md"
+printf 'x\n' >"$DST/sync/CLAUDE.md"
 expect "CLAUDE.md in the target" --check 3
 expect "CLAUDE.md in the target" --update 3
 
-for c in allowed-source claude-src codex-src terms-missing terms-empty terms-blank terms-space \
+for c in allowed-source terms-missing terms-empty terms-blank terms-space \
   deny-missing deny-empty deny-blank linux linux-no-tmp; do
   baseline
   case $c in
     allowed-source) rm -r "$SRC/beta" ;;
-    claude-src) rm "$W/claude.md" ;;
-    codex-src) rm "$W/codex.md" ;;
     terms-missing) rm "$W/terms.txt" ;;
     terms-empty) : >"$W/terms.txt" ;;
     terms-blank) printf 'zqprivateterm\n\n' >"$W/terms.txt" ;;
@@ -296,12 +284,11 @@ done
 key=AKIA$(rand 'A-Z2-7' 16)
 sqlvalue=$(rand 'a-z0-9' 12)
 if [ ${#key} -ne 20 ] || [ ${#sqlvalue} -ne 12 ]; then bad "could not build test values"; fi
-for c in term key key-in-codex-rules sql; do
+for c in term key sql; do
   baseline
   case $c in
     term) printf 'Ask ZQPrivateTerm.\n' >>"$SRC/alpha/SKILL.md" ;;
     key) printf 'aws_access_key_id = %s\n' "$key" >>"$SRC/beta/SKILL.md" ;;
-    key-in-codex-rules) printf 'aws_access_key_id = %s\n' "$key" >>"$W/codex.md" ;;
     # Assembled here so this file never holds a line the repo's rule matches.
     sql) printf '%s %s %s %s\n' "ALTER USER app" "IDENTIFIED" "BY" "'$sqlvalue';" >"$SRC/alpha/notes.sql" ;;
   esac
@@ -320,6 +307,7 @@ baseline
 printf 'Built for zqprivateterm.\n' >>"$DST/README.md"
 expect "private term in README.md" --check 4
 expect "private term in README.md" --update 4
+has_line exact "private term at $DST/README.md:2" || bad "finding does not name the README: $out"
 
 # The shebang identifies a shell script that has no file extension.
 for c in env bash-e env-assignment; do
@@ -335,16 +323,15 @@ baseline
 printf '#!/usr/bin/env python3\nimport os\ncd "$1"\n' >"$SRC/alpha/scripts/tool"
 expect "python script is not shellchecked" --update 0
 
-baseline
-rm "$DST/rules/CLAUDE.global.md"
-expect "CLAUDE.global.md missing" --check 1
-baseline
-printf 'changed\n' >>"$W/claude.md"
-expect "CLAUDE.md source changed" --check 1
-expect "CLAUDE.md source changed, --update still copies" --update 0
-baseline
-printf 'changed\n' >>"$W/codex.md"
-expect "AGENTS.md source changed" --check 1
+for f in CLAUDE.global.md AGENTS.global.md; do
+  baseline
+  mkdir "$DST/rules"
+  printf 'rules\n' >"$DST/rules/$f"
+  expect "rules/$f came back" --check 1
+  has_line exact "global rules are private, delete: $DST/rules" || bad "rules/$f: no finding in: $out"
+  printf 'Ask zqprivateterm.\n' >>"$DST/rules/$f"
+  expect "private term in a leftover rules/$f" --update 4
+done
 
 # The pod's Codex model, from the deployment heredoc, must match the Mac's top-level model.
 # The tracked model line may carry a trailing comment; group 2 keeps it.
@@ -493,7 +480,7 @@ done
 setup
 out=$("$SCRIPT" 2>&1)
 code=$?
-if [ "$code" -eq 2 ] && [ "$(printf '%s\n' "$out" | tail -1)" = "it was edited from, so --check can tell when the export needs another hand edit." ]; then
+if [ "$code" -eq 2 ] && [ "$(printf '%s\n' "$out" | tail -1)" = "README.md and sync/ are hand-written: --update never touches them." ]; then
   passed=$((passed + 1))
 else
   bad "usage: exit $code, last line: $(printf '%s\n' "$out" | tail -1)"
