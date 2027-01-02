@@ -19,6 +19,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
    - Do not disturb unrelated dirty changes.
 
 2. **Plan**
+   - If [reference-council.md](reference-council.md) calls for a design council,
+     hold it first.
    - Write a concise plan.
    - Include assumptions, known cut corners, and unknowns.
    - Identify the smallest checks that would prove the change.
@@ -27,6 +29,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
    - Read the relevant code and docs before choosing the implementation.
    - Test every item that is not ✅ verified with a spike, as steps 1 and 2 of
      [reference-plan.md](reference-plan.md) say.
+   - If the order of events could break a rule, write the program that tries
+     every order now: step 2 of [reference-plan.md](reference-plan.md).
    - Update the plan when research changes scope, risk, or file targets.
 
 4. **Pre-Implementation Review**
@@ -57,8 +61,8 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
    - If the change talks to an outside service or changes what a device shows, run it
      once for real before step 7: "Try the real system" in "Verification" in
      `~/.codex/AGENTS.md`.
-   - Broaden checks only when the change touches shared behavior or release
-     surfaces.
+   - Run the full suite once, on the final code, before you report. Broaden the
+     other checks only if the change touches shared behavior or release surfaces.
    - Save the proofs during verification. "Put the proofs where the user reviews
      the change" under "Verification" in `~/.codex/AGENTS.md` lists them. Step 8
      publishes them.
@@ -96,8 +100,9 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      `--effort`.
    - If the picker cannot find a peer, the user waives review or the dispatch
      fails, follow the [fallback rules](reference-review-dispatch.md#what-the-exit-code-means).
-   - If the reply proposes planted bugs, run them: step 8 of "What the wrapper
-     cannot decide" in `reference-review-dispatch.md`.
+   - If the reply holds tests for findings or proposes planted bugs, run them:
+     steps 8 and 9 of "What the wrapper cannot decide" in
+     `reference-review-dispatch.md`.
    - Process findings through `receiving-code-review`.
    - If a peer reviews the code, follow [Receiving findings](#receiving-findings).
    - A finding in this round and a finding in the last round are the same class
@@ -135,6 +140,9 @@ If the task uses a bounded state model, delivers a proof archive, or files a bat
      Document any accepted residual risk.
 
 8. **Commit and Push**
+   - Before a risky merge, hold the
+     [merge council](reference-council.md#merge-council). It says which merges
+     are risky.
    - Commit only after verification and review findings are addressed.
    - Push only when the user asked for push or the repo workflow requires it.
    - If you open a pull request, put the verdict section below first in its body.

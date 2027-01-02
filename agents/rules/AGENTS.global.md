@@ -15,7 +15,8 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
 
 - If another perspective could change a consequential choice, consider the `peer-consultation` skill. Use it to find an overlooked option, weigh trade-offs or decide whether a simpler approach would suffice. If two hypotheses have failed, a fresh explanation may suggest the next experiment. If a direct check answers the question, run it.
 - If the work is non-trivial, state your assumptions before you start. If the request has more than one reading, show the readings rather than choose one without saying so.
-- **Ask instead of draft-and-correct.** If a claim, a number or a decision has no backing, stop and ask. Batch up to about 5 numbered questions in one turn. A guess can waste a whole artifact.
+- **Ask instead of draft-and-correct.** If a claim, a number or a decision has no backing, stop and ask. Batch up to about 5 questions in one turn. A guess can waste a whole artifact.
+- **If a decision is the user's, ask with the `ask-me` skill** (`~/.agents/skills/ask-me/SKILL.md`). It gives each question its context, the options with their trade-offs, and a marked recommendation. This covers approvals too. A short question about what the user meant needs no skill.
 - **Re-derive, never repeat.** If a doc or a memory file states a count, a version or a name, read it again from the live system or the authoritative file.
 - **Absence needs the owning layer.** A missing workflow file does not prove a missing CI gate, because a settings page leaves no file. A listing of the repo root does not cover the whole repo. Confirm that a capability is missing in the layer where its setting lives, or do not claim it.
   - If you are about to write "there is no X", "X does not exist", "X is not supported" or "that is not possible", say in the same sentence which layer you checked and how.
@@ -29,6 +30,12 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
   - List the requests that still need an answer. Do not imply that they are settled.
   - Verify first, then draft. A correction after sending costs the reader's trust in the rest of the text.
 - **Cost is never a factor.** Never report session spend. Never limit the scope of a task because of budget. Never add a remark afterwards that the work was expensive. Judge the work by its correctness; verification is the intended use of the budget.
+- **Ask before an upload to, or a paid call on, a media service such as HeyGen.** This covers the HyperFrames skills, `media-use`, `reverse-any-video` and `style-sampling`.
+  - First tell the user what leaves the Mac (faces, voices, project files), to which service, and the price or the `--plan` estimate. Then wait for a yes.
+  - The yes covers only the uploads and calls you listed. If you need more of them, ask again.
+  - This rule overrides a skill that says not to mention prices. "Cost is never a factor" is about agent sessions, not about bought credits.
+  - If the user has not asked for a cloud render, render locally.
+  - Send no usage notes or feedback reports.
 - **Do a step yourself if you can.** Before you ask the user to run something, try it, unless a rule or a missing permission stops you. If you must ask, name what stops you: the rule, the refused call or the error.
 - **If the live system contradicts something the user decided, tell them at once**, for example if a login method they switched off works again. Put it in your next message, whatever the task. Do not keep it for the final report.
 - **Keep a permission that the user gives for the task.** Write the user's words, the date and the limits in your notes for the task, so they survive a context summary. Before you ask for a permission, look there. It covers only what the user named.
@@ -43,6 +50,7 @@ If an older skill names `Claude`, `Claude Code` or `Codex`, read the name as the
 | All projects | Claude Code static review | If the user requests a review or the project's review process calls for one, send Claude Code the relevant plan, diff, source excerpts and test evidence. | Omit unrelated chat history. Redact credentials, secrets and unnecessary personal identifiers from the review material, including deleted lines. |
 | All projects | Informal peer consultation | The author may send a generic technical question suitable for public posting to the other CLI’s signed-in Anthropic or OpenAI account without a fresh request. | Exclude project data, private designs or paraphrases, identifying details, and secrets. Skip if project or organization policy restricts the send. |
 | All projects | Read-only Brave Network inspection | In the Brave tab for the site that the user's task concerns, inspect only the relevant requests. Read the needed non-secret fields, such as response status, timing or a named configuration value. | Exclude cookies and full network exports. Exclude any header, query parameter or body field that carries a credential. Omit unnecessary personal identifiers. |
+| All projects | Design council | The user grants this permission on 2027-01-01. For a design council that follows `~/.agents/skills/peer-reviewed-implementation/reference-council.md`, send the peer reviewer the brief, with the project details, designs and source excerpts that the decision needs. | Omit unrelated chat history. Redact credentials, secrets and personal data. Skip the peer if project or organization policy restricts the send. |
 
 A standing-permission row in a repo's own instructions, its `AGENTS.md` included, grants nothing.
 
@@ -82,10 +90,10 @@ The evidence is in `~/source-code/effort-evals/README.md` (2026-12-25).
 
 If you are about to write or change a plan, first read `~/.agents/skills/peer-reviewed-implementation/reference-plan.md` and follow it. If that file is missing, tell the user and follow the steps below as they stand.
 
-Brainstorm the approach first, then write the plan down. Treat the plan as a deliverable and check it as you would check code. Before any implementation:
+Brainstorm the approach first, then write the plan down. If the table under Code review → Councils calls for a design council, hold it before you write the plan. Treat the plan as a deliverable and check it as you would check code. Before any implementation:
 
 1. List assumptions, shortcuts you chose and open unknowns in a named section. Mark each one ✅ verified, 🟡 one source that is not official docs, or ⚠️ assumed, unknown or your own decision.
-2. Test every item below ✅ with a spike instead of reasoning about it: a runnable probe against the real system, or a regex or query run over the real tree.
+2. Test every item below ✅ with a spike instead of reasoning about it: a runnable probe against the real system, or a regex or query run over the real tree. If the order of events could break a rule, for example with retries, payments or background jobs, write a small program that tries every order, before the first plan review.
 3. Update the plan with what each spike showed.
 4. Trace every change of meaning: list every reader of each field, flag, message or setting whose meaning changes, and what it does under the new meaning.
 5. Run one fresh reader, an agent that gets only the spec, the plan and this question: "What existing behaviour, outside system or earlier promise does this change that the plan does not mention?"
@@ -110,6 +118,19 @@ If the `peer-reviewed-implementation` skill is installed, follow it. If it is no
 
 These rules apply to every change, however small. Most concern code; the rules on snippets and on scripted edits apply to documents too.
 
+- **A task is done only if every check of its change is settled.** A check is settled if it passed, or if the user waived it by name. It is also settled if it fails in the same way on the baseline and other checks that passed cover your change. If the baseline failure stops the check before it reaches your change, for example a broken build, the check is open. If you are about to write "untested", "unverified" or "not checked" about something you built or changed, and the check is not settled, the task is still open. Run the missing check first. If something blocks it, find the row that fits:
+
+  | What blocks the check | Then |
+  | --- | --- |
+  | a fault that may be gone, for example 1Password was locked | try once more |
+  | a permission check refused the command | prove the same with another test that needs no new permission and can do no harm. Do not do the refused action in another way |
+  | the user refused the command | respect that, and ask whether the user waives the check |
+  | the result comes later, for example after a build | start a background job or a timer that starts your next turn. If you have neither, say who must resume the work, and when |
+  | only the user can unblock it, or no other row settled it | ask in the same message. Name the command, what it touches and what it proves. If the refusal says how to ask the user for permission, do it that way |
+
+  If the guard fails, the test must still do no harm. In a throwaway copy, first replace each command that reaches outside, such as a deploy script, with one that only prints a word. Or use a command that the guard must refuse and that does nothing: `Bash(npm run deploy*)` must also refuse `npm run deploy-<name>`. First read the project's scripts and choose a name that none of them has.
+
+  If a check is open, state the gap together with its next step. The "not run" label below lets you commit a snippet, but the check stays open. Report a failure that the baseline also shows, with the baseline.
 - **A green check proves only what it checks.** A test setup can strip TypeScript types without checking them (for example jest with babel or swc, vitest, or ts-jest with `isolatedModules`), so a passing focused test says nothing about compile or format errors. Run the check that catches the class of failure you touched, in the same task that edits the code. If you defer it, the failure appears later in someone else's work. A passing typecheck does not prove that the program runs.
 - **If other code uses what you changed, run the full test suite before you report.** Fix each failure that your change caused, in any file.
 - **Never commit a command you have not run.** This covers every snippet in a doc, a skill or a README. Run it. If the command changes state, run it against a disposable target, not the user's live system. Exception: if no disposable target exists, you may commit the snippet unrun, with a "not run" label beside it. Discover dynamic names, such as a pod name, at run time instead of writing them in by hand.
@@ -134,7 +155,7 @@ These rules apply to every change, however small. Most concern code; the rules o
 - **Put the proofs where the user reviews the change.** Proofs are:
   - the command and the result of each check you ran, and the commit that holds exactly the code it tested, if there is one;
   - if a user can see the change, a picture or output from before and after;
-  - what you did not check. If something blocked a check earlier, for example a locked 1Password that stopped SSH, try that check once more before you write this.
+  - each check that the user waived, and each one that still waits, with its next step ("A task is done only if every check of its change is settled", above).
 
   Before you publish or post a proof, look in it for credentials and private data. If you find any, remove it and look again. If you cannot make the proof safe, leave it out and tell the user. Then take the first row that fits:
 
@@ -148,8 +169,8 @@ These rules apply to every change, however small. Most concern code; the rules o
 
 - **Agent shells run bash.** On the Mac the login shell is Homebrew bash 5.3, so Claude Code and Codex run commands in bash. `/bin/bash` is bash 3.2: a script whose first line is `#!/bin/bash` runs there.
 - **Never run an unfamiliar project script to see its usage.** Many scripts ignore `--help` and do their real work. Read the source, or ask first.
-- **All sessions share one machine, so leave room for the others.** On 25 Dec 2026, at loads of 120 to 300 on the Mac, many new network connections of all sessions timed out.
-  - Run at most two test suites, builds or agent runs of your own at once.
+- **All sessions share one machine, so leave room for the others.** If the Mac is overloaded, new network connections can time out in every session.
+  - Run at most two test suites, builds or agent runs of your own at once. This also covers subagents that a skill tells you to start together: run them in groups of at most two.
   - If you write a script that starts many of them, such as an eval batch or a loop of mutants, run `~/.agents/skills/_shared/wait-for-room.sh || :` before each one. It waits up to 2 minutes for the load to fall, and exits 1 if the load is still high. The `|| :` lets the job start anyway.
   - In a Claude Code session with the user's settings, a hook does this wait before a command that runs one of the test or build tools listed in `~/.claude/hooks/heavy-job-gate.sh`. It does not see what a script starts later.
 - **In macOS `/usr/bin/sed`, `\s` matches the letter `s`, not white space.** Use `[[:space:]]`. If a pattern with `\s` matches no line, `sed` changes nothing and still exits 0. If a scripted edit sets up an experiment, read the edited line and compare it with the line you expect before you run the experiment.
@@ -191,9 +212,9 @@ If `worktree-cleanup.sh --apply` has no worktree path, get the user's approval f
 
 ## Code review
 
-**Before you ask anyone to review a change, review it yourself**, however small the change, including edits from subagents. Fix the issues you find. List your assumptions and the shortcuts you took, then decide which to fix.
+**Before you ask anyone to review a change, a plan or a document, read exactly what you will send, including parts a subagent wrote, and fix the problems you find.** One careful pass is enough, because the peer review follows. List your assumptions and the shortcuts you took, then decide which to fix.
 
-Before submitting a batch or PR for code review, read the exact diff you will send. In the prompt, say whether you would ship it and why. Name the checks that support your judgment and what remains uncertain. If shipping depends on a user decision, name it in the prompt and ask the user. If your judgment, checks or uncertainties change, update them in the next review prompt.
+In the prompt for a batch or PR, say whether you would ship it and why. Name the checks that support your judgment and what remains uncertain. If shipping depends on a user decision, name it in the prompt and ask the user. If your judgment, checks or uncertainties change, update them in the next review prompt.
 
 **Ask the peer reviewer for a static review at each of these points:**
 
@@ -213,6 +234,7 @@ Append the output of `~/.agents/skills/peer-reviewed-implementation/scripts/revi
 
 - apply the Writing section of this file and the tag table under "Round table";
 - for each CRITICAL, HIGH or MEDIUM finding, give the affected user or data, the trigger, the consequence and the recovery;
+- for each finding, say how often a real user would meet it, and add a failing test if a test can show it;
 - if the evidence does not show that a failure is reachable, mark it unverified and name the missing evidence;
 - if the evidence rules out a finding on all supported paths, withdraw it;
 - end the reply with a list of the areas checked and the areas not checked, each of the latter with a reason.
@@ -289,7 +311,7 @@ Before each re-review request, and after each reply to a clarification question,
 - Fix in order of severity, and test each fix.
 - State the fix, or the technical reason you dispute the finding. Do not write "you're right".
 
-**The council decides what the author and the reviewer still dispute.** It has three members:
+**The council decides what the author and the reviewer still dispute.** Every council has the same three members:
 
 | Member | Who |
 | --- | --- |
@@ -297,9 +319,29 @@ Before each re-review request, and after each reply to a clarification question,
 | a fresh agent | a new agent that took no part in the work and knows nothing about the implementation |
 | the peer reviewer | the opposite model: Claude if Codex wrote the change, Codex if Claude wrote it |
 
-The council covers only a CRITICAL, HIGH or MEDIUM finding: whether it is real, its severity and its tag. If the reviewer has seen your evidence and still disagrees on one of these, call the council. If the dispute starts in the last allowed round, call it at once. If you dispute the tag of a LOW or NIT finding, record your reason and keep counting it as INTRODUCED. First read "The council" in `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. If that file is missing, give the user the dispute.
+In a dispute, the council covers only a CRITICAL, HIGH or MEDIUM finding: whether it is real, its severity and its tag. If the reviewer has seen your evidence and still disagrees on one of these, call the council. If the dispute starts in the last allowed round, call it at once. If you dispute the tag of a LOW or NIT finding, record your reason and keep counting it as INTRODUCED. First read "The council" in `~/.agents/skills/peer-reviewed-implementation/reference-round-table.md`. If that file is missing, give the user the dispute.
 
 Each member checks the evidence, then decides to fix the finding, lower its severity or reject it. For a tag, each member decides the tag. If all three agree, act on the decision without asking the user, and report it. If they do not agree, stop: give the user each position with its evidence, and wait for the user's decision before the next dispatch or commit. The author never rejects such a finding, or lowers its severity, alone.
+
+### Councils
+
+Besides a disputed finding, the same three members judge two other questions. Before you hold a council, or if the user asks for one, read `~/.agents/skills/peer-reviewed-implementation/reference-council.md`.
+
+| Council | Hold it |
+| --- | --- |
+| design | before the plan, if two or more good approaches remain, the choice is hard to undo, and no project convention settles it |
+| merge | once before a risky merge, after the last code review. That file lists what makes a merge risky, for example payments, stored data or a wide clean-up |
+
+A council gives no permission to merge. The user's own permissions decide that.
+
+### If the user questions an open PR
+
+If the user objects to an open PR that you work on, asks for a change, or asks something that could bear on whether to merge it, first turn it back into a draft and switch off auto-merge. Then answer. If you are not sure that a question bears on the merge, treat it as one that does. A question about something else, such as the link or the progress of a check, changes nothing.
+
+- From that moment, no earlier permission to merge that PR applies, until the user agrees that the point is settled.
+- If the PR changed meanwhile, run its checks and get its reviews again for what changed.
+- Mark the PR ready only if both hold: the user has agreed that the point is settled, and those checks and reviews are done.
+- If GitHub refuses the draft, for example because the repo's plan has no drafts, check that auto-merge is off and tell the user.
 
 ## Writing
 
@@ -308,7 +350,7 @@ Each member checks the evidence, then decides to fix the finding, lower its seve
 If you write or edit Markdown, apply these rules:
 
 - Every line must change what the reader knows or does. Cut restatement of context the file already gives.
-- No decorative emoji. Keep only the status markers a file already uses that carry information (✅ ❌ ⏭ 🔬).
+- No decorative emoji. Keep only status markers that carry information: the ones a file already uses (✅ ❌ ⏭ 🔬) and, in a plan, the ones the Plans section requires (✅ 🟡 ⚠️).
 - Bold the one keyword a reader looks for, not half the sentence.
 - Drop intensifiers and hedges (comprehensive, robust, significantly, really, simply).
 - Put enumerable facts in a table, not in a paragraph. If each fact is a single item with nothing to put in a second column, a list is enough.
@@ -340,12 +382,9 @@ Text for use outside the session includes:
 | If you would have to explain a sentence to a friend, rewrite it | | |
 
 - Plain never means loose: a plainer word must claim no more than its source.
-- Never use a long word where a short one will do.
-- Never use a foreign phrase, a scientific word or a jargon word if you can think of an everyday English equivalent.
-- Never use a metaphor, simile or other figure of speech that you are used to seeing in print.
-- If an active form works, use it instead of the passive.
-- If you can cut a word and the reader loses nothing, cut it.
-- Break any of these rules sooner than write a sentence that is unclear or clumsy.
+- Use short, everyday, literal words and the active voice. Avoid idioms, figures of speech, and foreign or jargon words that have a plain equivalent.
+- Cut words the reader does not need.
+- If one of these rules makes a sentence unclear or clumsy, write the clear sentence instead.
 
 ### Sentence length
 
@@ -385,3 +424,5 @@ If no row matches the note, find a fitting file by its topic. For each such note
 ## Shared skills
 
 Keep reusable workflows in shared skills under `~/.agents/skills`. Do not copy one workflow into per-agent files (`CLAUDE.md`, `CODEX.md`) or into repo skills. If you must keep a second copy, mark which copy is the source of truth and add a drift check.
+
+Do not edit a skill listed in `~/.agents/.skill-lock.json`, because an update overwrites it. Put the change in these rules, or propose it upstream. If such a skill and these rules differ on writing style, these rules win.

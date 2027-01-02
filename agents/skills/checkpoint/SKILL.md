@@ -107,6 +107,5 @@ ls -la ~/.claude/sessions/checkpoint-*.md 2>/dev/null
 Show name, date, git SHA for each.
 
 ## Notes
-- Use `|| true` on fragile kubectl/flux commands
 - Files persist in `~/.claude/sessions/`
 - Keep names short (e.g., `pre-upgrade`, `post-security`, `feb-review`)

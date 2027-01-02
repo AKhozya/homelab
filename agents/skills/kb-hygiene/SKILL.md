@@ -22,11 +22,11 @@ Find the repo's memory folder first (`{MEMORY_DIR}` in `prompts/axis-prompts.md`
 
 ## How to run
 
-### Phase 1 — Find (read-only agents, one per relevant axis — 8 axes total, scoped runs pick a subset)
+### Phase 1 — Find (read-only — 8 axes total, scoped runs pick a subset)
 
-Dispatch ONE read-only agent per axis via the **Agent tool**, `subagent_type: general-purpose` (or `Explore` for pure find). Each returns `file:line + verdict` and makes **NO edits**. The reusable prompts live in `prompts/axis-prompts.md` (shared preamble + one block per axis — paste the preamble plus the axis block into each agent's prompt). Axes are independent and read-only → dispatch the chosen subset in one parallel batch.
+If an axis covers only a few files, check it yourself. Give an axis with a lot of reading to its own read-only agent via the **Agent tool**, `subagent_type: general-purpose` (or `Explore` for pure find). Each returns `file:line + verdict` and makes **NO edits**. The reusable prompts live in `prompts/axis-prompts.md` (shared preamble + one block per axis — paste the preamble plus the axis block into each agent's prompt). The axes are independent, so you can run up to two agents at once (`~/.codex/AGENTS.md`, heading "Shell").
 
-Axis 1's mechanical checks are scripted: run `scripts/index-integrity.sh <MEMORY_DIR>` first (deterministic orphans / dangling index links / broken `[[wiki-links]]`) and feed its output to the Axis-1 agent, which then does only the semantic dup + count-drift judgment.
+Axis 1's mechanical checks are scripted: run `scripts/index-integrity.sh <MEMORY_DIR>` first (deterministic orphans / dangling index links / broken `[[wiki-links]]`) and give its output to whoever checks axis 1, who then does only the semantic dup + count-drift judgment.
 
 | # | Axis | Scope |
 |---|---|---|
@@ -49,7 +49,7 @@ Axis 1's mechanical checks are scripted: run `scripts/index-integrity.sh <MEMORY
 
 In each of these runs, also search the notes for anything retired that month. Notes that still describe a retired thing as current are the most common fault: in run 6, six files did so for one retired gate.
 
-Axis 4's mechanical lint is scripted: run `scripts/lint-skill-scripts.sh [SKILLS_ROOT]`, whose checks `reference-scripts.md` lists. The Axis-4 agent then judges only comments that restate the code.
+Axis 4's mechanical lint is scripted: run `scripts/lint-skill-scripts.sh [SKILLS_ROOT]`, whose checks `reference-scripts.md` lists. Whoever checks axis 4 then judges only comments that restate the code.
 
 The axes overlap by design (axes 3/5/7 all touch skills↔memory↔repo) → the same `file:line` will surface in several tables. That redundancy is the point — it cross-checks. Do NOT collapse the axis set to avoid it.
 

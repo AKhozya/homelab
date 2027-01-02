@@ -12,6 +12,7 @@ if [ "$#" -gt 0 ]; then
   files=("$@")
 else
   mapfile -t files < <(git diff --name-only HEAD -- '*.yaml')
+  wait "$!" || exit
 fi
 tmp="$(mktemp -d)"
 chmod 700 "$tmp"

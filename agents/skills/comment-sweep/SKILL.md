@@ -42,9 +42,7 @@ The test is in `~/.codex/AGENTS.md`, heading "Code comments". Read it if it is n
 ## Anything you WRITE must be verified first
 
 The failure mode of this sweep is replacing a harmless restatement with a confident
-wrong claim. Before writing a comment that asserts a fact:
-
-Before you write such a comment, read reference-claim-sources.md to find the check for that kind of claim.
+wrong claim. Before you write a comment that asserts a fact, read reference-claim-sources.md to find the check for that kind of claim.
 A string found in a compiled binary does not show control flow, so do not claim "never thrown" from it.
 Check a deployment or infra coupling against the sibling repo checkout, never against memory.
 

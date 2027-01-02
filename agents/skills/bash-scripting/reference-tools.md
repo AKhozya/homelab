@@ -52,7 +52,7 @@ Fix: make yq emit the field (`select(...) | .key`), and format the text outside 
 
 | Bad | Why | Fix |
 |---|---|---|
-| `rg <pat>` to sweep ALL refs of a string | `rg` honors `.gitignore` → skips git-TRACKED files inside ignored dirs (`.backup/`, `.claude/`) → silent miss | `git grep <pat>` (tracked-only, ignores `.gitignore`) or `rg --no-ignore`. Real bug 2026-06-12: `rg 'clusters/staging'` missed `.backup/` DR-runbook refs; cavecrew caught them. Stage such files with `git add -f`. |
+| `rg <pat>` to sweep ALL refs of a string | `rg` honors `.gitignore` → skips git-TRACKED files inside ignored dirs (`.backup/`, `.claude/`) → silent miss | `git grep <pat>` (tracked-only, ignores `.gitignore`) or `rg --hidden --no-ignore -g '!.git'`. Real bug 2026-06-12: `rg 'clusters/staging'` missed `.backup/` DR-runbook refs; a review agent caught them. Stage such files with `git add -f`. |
 
 ## Trap: GNU-only flags in macOS `/usr/bin` tools
 
