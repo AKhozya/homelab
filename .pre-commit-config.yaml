@@ -20,18 +20,16 @@ repos:
             .*credentials.*\.yaml|
             clusters/flux-system/gotk-components\.yaml|
             .*/fixtures/.*|
-            agents/skills/.*|
-            agents/rules/AGENTS\.global\.md
+            agents/skills/.*
           )$
-      # Fixtures are recorded bytes. agents/skills and AGENTS.global.md are byte copies from dotfiles, and
+      # Fixtures are recorded bytes. agents/skills holds byte copies from dotfiles, and
       # scripts/sync-agents.sh --check reports any byte a hook changes as drift.
       - id: end-of-file-fixer
         exclude: |
           (?x)^(
             .*\.sops\.yaml|
             .*/fixtures/.*|
-            agents/skills/.*|
-            agents/rules/AGENTS\.global\.md
+            agents/skills/.*
           )$
       - id: check-merge-conflict
       - id: check-added-large-files
