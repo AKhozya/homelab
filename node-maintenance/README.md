@@ -22,6 +22,7 @@ scan timer:
 | `node-maintenance-security-scan`, `ufw-heal-watchdog`, `ufw-state-metric`, `k3s-image-gc` | every node |
 | OS timers `fstrim`, `logrotate`, `paccache`, `reflector` | every node |
 | `clusterip-heal-watchdog` | W1, W2, immich-vm |
+| `t3vm-state`, `t3vm-start` | no node yet; W1 once its worker VM is installed ([runbook](../docs/runbooks/t3-worker-vm.md)) |
 | `node-isolation-heal-watchdog` | W1, W2. Not on immich-vm, on purpose: its last step is an in-guest reboot, which crashes the NAS host |
 | `immich-gpu-heal-watchdog` | immich-vm only |
 
@@ -51,6 +52,7 @@ nodes and applies these roles in order:
 | `nas_watch` | CP | watches the NAS's SSH and firewall hardening |
 | `db_switchover` | CP | installs `db-switchover.sh` and the phase 2 driver `db-switchover-phase2.sh` (see [below](#database-switchover-db-switchoversh)) |
 | `blocky_fallback` | CP | runs a second Blocky DNS server under systemd on 192.168.1.127:53, outside Kubernetes, for the eero's secondary DNS. Its config comes from `apps/blocky/config.yml`; `blocky validate` gates each change. |
+| `t3_worker_vm` | the two physical workers, in the last play | a VM for T3 Code. Switched off: the role then only removes what an earlier run installed, and is silent on a clean node. Nothing runs after it, so its failure costs no other role. It does not run if an earlier play loses all its hosts, such as a play of the CP or of `immich-vm`. [Runbook](../docs/runbooks/t3-worker-vm.md) |
 
 | Setting | Value |
 |---|---|
@@ -112,6 +114,8 @@ and exits 1. Where that shows:
 | library unit tests | CI (`node-script-tests`) and the workstation | `bash node-maintenance/lib/tests/test-node-script-lib.sh` |
 | Telegram retry timing, message content and delivery metrics | CI (`node-script-tests`) and the workstation | `bash node-maintenance/lib/tests/test-telegram-notify.sh` |
 | whole-script harness: every changed script in stubbed scenarios, compared byte for byte with the last accepted recorded output | the workstation (Docker, privileged) | `node-maintenance/lib/tests/heal-harness/run-all.sh check` |
+| worker VM: address lists, refusals, the order of the removal and what the role starts, with stand-ins for systemd and nftables | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/roles/t3_worker_vm/tests/test-offline.sh` |
+| worker VM on a real machine and on a real k3s | the workstation, with a throwaway VM and Docker | [tests/lab/README.md](ansible/roles/t3_worker_vm/tests/lab/README.md) |
 | k3s version verdict: which version moves the rolling restart allows | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh` |
 | GitHub release downloads (`tasks/get-url-retry.yml`): 3 retries 5, 10 and 20 s apart, against a fake server that answers GitHub's `618 jwt:expired` | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-get-url-retry.sh` |
 
@@ -149,7 +153,7 @@ a PR when K3s publishes a release (`renovate.json`, dependency `k3s-io/k3s`):
 | patch, or a `+k3sN` rebuild | a PR 3 days after the release | the upgrade runs with no operator action |
 | minor | a PR only after the owner ticks it on the Dependency Dashboard; read the release notes first | the same as a patch |
 
-After the merge, the sync pulls `main` and the drift-heal's last play compares each node's
+After the merge, the sync pulls `main` and a later play of the drift-heal compares each node's
 `kubeletVersion` with `k3s_version` and applies the same checks as step 1 below. If the result is
 an allowed upgrade, it starts the rolling restart and Telegram reports the change. If the checks
 reject the move, the drift-heal fails and alerts instead. The rolling restart then:

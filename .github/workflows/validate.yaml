@@ -152,6 +152,7 @@ jobs:
           bash node-maintenance/ansible/roles/node_isolation_heal/tests/test-ladder.sh
           bash node-maintenance/ansible/roles/k3s_config/tests/test-wait-ready.sh
           bash node-maintenance/ansible/roles/nas_watch/tests/test-probe.sh
+          bash node-maintenance/ansible/roles/t3_worker_vm/tests/test-offline.sh
           bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh
           bash node-maintenance/ansible/tests/test-get-url-retry.sh
           bash node-maintenance/ansible/tests/test-phase2-db-order.sh

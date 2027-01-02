@@ -1,0 +1,387 @@
+# The alerts for the worker VM of the t3_worker_vm role. time() starts at 946684800 here.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: "a healthy VM: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+      - series: 't3vm_forced_stop_last_timestamp_seconds{instance="w1"}'
+        values: '946677600x60'
+    alert_rule_test:
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerUnfenced, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerStateMissing, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerForcedStop, exp_alerts: []}
+  - name: "a node that expects no VM: silent, whatever the other files say"
+    interval: 1m
+    input_series:
+      - series: 't3vm_running{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0+1x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '946684800+60x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946675800x60'
+      - series: 't3vm_forced_stop_last_timestamp_seconds{instance="w1"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerUnfenced, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerStateMissing, exp_alerts: []}
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerForcedStop, exp_alerts: []}
+  - name: "QEMU is not running"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - {eval_time: 19m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+      - eval_time: 21m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerDown
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 is down. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The VM has not run, or its SSH has not answered, for 20 minutes. On the node: systemctl status t3vm
+                t3vm-net t3vm-fence t3vm-ssh.socket, and ls /etc/t3vm: a file named off means that someone used t3vm-off."
+  - name: "QEMU runs and the guest's SSH does not answer"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - {eval_time: 19m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+      - eval_time: 21m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerDown
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 is down. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The VM has not run, or its SSH has not answered, for 20 minutes. On the node: systemctl status t3vm
+                t3vm-net t3vm-fence t3vm-ssh.socket, and ls /etc/t3vm: a file named off means that someone used t3vm-off."
+  - name: "back within 20 minutes, as after a reboot: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '0x15 1x45'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - {eval_time: 19m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+      - {eval_time: 30m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+  - name: "three restarts in an hour: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x10 1x5 2x5 3x40'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - {eval_time: 40m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}
+  - name: "four restarts in an hour"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x10 1x5 2x5 3x5 4x40'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 keeps restarting. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "systemd started QEMU again more than 3 times in the last hour. On the node: journalctl -u t3vm."
+  - name: "four restarts, two between each pair of looks"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x10 2x5 4x40'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 keeps restarting. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "systemd started QEMU again more than 3 times in the last hour. On the node: journalctl -u t3vm."
+  - name: "three restarts, and then the count starts at zero again: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x5 1x5 2x5 3x5 0x36'
+    alert_rule_test:
+      - {eval_time: 40m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}
+  - name: "three restarts, the count starts at zero again, and one more"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x5 1x5 2x5 3x5 0x5 1x30'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 keeps restarting. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "systemd started QEMU again more than 3 times in the last hour. On the node: journalctl -u t3vm."
+  - name: "the block check failed once, 14 and 16 minutes ago"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x9 946685400x50'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+    alert_rule_test:
+      - {eval_time: 9m, groupname: t3-worker-vm-alerts, alertname: T3WorkerUnfenced, exp_alerts: []}
+      - eval_time: 24m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerUnfenced
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1: a network block failed. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "In the last 15 minutes the check could not prove both blocks that keep the VM away from the LAN and
+                the cluster. The check cuts the VM's network when that happens and restores it once both blocks
+                hold. On the node: journalctl -u t3vm-fence shows which block was missing."
+      - {eval_time: 26m, groupname: t3-worker-vm-alerts, alertname: T3WorkerUnfenced, exp_alerts: []}
+  - name: "the state file stops changing"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800x60'
+    alert_rule_test:
+      - {eval_time: 24m, groupname: t3-worker-vm-alerts, alertname: T3WorkerStateMissing, exp_alerts: []}
+      - eval_time: 27m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerStateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 is not being checked. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The state check has written nothing for over 15 minutes, so nothing proves the VM's network blocks
+                and the other T3Worker alerts are blind. On the node: systemctl status t3vm-state.timer
+                t3vm-state.service."
+  - name: "the state file never appeared"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+    alert_rule_test:
+      - {eval_time: 9m, groupname: t3-worker-vm-alerts, alertname: T3WorkerStateMissing, exp_alerts: []}
+      - eval_time: 11m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerStateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 is not being checked. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The state check has written nothing for over 15 minutes, so nothing proves the VM's network blocks
+                and the other T3Worker alerts are blind. On the node: systemctl status t3vm-state.timer
+                t3vm-state.service."
+      - {eval_time: 50m, groupname: t3-worker-vm-alerts, alertname: T3WorkerDown, exp_alerts: []}
+  - name: "an old state file after a reboot, written again within 10 minutes: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946675800x5 946685160+60x54'
+    alert_rule_test:
+      - {eval_time: 9m, groupname: t3-worker-vm-alerts, alertname: T3WorkerStateMissing, exp_alerts: []}
+      - {eval_time: 20m, groupname: t3-worker-vm-alerts, alertname: T3WorkerStateMissing, exp_alerts: []}
+  - name: "a forced stop, 59 and 61 minutes ago"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x80'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w1"}'
+        values: '0x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x80'
+      - series: 't3vm_forced_stop_last_timestamp_seconds{instance="w1"}'
+        values: '946684800x80'
+    alert_rule_test:
+      - eval_time: 59m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerForcedStop
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w1}
+            exp_annotations:
+              summary: "T3 worker VM on w1 was killed at a stop. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The guest did not shut down in time, so QEMU was killed in the last hour. Work that was not yet on
+                the VM's disk is lost. On the node: journalctl -u t3vm."
+      - {eval_time: 61m, groupname: t3-worker-vm-alerts, alertname: T3WorkerForcedStop, exp_alerts: []}
+  - name: "two VMs, and everything is wrong with one of them: only that one is named"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_expected{instance="w2"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_running{instance="w2"}'
+        values: '0x60'
+      - series: 't3vm_ssh_up{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_ssh_up{instance="w2"}'
+        values: '0x60'
+      - series: 'node_textfile_mtime_seconds{instance="w1",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946684800+60x60'
+      - series: 'node_textfile_mtime_seconds{instance="w2",file="/var/lib/node_exporter/textfile/t3vm.prom"}'
+        values: '946681200x60'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerDown
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w2}
+            exp_annotations:
+              summary: "T3 worker VM on w2 is down. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The VM has not run, or its SSH has not answered, for 20 minutes. On the node: systemctl status t3vm
+                t3vm-net t3vm-fence t3vm-ssh.socket, and ls /etc/t3vm: a file named off means that someone used t3vm-off."
+      - eval_time: 25m
+        groupname: t3-worker-vm-alerts
+        alertname: T3WorkerStateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: w2}
+            exp_annotations:
+              summary: "T3 worker VM on w2 is not being checked. Next step: docs/runbooks/t3-worker-vm.md"
+              description: "The state check has written nothing for over 15 minutes, so nothing proves the VM's network blocks
+                and the other T3Worker alerts are blind. On the node: systemctl status t3vm-state.timer t3vm-state.service."
+  - name: "problems on a node without a VM, beside a healthy VM: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1"}'
+        values: '1x60'
+      - series: 't3vm_restarts{instance="w2"}'
+        values: '0+1x60'
+      - series: 't3vm_fence_last_failure_timestamp_seconds{instance="w2"}'
+        values: '946684800+60x60'
+      - series: 't3vm_forced_stop_last_timestamp_seconds{instance="w2"}'
+        values: '946684800x60'
+    alert_rule_test:
+      - {eval_time: 30m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}
+      - {eval_time: 30m, groupname: t3-worker-vm-alerts, alertname: T3WorkerUnfenced, exp_alerts: []}
+      - {eval_time: 30m, groupname: t3-worker-vm-alerts, alertname: T3WorkerForcedStop, exp_alerts: []}
+  - name: "a new node-exporter pod reads five old restarts, and then the count after the reboot: silent"
+    interval: 1m
+    input_series:
+      - series: 't3vm_expected{instance="w1",pod="a"}'
+        values: '1x28 _x32'
+      - series: 't3vm_expected{instance="w1",pod="b"}'
+        values: '_x31 1x29'
+      - series: 't3vm_restarts{instance="w1",pod="a"}'
+        values: '5x28 _x32'
+      - series: 't3vm_restarts{instance="w1",pod="b"}'
+        values: '_x31 5 0x28'
+    alert_rule_test:
+      - {eval_time: 32m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}
+      - {eval_time: 40m, groupname: t3-worker-vm-alerts, alertname: T3WorkerRestarting, exp_alerts: []}

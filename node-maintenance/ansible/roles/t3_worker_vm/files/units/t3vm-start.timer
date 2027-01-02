@@ -1,0 +1,10 @@
+[Unit]
+Description=T3 worker VM: start 5 minutes after boot
+
+[Timer]
+# The delay lets k3s start first. t3vm.service itself then waits for the pods' memory limit.
+OnBootSec=5min
+Unit=t3vm.service
+
+[Install]
+WantedBy=timers.target

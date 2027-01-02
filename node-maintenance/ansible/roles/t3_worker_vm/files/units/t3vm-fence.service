@@ -1,0 +1,10 @@
+[Unit]
+Description=T3 worker VM: prove that both address blocks hold
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/t3vm/fence
+TimeoutStartSec=40
+SyslogLevel=notice
+LogLevelMax=notice

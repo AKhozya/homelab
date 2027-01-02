@@ -1,0 +1,13 @@
+[Unit]
+Description=T3 worker VM: firewall rule for its user
+StartLimitIntervalSec=0
+ConditionPathExists=!/etc/t3vm/off
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nft -f /usr/local/lib/t3vm/t3vm.nft
+# One nft transaction, so the rule is never away. A restart deletes it first.
+ExecReload=/usr/bin/nft -f /usr/local/lib/t3vm/t3vm.nft
+# The "add" makes this succeed if the table is gone already, as after t3vm-off.
+ExecStop=/usr/bin/nft 'add table inet t3vm; delete table inet t3vm'

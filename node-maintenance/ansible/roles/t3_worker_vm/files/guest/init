@@ -1,0 +1,36 @@
+#!/bin/sh
+/bin/busybox --install -s /bin; export PATH=/bin
+mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev
+for m in af_packet button virtio_pci virtio_net evdev virtio_balloon nvme; do modprobe $m; done
+M=MARKERguestTEXT
+mode=$(sed -n 's/.*gmode=\([a-z]*\).*/\1/p' /proc/cmdline)
+i=0; while [ $i -lt 20 ]; do echo "$M console $i" >/dev/ttyS0; i=$((i+1)); done
+n=$(ls /sys/class/net | grep -v lo | head -1); ip link set lo up; ip link set $n up
+cat >/bin/u <<'X'
+#!/bin/sh
+[ "$1" = bound ] || exit 0
+ip addr add $ip/${mask:-24} dev $interface; ip route add default via $router; : >/etc/resolv.conf
+for d in $dns; do echo nameserver $d >>/etc/resolv.conf; done
+echo "LEASE ip=$ip mask=$mask router=$router dns=$dns domain=$domain search=$search" >/dev/ttyS0
+X
+chmod +x /bin/u; mkdir -p /etc
+echo "NICS $(ls /sys/class/net | tr "\n" " ") n=$n" >/dev/ttyS0
+udhcpc -i $n -s /bin/u -x hostname:$M -n -q >/dev/ttyS0 2>&1
+if [ "$mode" != ignore ]; then
+  mkdir -p /etc/acpi/PWRF; printf '#!/bin/sh\npoweroff -f\n' >/etc/acpi/PWRF/00000080; chmod +x /etc/acpi/PWRF/00000080
+  acpid -d >/dev/null 2>&1 &
+fi
+[ "$mode" = off ] && { sleep 5; poweroff -f; }
+[ "$mode" != nossh ] && (while :; do printf "SSH-2.0-$M\r\n" | nc -l -p 22 >/dev/null; done) &
+t(){ if nc -w 4 $2 $3 </dev/null >/dev/null 2>&1; then r=open; else r=blocked; fi; echo "T $1 $r" >/dev/ttyS0; }
+[ "$mode" = flood ] && { i=0; while [ $i -lt 3000 ]; do i=$((i+1)); ip link set $n down; ip link set $n address 52:54:00:$(printf "%02x:%02x:%02x" $((i/256)) $((i%256)) 7); ip link set $n up; ip addr add 10.77.0.2/24 dev $n 2>/dev/null; arping -c 1 -w 1 -I $n 10.77.0.1 >/dev/null 2>&1; done; echo "FLOOD done" >/dev/ttyS0; }
+k=0
+while :; do
+  k=$((k+1)); echo "$M ROUND $k" >/dev/ttyS0
+  for x in $(sed -n 's/.*targets=\([^ ]*\).*/\1/p' /proc/cmdline | tr , ' '); do IFS=: read nme a p <<X
+$x
+X
+  t $nme $a $p; done
+  nslookup $M.example.com >/dev/null 2>&1; nslookup github.com >/dev/null 2>&1 && echo "T dns open" >/dev/ttyS0 || echo "T dns blocked" >/dev/ttyS0
+  echo "END $k" >/dev/ttyS0; sleep 5
+done

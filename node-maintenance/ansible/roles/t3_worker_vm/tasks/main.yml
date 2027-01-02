@@ -1,0 +1,11 @@
+---
+# t3_worker_vm: a VM for T3 Code on a physical worker. node-config.yml runs this role last of all, so its
+# failure costs no node any other role.
+
+- name: Install the worker VM's units
+  ansible.builtin.include_tasks: install.yml
+  when: t3_worker_vm_enabled | bool
+
+- name: Remove the worker VM's units
+  ansible.builtin.include_tasks: remove.yml
+  when: not (t3_worker_vm_enabled | bool)

@@ -113,7 +113,7 @@ extract_failed_hosts() {
 }
 
 # Line number of the last fatal line of a host in $1, or of any host if $1 is empty.
-# The Blocky play runs last, so the last fatal line overall can be a rescued download retry on the
+# The Blocky play runs after the workers' plays, so the last fatal line overall can be a rescued download retry on the
 # CP that comes after a worker's real failure. A delegated task prints `[<host> -> <delegate>]`.
 last_fatal_line() {
   grep -nE '^(fatal|failed): \[[^]]+\]' "$LOG" 2>/dev/null \

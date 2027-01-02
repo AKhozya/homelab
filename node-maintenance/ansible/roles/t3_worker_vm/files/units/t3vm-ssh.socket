@@ -1,0 +1,8 @@
+[Unit]
+Description=T3 worker VM: SSH port on the LAN
+
+[Socket]
+ListenStream=65322
+
+[Install]
+WantedBy=sockets.target

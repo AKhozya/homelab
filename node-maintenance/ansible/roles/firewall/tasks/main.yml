@@ -15,7 +15,7 @@
 #   L2  per-task retries: until/retries=10 delay=20 → 200s window/task
 #   L3  block/rescue around UFW rule set: on rescue → diag snapshot +
 #       ufw-heal-post-k3s.sh. The fingerprint stays uncached, so the next run
-#       re-applies the batch, and the last play of node-config.yml fails the
+#       re-applies the batch, and a later play of node-config.yml fails the
 #       node so the run alerts.
 #   L4  modules-load.d persistence + systemd ordering
 #   L5  boot-time healer: ufw-heal-post-k3s.service
@@ -338,7 +338,7 @@
           heal_stderr={{ (ufw_rescue_heal.stderr_lines | default([]))[-5:] }}
 
     # If this task failed the node, the serial:1 firewall play would stop for every node after
-    # it. node-config.yml's last play fails this node instead, once all plays have run.
+    # it. A later play of node-config.yml fails this node instead.
     - name: Record that the UFW rule batch needed the rescue
       ansible.builtin.set_fact:
         ufw_rescue_ran: true
