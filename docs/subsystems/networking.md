@@ -171,6 +171,7 @@ At boot, kube-proxy, flannel and fail2ban write netfilter rules while UFW's `ipt
 | every port | node IPs, pod and service networks | all |
 | 65300 (SSH) | LAN | all |
 | 8472/UDP (flannel) | LAN | worker-node-2 |
+| 65322 (SSH into the [T3 worker VM](../runbooks/t3-worker-vm.md); no VM yet) | LAN | worker-node |
 | 53, UDP and TCP | LAN, `fc00::/7` (private IPv6) | control plane |
 
 No node holds a public IPv6 address. Every incoming rule names an IPv4 source, except the CP's DNS rule from `fc00::/7`. The firewall role refuses a rule with no source, because it would open its port over IPv6. `ufw_rules_absent` in `group_vars/all.yml` deletes the old no-source rules.

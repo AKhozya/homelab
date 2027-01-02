@@ -29,12 +29,21 @@ admin_login_shell: /usr/bin/bash
 # K3s data (containerd, images, state) on LVM. Path includes /rancher/
 # intermediate for historical reasons (previously a /var/lib/rancher symlink).
 k3s_data_dir: /mnt/k8s-storage/rancher/k3s
+# Memory that pods cannot use: 26 GiB for the T3 worker VM (t3_worker_vm_memory_max) and 2 GiB for K3s and the system.
+# The VM refuses to start if the kubelet leaves it less than t3_worker_vm_need_bytes. Applies at the next K3s restart.
+k3s_system_reserved_memory: 28Gi
+
+# ---- T3 Code worker VM ----
+# The role alone starts no VM. An operator starts one with t3vm-validate or t3vm-install (docs/runbooks/t3-worker-vm.md).
+t3_worker_vm_enabled: true
 
 # ---- UFW firewall ----
 # W1-specific rules. Extras vs base: 10.42.2.0/24 (W2 pod subnet — redundant
 # vs 10.42.0.0/16 but preserved to match live state).
 ufw_rules_host:
   - { comment: "K8s pod network worker-node-2", rule: allow, from_ip: 10.42.2.0/24 }
+  # The port of t3vm-ssh.socket (role t3_worker_vm), which leads into the worker VM.
+  - { comment: "SSH to the T3 worker VM from LAN", rule: allow, from_ip: 192.168.1.0/24, to_port: 65322, proto: tcp }
 
 # W1 route rules — the same pair the CP group carries.
 ufw_route_rules_host:

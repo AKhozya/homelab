@@ -48,6 +48,10 @@ node-label:
 
 kubelet-arg:
   - "config=/etc/rancher/k3s/kubelet.yaml"
+{% if k3s_system_reserved_memory is defined %}
+  # The kubelet takes this off the limit on all pods together (kubepods.slice) and off the node's allocatable memory.
+  - "system-reserved=memory={{ k3s_system_reserved_memory }}"
+{% endif %}
 {% if k3s_prefer_bundled_bin | default(false) %}
 
 # Use k3s's BUNDLED iptables/nft binaries instead of the host's xtables-nft. The host iptables

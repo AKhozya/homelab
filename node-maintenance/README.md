@@ -6,7 +6,7 @@ scan timer:
 
 | Job | When (UTC) | What it does |
 |---|---|---|
-| Weekly update | Saturday 04:30 (`node-maintenance.timer`) | Phase 1 updates and reboots the CP. On boot, phase 2 updates and reboots the two physical workers one at a time. Then it updates `immich-vm` and cold-cycles it: a graceful poweroff, after which the NAS watchdog starts the VM again. It never reboots `immich-vm` from inside the guest. If `db_switchover_phase2` is on, phase 2 also moves the database primaries off each physical worker before its reboot ([below](#database-steps-in-phase-2-db-switchover-phase2sh)). Phase 2 then cleans up and writes one PASS or FAIL line per node to `/var/log/node-maintenance/post-reboot-check.txt` (`log_martians` and the static default route), plus one `FAIL db` line per database worker left unfinished. If phase 2 succeeds, it asks the Telegram bot to read that file first and then review the alerts. |
+| Weekly update | Saturday 04:30 (`node-maintenance.timer`) | Phase 1 updates and reboots the CP. On boot, phase 2 updates and reboots the two physical workers one at a time. Then it updates `immich-vm` and cold-cycles it: a graceful poweroff, after which the NAS watchdog starts the VM again. It never reboots `immich-vm` from inside the guest. If `db_switchover_phase2` is on, phase 2 also moves the database primaries off each physical worker before its reboot ([below](#database-steps-in-phase-2-db-switchover-phase2sh)). If a T3 worker VM runs on W1, phase 2 stops it before the last checks. Phase 2 then cleans up and writes one PASS or FAIL line per node to `/var/log/node-maintenance/post-reboot-check.txt` (`log_martians` and the static default route), plus one `FAIL db` line per database worker left unfinished. If phase 2 succeeds, it asks the Telegram bot to read that file first and then review the alerts. |
 | Drift-heal | daily 03:00 and 15:00 (`node-maintenance-config.timer`), and after every sync that pulls a new `main` | Puts each node back to the state `ansible/node-config.yml` declares |
 | Sync | every 10 minutes (`node-maintenance-sync.timer`) | Pulls `main` onto the CP and installs changed playbooks and units |
 | Security scan | the 1st of each month, 04:00 plus up to an hour's random delay | lynis and rkhunter on each node |
@@ -22,7 +22,7 @@ scan timer:
 | `node-maintenance-security-scan`, `ufw-heal-watchdog`, `ufw-state-metric`, `k3s-image-gc` | every node |
 | OS timers `fstrim`, `logrotate`, `paccache`, `reflector` | every node |
 | `clusterip-heal-watchdog` | W1, W2, immich-vm |
-| `t3vm-state`, `t3vm-start` | no node yet; W1 once its worker VM is installed ([runbook](../docs/runbooks/t3-worker-vm.md)) |
+| `t3vm-state`, `t3vm-start` | W1, if its worker VM is installed ([runbook](../docs/runbooks/t3-worker-vm.md)) |
 | `node-isolation-heal-watchdog` | W1, W2. Not on immich-vm, on purpose: its last step is an in-guest reboot, which crashes the NAS host |
 | `immich-gpu-heal-watchdog` | immich-vm only |
 
@@ -52,7 +52,7 @@ nodes and applies these roles in order:
 | `nas_watch` | CP | watches the NAS's SSH and firewall hardening |
 | `db_switchover` | CP | installs `db-switchover.sh` and the phase 2 driver `db-switchover-phase2.sh` (see [below](#database-switchover-db-switchoversh)) |
 | `blocky_fallback` | CP | runs a second Blocky DNS server under systemd on 192.168.1.127:53, outside Kubernetes, for the eero's secondary DNS. Its config comes from `apps/blocky/config.yml`; `blocky validate` gates each change. |
-| `t3_worker_vm` | the two physical workers, in the last play | a VM for T3 Code. Switched off: the role then only removes what an earlier run installed, and is silent on a clean node. Nothing runs after it, so its failure costs no other role. It does not run if an earlier play loses all its hosts, such as a play of the CP or of `immich-vm`. [Runbook](../docs/runbooks/t3-worker-vm.md) |
+| `t3_worker_vm` | the two physical workers, in the last play | a VM for T3 Code. If `t3_worker_vm_enabled` is true, as for W1, the role installs the units. It starts them only after an operator has installed a VM. If the switch is false, the role only removes what an earlier run installed, and is silent on a clean node. Nothing runs after it, so its failure costs no other role. It does not run if an earlier play loses all its hosts, such as a play of the CP or of `immich-vm`. [Runbook](../docs/runbooks/t3-worker-vm.md) |
 
 | Setting | Value |
 |---|---|
@@ -115,6 +115,7 @@ and exits 1. Where that shows:
 | Telegram retry timing, message content and delivery metrics | CI (`node-script-tests`) and the workstation | `bash node-maintenance/lib/tests/test-telegram-notify.sh` |
 | whole-script harness: every changed script in stubbed scenarios, compared byte for byte with the last accepted recorded output | the workstation (Docker, privileged) | `node-maintenance/lib/tests/heal-harness/run-all.sh check` |
 | worker VM: address lists, refusals, the order of the removal and what the role starts, with stand-ins for systemd and nftables | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/roles/t3_worker_vm/tests/test-offline.sh` |
+| worker VM: W1's settings, the memory reserve, the firewall port and the stop step in `phase2.yml` | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/roles/t3_worker_vm/tests/test-wiring.sh` |
 | worker VM on a real machine and on a real k3s | the workstation, with a throwaway VM and Docker | [tests/lab/README.md](ansible/roles/t3_worker_vm/tests/lab/README.md) |
 | k3s version verdict: which version moves the rolling restart allows | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-k3s-version-verdict.sh` |
 | GitHub release downloads (`tasks/get-url-retry.yml`): 3 retries 5, 10 and 20 s apart, against a fake server that answers GitHub's `618 jwt:expired` | CI (`node-script-tests`) and the workstation | `bash node-maintenance/ansible/tests/test-get-url-retry.sh` |
@@ -122,8 +123,8 @@ and exits 1. Where that shows:
 ### Rolling restart of K3s
 
 Drift-heal does not restart K3s to apply a change to `config.yaml` or `kubelet.yaml`, so such a
-change waits until you apply it. This unit restarts K3s on all four nodes, one at a time, and checks each node is Ready and
-reports the expected config:
+change waits until you apply it. This unit restarts K3s on all four nodes, one at a time. It checks that each node is Ready
+and reports the two values named below. It does not compare other settings, such as a memory reserve:
 
 ```bash
 sudo systemctl start node-maintenance-rolling-restart.service

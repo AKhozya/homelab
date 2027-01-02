@@ -220,6 +220,24 @@
       vars:
         pkg_upgrade_ok: "{{ (yay_result_retry is not defined) or (yay_result_retry.rc | default(1)) == 0 }}"
 
+    # Before the two last checks, so that nothing slow comes between them and the reboot. Without this step the VM's
+    # shutdown would add up to 150 s to the pods' 120 s, inside reboot_timeout_sec. Best effort: a VM that does not
+    # stop must not block the reboot. It takes 180 s at most, 5 s before the KILL included. Only these two tasks carry
+    # the tag, because check V9 of the VM's design runs them alone.
+    - name: Stop the T3 worker VM (best effort)
+      ansible.builtin.command:
+        cmd: "timeout --kill-after=5 175 /usr/local/lib/t3vm/phase2-stop {{ lookup('env', 'INVOCATION_ID') }}"
+        removes: /usr/local/lib/t3vm/phase2-stop
+      register: t3vm_stop
+      changed_when: t3vm_stop.stdout | default('') is not search('^skipped|qemu was 0$')
+      failed_when: false
+      tags: [t3vm-stop]
+
+    - name: Result of the T3 worker VM stop
+      ansible.builtin.debug:
+        msg: "{{ t3vm_stop.stdout | default('') }} rc={{ t3vm_stop.rc | default('-') }}"
+      tags: [t3vm-stop]
+
     - name: CP-health guard — apiserver /readyz before rebooting this worker
       # Don't reboot a worker while the CP apiserver/tunnel is flapping: a worker that re-syncs
       # kube-proxy against an unstable CP is far likelier to land a partial iptables-restore that

@@ -122,6 +122,7 @@ broken firewall, run `sudo systemctl start node-maintenance-config.service`.
 | 443/tcp | LAN | all |
 | 8472/udp (flannel VXLAN, which carries pod traffic between nodes) | LAN | worker-node-2 only; on every node the node-IP rule above already admits flannel peers |
 | Kubernetes API, 6443/tcp | LAN | control plane |
+| 65322/tcp, SSH into the T3 worker VM. If no VM is installed, nothing listens there | LAN | worker-node |
 | DNS, 53 (TCP and UDP), for the Blocky fallback | LAN and `fc00::/7` (private IPv6) | control plane |
 
 So SSH is open to the LAN, to the other nodes and to pods, not to the internet.
@@ -172,6 +173,7 @@ With sudo, `ufw status numbered` lists the rules and `ss -tulpn` lists the liste
 | App sign-in pages face the internet | Each app has its own sign-in, most through Authentik | If an app's sign-in has a published vulnerability, or the logs show attacks on it |
 | No VPN in front of admin pages | Passkey sign-in; one admin | If Authentik shows suspicious sign-ins, a second person gets admin access, or the cluster starts holding financial or medical data |
 | TOTP as a recovery path | Keeps account recovery possible after losing a passkey | If the owner detects a TOTP phishing attempt |
+| A port on worker-node, 65322, leads into a VM in which coding agents run code from the internet | The VM accepts SSH keys only. Two independent blocks keep it away from every private address, and a check tests both each minute ([design](superpowers/specs/2026-12-31-t3-worker-vm-design.md#address-block)). No VM exists yet (2027-01-02) | If `T3WorkerUnfenced` fires, QEMU, KVM or passt has a published flaw that lets code escape from a guest, or the pilot ends |
 | No offsite backup | The nodes and the NAS share one building; the owner accepts that ([ARCHITECTURE.md](ARCHITECTURE.md#deliberate-simplifications)) | See [BACKUP_STRATEGY.md](BACKUP_STRATEGY.md) |
 
 This page has no review date of its own. The monthly review checks the nodes' security scans.

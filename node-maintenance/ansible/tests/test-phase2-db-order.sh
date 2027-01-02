@@ -81,6 +81,11 @@ check "PLAY 1: the stop guard comes before Verify SSH ($guard $ssh)" lt "$guard"
 check "PLAY 1: pre comes after Verify SSH ($ssh $pre)" lt "$ssh" "$pre"
 check "PLAY 1: pre comes before Cordon node ($pre $cordon)" lt "$pre" "$cordon"
 check "PLAY 1: post-cordon comes right after Cordon node ($cordon $post)" follows "$cordon" "$post"
+vmstop=$(task_index "$PB" ".[$P1].tasks" 'Stop the T3 worker VM (best effort)')
+vmres=$(task_index "$PB" ".[$P1].tasks" 'Result of the T3 worker VM stop')
+# It takes up to 180 s, and both last checks must be fresh at the reboot.
+check "PLAY 1: the VM stop and its result come right before the /readyz guard ($vmstop $vmres $readyz)" \
+  test "$(follows "$vmstop" "$vmres" && follows "$vmres" "$readyz" && echo yes)" = yes
 check "PLAY 1: final comes after the /readyz guard ($readyz $final)" lt "$readyz" "$final"
 check "PLAY 1: final comes right before Hold node-isolation-heal ($final $hold)" follows "$final" "$hold"
 for t in guard pre post final; do
