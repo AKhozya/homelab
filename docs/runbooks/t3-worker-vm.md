@@ -2,7 +2,7 @@
 
 A virtual machine on a physical worker, in which T3 Code runs coding agents. The role `t3_worker_vm` installs it. The [design](../superpowers/specs/2026-12-31-t3-worker-vm-design.md) says why each part is the way it is.
 
-**State:** the role is switched off on every node since 2027-01-01, and no VM exists. The design's "Order of work" lists the next steps.
+**State, 2027-01-02:** the role is on for `worker-node` and off for every other node. Each configuration run puts its units and scripts in place there. No VM exists. If no operator has installed or validated one, the units stay off and the role does not load its nftables rule. Only phase 2 calls a script of the role, `phase2-stop`, which then finds nothing to stop. The design's "Order of work" lists the next steps.
 
 Every command here runs on the node, as an operator with sudo. Agents have no sudo there.
 
@@ -10,7 +10,9 @@ Every command here runs on the node, as an operator with sudo. Agents have no su
 
 | Thing | Where |
 |---|---|
-| Switch and sizes | `t3_worker_vm_enabled` and the other variables in `node-maintenance/ansible/roles/t3_worker_vm/defaults/main.yml` |
+| Switch | `t3_worker_vm_enabled` in the node's file under `node-maintenance/ansible/host_vars/` |
+| Sizes | `node-maintenance/ansible/roles/t3_worker_vm/defaults/main.yml` |
+| Memory reserve, firewall port | `k3s_system_reserved_memory` and `ufw_rules_host` in the node's file under `host_vars/` |
 | Disk | `/mnt/k8s-storage/t3vm`. No backup, by design |
 | SSH into the VM | port 65322 of the node |
 | Marks | `/etc/t3vm/installed`: a VM belongs here. `/etc/t3vm/off`: emergency stop. `/etc/t3vm/removing`: a removal has begun |
@@ -75,7 +77,30 @@ A failed unit also shows as `NodeSystemdUnitFailed`. `t3vm.service` counts as fa
 
 ## Saturday
 
-Phase 2 does not stop the VM yet. That step comes with the switch for `worker-node`: phase 2 then stops the VM before it reboots the node, and `t3vm-start.timer` starts it 5 minutes after boot. Agents that work at 04:30 UTC stop; T3 Code keeps their threads.
+Phase 2 stops the VM before it reboots the node, and waits for that at most 180 seconds. If the stop fails, the reboot goes on. `t3vm-start.timer` starts the VM 5 minutes after boot.
+
+Agents that work at 04:30 UTC stop. T3 Code keeps their threads.
+
+## Memory reserve
+
+`k3s_system_reserved_memory` tells the kubelet on `worker-node` to keep 28 GiB away from pods. The VM's start guard waits until the limit on all pods leaves at least 27 GiB. A new value applies when K3s on the node restarts:
+
+```bash
+# on the control plane: restarts K3s on all nodes, one after the other
+sudo systemctl start node-maintenance-rolling-restart.service
+```
+
+Then check both values that depend on it. The first command runs on any machine with cluster access, the second on the node:
+
+```bash
+kubectl get node worker-node -o jsonpath='{.status.allocatable.memory}{"\n"}'
+cat /sys/fs/cgroup/kubepods.slice/memory.max
+```
+
+| Value | With the reserve | Without it |
+|---|---|---|
+| allocatable memory | about 35.0 million Ki (33.4 GiB) | about 64.4 million Ki |
+| limit on all pods, which the start guard reads | about 35.95 billion bytes (33.5 GiB) | about 66.0 billion bytes |
 
 ## Install
 
@@ -106,7 +131,10 @@ sudo /usr/local/lib/t3vm/qmp send-key '{"keys":[{"type":"qcode","data":"ctrl"},{
 
 ## Remove
 
-Set `t3_worker_vm_enabled: false` for the node and merge. The next configuration run stops the VM. Then:
+1. In the node's file under `host_vars/`, set `t3_worker_vm_enabled: false` and take the rule for port 65322 out of `ufw_rules_host`. Add that rule to `ufw_rules_absent` in `group_vars/all.yml`, without its comment. Merge. The next configuration run closes the port and stops the VM, as the table below says.
+2. If `pgrep -u t3vm` on the node prints nothing, remove `k3s_system_reserved_memory` and merge. The pods get the memory back when K3s on the node restarts.
+
+The stop step in `phase2.yml` can stay: without its script it does nothing. What the configuration run does in step 1:
 
 | What | Result |
 |---|---|

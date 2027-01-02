@@ -98,7 +98,7 @@ The cluster is reviewed monthly (security scans, policy reports, alert/backup/ce
 
 Worker self-heal watchdogs: `clusterip_heal` (post-reboot kube-proxy DNAT wedge → k3s-agent restart) and `node_isolation_heal` (CP-isolation ladder — k3s-agent restart at 6 min, staggered self-reboot 15/23 min as last resort; **ACTIVE** since 2026-07-23 after a 13-day dry-run soak). Their k3s-agent restarts are flock-serialized via a shared cooldown; phase2 maintenance reboots set a worker-local hold so orchestrated reboots never count as isolation.
 
-A VM for T3 Code on worker-node is in work. Its role `t3_worker_vm` is in the repo and switched off on every node (2027-01-02). Design and next steps: [the design's "Order of work"](superpowers/specs/2026-12-31-t3-worker-vm-design.md#order-of-work). Operation: [runbooks/t3-worker-vm.md](runbooks/t3-worker-vm.md).
+worker-node is getting a VM for T3 Code. Since 2027-01-02 its role `t3_worker_vm` is on there, but no VM exists yet. After the first K3s restart since then, the kubelet on worker-node keeps 28 GiB for the VM and the system, and pods can use about 33 GiB. Design and next steps: [the design's "Order of work"](superpowers/specs/2026-12-31-t3-worker-vm-design.md#order-of-work). Operation: [runbooks/t3-worker-vm.md](runbooks/t3-worker-vm.md).
 
 ### Upcoming deadlines
 

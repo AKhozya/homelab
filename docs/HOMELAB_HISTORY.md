@@ -18,6 +18,17 @@ The table summarises the months before the dated entries below.
 
 ## Changelog
 
+### 2027-01-02 — worker-node is prepared for its T3 Code worker VM
+
+The second step of [the design](superpowers/specs/2026-12-31-t3-worker-vm-design.md). No VM exists yet.
+
+| Part | Change |
+|---|---|
+| role `t3_worker_vm` | on for worker-node. It installs QEMU, passt, the units and the scripts, and starts nothing |
+| memory | after its next K3s restart, the kubelet on worker-node keeps 28 GiB away from pods. They can then use about 33 GiB instead of 61 |
+| firewall | port 65322 is open from the LAN on worker-node. Nothing listens there yet |
+| weekly reboot | phase 2 stops the VM before the last checks, for at most 180 s, and goes on if the stop fails |
+
 ### 2027-01-02 — The role for a T3 Code worker VM is in the repo, switched off
 
 The owner approved [the design](superpowers/specs/2026-12-31-t3-worker-vm-design.md) of a VM on worker-node in which coding agents work. This is its first step. The role changes nothing on a node: on the two physical workers a configuration run now looks for leftovers of it. On 2027-01-01 neither worker had any of its files, units, processes or user.
